@@ -220,7 +220,7 @@ func visitTCPDescriptors(pid uint32, visit func(darwinTCPListener)) error {
 	var count C.size_t
 	if code := C.modavd_tcp_process(C.int(pid), &found, &count); code != 0 {
 		if code == C.ENOMEM {
-			return syscall.ENOMEM
+			return errs.Wrap(errs.Internal, syscall.ENOMEM, fmt.Sprintf("读不到进程 %d 的 TCP 监听端口: %v", pid, syscall.ENOMEM))
 		}
 		return nil
 	}
@@ -244,6 +244,24 @@ func (owners tcpOwners) observe(row darwinTCPListener, pid uint32) {
 	}
 }
 
+func (owners tcpOwners) observeProcess(process Process, ports map[int]bool) error {
+	// Check identity once on the first match. If the process has gone or
+	// its PID was reused, ignore its descriptors and keep the PCB snapshot.
+	checked, valid := false, false
+	return visitTCPDescriptors(process.PID, func(row darwinTCPListener) {
+		if ports != nil && !ports[row.port] {
+			return
+		}
+		if !checked {
+			_, err := process.checkedInfo()
+			checked, valid = true, err == nil
+		}
+		if valid {
+			owners.observe(row, process.PID)
+		}
+	})
+}
+
 // The system PCB list can omit another process's listening socket, even
 // when libproc exposes its descriptor. Keep the union, matching by socket
 // and generation as well as port. An unknown owner still blocks adoption.
@@ -263,23 +281,7 @@ func darwinTCPOwners(ports map[int]bool) (tcpOwners, error) {
 		return nil, err
 	}
 	for _, process := range processes {
-		// ListProcesses captured the identity before the descriptor read.
-		// Recheck it once afterwards, only for a matching listener.
-		var pid uint32
-		checked := false
-		err := visitTCPDescriptors(process.PID, func(row darwinTCPListener) {
-			if ports != nil && !ports[row.port] {
-				return
-			}
-			if !checked {
-				checked = true
-				if _, err := process.checkedInfo(); err == nil {
-					pid = process.PID
-				}
-			}
-			owners.observe(row, pid)
-		})
-		if err != nil {
+		if err := owners.observeProcess(process, ports); err != nil {
 			return nil, err
 		}
 	}
@@ -372,6 +374,9 @@ func BusyPorts(ports []int) ([]int, error) {
 			return nil, err
 		}
 		for _, pid := range ids {
+			if pid <= 0 {
+				continue
+			}
 			if err := visitTCPDescriptors(uint32(pid), observe); err != nil {
 				return nil, err
 			}

@@ -95,6 +95,47 @@ func TestTCPListenerUnion(t *testing.T) {
 	}
 }
 
+func TestTCPStaleProcess(t *testing.T) {
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	port := ln.Addr().(*net.TCPAddr).Port
+	ports := map[int]bool{port: true}
+	live, ok := FindProcess(uint32(os.Getpid()))
+	if !ok {
+		t.Fatal("could not read own process identity")
+	}
+	// Model PID reuse without racing an actual exit. The socket stays readable.
+	stale := live
+	stale.Created++
+	owners := tcpOwners{}
+	if err := owners.observeProcess(stale, ports); err != nil {
+		t.Fatal(err)
+	}
+	if len(owners) != 0 {
+		t.Fatal("stale descriptors added a listener", owners)
+	}
+	if err := owners.observeProcess(live, ports); err != nil {
+		t.Fatal(err)
+	}
+	if pid, up, err := owners.listenerPID(port); err != nil || !up || pid != live.PID {
+		t.Fatal("live owner missing", pid, up, err)
+	}
+	// A PCB entry is independent evidence of occupancy even if the PID changed.
+	snapshot := tcpOwners{}
+	for row := range owners {
+		snapshot.observe(row, 0)
+	}
+	if err := snapshot.observeProcess(stale, nil); err != nil {
+		t.Fatal(err)
+	}
+	if pid, up, err := snapshot.listenerPID(port); err == nil || !up || pid != 0 {
+		t.Fatal("unowned PCB must block adoption", pid, up, err)
+	}
+}
+
 func TestBusyPortsAndRelease(t *testing.T) {
 	if busy, err := BusyPorts(nil); err != nil || len(busy) != 0 {
 		t.Fatal(busy, err)
