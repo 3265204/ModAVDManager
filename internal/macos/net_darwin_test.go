@@ -4,6 +4,7 @@ package macos
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -34,6 +35,7 @@ func TestStableTCPTable(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
+				started := time.Now()
 				calls := 0
 				rows, err := stableTCPTable(func() ([]darwinTCPListener, error) {
 					calls++
@@ -47,6 +49,9 @@ func TestStableTCPTable(t *testing.T) {
 				})
 				if calls != tc.calls {
 					t.Fatal(calls)
+				}
+				if tc.name == "continuous" && time.Since(started) != 21*time.Millisecond {
+					t.Fatal("unexpected retry delays", time.Since(started))
 				}
 				if tc.name == "burst" {
 					if err != nil || len(rows) != 1 || rows[0].port != 21021 {
@@ -90,6 +95,48 @@ func TestTCPListenerUnion(t *testing.T) {
 	}
 }
 
+func TestBusyPortsAndRelease(t *testing.T) {
+	if busy, err := BusyPorts(nil); err != nil || len(busy) != 0 {
+		t.Fatal(busy, err)
+	}
+	for _, network := range []string{"tcp4", "tcp6"} {
+		t.Run(network, func(t *testing.T) {
+			address := "127.0.0.1:0"
+			if network == "tcp6" {
+				address = "[::1]:0"
+			}
+			ln, err := net.Listen(network, address)
+			if err != nil {
+				if network == "tcp6" && (errors.Is(err, syscall.EAFNOSUPPORT) || errors.Is(err, syscall.EADDRNOTAVAIL)) {
+					t.Skipf("no IPv6 loopback: %v", err)
+				}
+				t.Fatal(err)
+			}
+			defer ln.Close()
+			port := ln.Addr().(*net.TCPAddr).Port
+			pid := uint32(os.Getpid())
+			if got, ok, err := ListenerPID(port); err != nil || !ok || got != pid {
+				t.Fatal(port, got, ok, err)
+			}
+			if all, err := Listeners(); err != nil || !slices.Contains(all, Listener{Port: port, PID: pid}) {
+				t.Fatal("missing listener", port, err)
+			}
+			if busy, err := BusyPorts([]int{port, port}); err != nil || !slices.Equal(busy, []int{port}) {
+				t.Fatal(port, busy, err)
+			}
+			if err := ln.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if got, ok, err := ListenerPID(port); err != nil || ok || got != 0 {
+				t.Fatal("closed listener", port, got, ok, err)
+			}
+			if busy, err := BusyPorts([]int{port}); err != nil || len(busy) != 0 {
+				t.Fatal("closed port", port, busy, err)
+			}
+		})
+	}
+}
+
 // Create a socket after the child starts, so neither the descriptor nor
 // the initial bind belongs to the querying process.
 func TestTCPChildListener(t *testing.T) {
@@ -111,6 +158,8 @@ func TestTCPChildListener(t *testing.T) {
 		t.Fatal(err)
 	}
 	cmd := exec.CommandContext(ctx, exe, "-test.run=^TestTCPChildListener$")
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
 	cmd.Env = append(os.Environ(), child+"=1")
 	input, err := cmd.StdinPipe()
 	if err != nil {
@@ -127,6 +176,9 @@ func TestTCPChildListener(t *testing.T) {
 		input.Close()
 		if err := cmd.Wait(); err != nil {
 			t.Error(err)
+		}
+		if t.Failed() && stderr.Len() != 0 {
+			t.Logf("child stderr: %s", stderr.String())
 		}
 	}()
 	var port int
