@@ -138,14 +138,16 @@ func FindProcess(pid uint32) (Process, bool) {
 }
 
 func ListProcesses() ([]Process, error) {
-	// A disappearing PID is normal. A missing identity clock invalidates
-	// every PID at once and must not turn into a successful empty snapshot.
-	if _, err := bootSeconds(); err != nil {
-		return nil, err
+	// A disappearing PID is normal. Without either the boot clock or the
+	// process table, identity checks are unavailable for the entire host.
+	// scanQemuOf treats ordinary errors as a best-effort empty snapshot.
+	var entries []os.DirEntry
+	_, err := bootSeconds()
+	if err == nil {
+		entries, err = os.ReadDir("/proc")
 	}
-	entries, err := os.ReadDir("/proc")
 	if err != nil {
-		return nil, err
+		return nil, errs.Wrap(errs.Unsupported, err, "无法核验 Linux 进程身份，请检查 /proc 是否可读")
 	}
 	var out []Process
 	for _, ent := range entries {

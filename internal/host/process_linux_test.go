@@ -4,6 +4,7 @@ package host
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -47,7 +48,7 @@ func TestLinuxListRequiresBootTime(t *testing.T) {
 	original := bootSeconds
 	t.Cleanup(func() { bootSeconds = original })
 	bootSeconds = func() (uint64, error) { return 0, os.ErrPermission }
-	if _, err := ListProcesses(); err != os.ErrPermission {
+	if _, err := ListProcesses(); errs.CodeOf(err) != errs.Unsupported || !errors.Is(err, os.ErrPermission) {
 		t.Fatalf("global identity failure: %v", err)
 	}
 }
