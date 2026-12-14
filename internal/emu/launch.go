@@ -99,9 +99,8 @@ func buildLaunchArgs(avdName string, console, memoryMB int, o launchOptions, qem
 		"-global", "virtio-blk-device.write-cache=off",
 		"-global", "virtio-blk-device.config-wce=off",
 	)
-	// Google's ARM64 QEMU does not implement ModAVD's custom balloon property.
-	// Keep the Windows argv byte-for-byte; native macOS has no reporting balloon.
-	if root.CurrentPlatform().MirrorOS != "macos" {
+	// Google's stock QEMU does not implement ModAVD's custom balloon property.
+	if root.CurrentPlatform().Windows() {
 		args = append(args, "-device", "virtio-balloon-pci,free-page-reporting=on")
 	}
 	if root.CurrentPlatform().MirrorOS == "win" {
@@ -293,7 +292,7 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 		cpu = strconv.Itoa(n)
 	}
 	balloon := "气球开，"
-	if root.CurrentPlatform().MirrorOS == "macos" {
+	if !root.CurrentPlatform().Windows() {
 		balloon = ""
 	}
 	card := "不带声卡"

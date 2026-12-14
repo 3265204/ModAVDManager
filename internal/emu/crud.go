@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"modavd/internal/adb"
 	"modavd/internal/avd"
 	"modavd/internal/bosskey"
 	"modavd/internal/diagnostics"
@@ -497,7 +498,20 @@ func (m *Manager) Delete(ctx context.Context, i int) (*DeleteResult, error) {
 		stopLock.Unlock()
 		startLock.Unlock()
 	}
-	if _, running, err := m.qemuOf(i); err != nil {
+	_, running, err := m.qemuOf(i)
+	// Linux lets us unlink live disks. A conflicting registration forbids
+	// adopting QEMU, but a live run lock must still prevent deletion.
+	if err == nil && !running && root.CurrentPlatform().Linux() {
+		var procs []host.Process
+		procs, err = host.ListProcesses()
+		for _, p := range procs {
+			if isQemuName(p.Name) && adb.RunLockHeldBy(in.Dir, p.PID, p.StartedAt()) {
+				running = true
+				break
+			}
+		}
+	}
+	if err != nil {
 		unlock()
 		return nil, err
 	} else if running {
