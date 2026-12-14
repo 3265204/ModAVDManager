@@ -1013,6 +1013,7 @@
   "无法核对实例 %d 的 KernelSU 客体数据：%s": "Cannot check KernelSU guest data for instance %d: %s",
   "无法清除执行桥备份记录": "Could not clear the execution bridge backup record",
   "无法确认 %s 的应用 UID": "Could not identify the app UID for %s",
+  "无法确认实例 %d 的模拟器运行锁已释放，暂不能删除": "Cannot delete instance %d: the emulator run lock may still be held",
   "无法确认执行桥覆盖层的实例目录 %s": "Cannot determine the instance folder of the execution bridge overlay %s",
   "无法确认日志采集的 SDK/adb 目标，不猜默认配置: %v\n": "Cannot determine the SDK/adb target for log collection; not guessing the default configuration: %v\n",
   "无法确认覆盖层格式或原后备路径": "Cannot determine the overlay format or the original backing path",

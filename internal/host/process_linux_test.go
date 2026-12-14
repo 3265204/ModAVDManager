@@ -43,6 +43,15 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
+func TestLinuxListRequiresBootTime(t *testing.T) {
+	original := bootSeconds
+	t.Cleanup(func() { bootSeconds = original })
+	bootSeconds = func() (uint64, error) { return 0, os.ErrPermission }
+	if _, err := ListProcesses(); err != os.ErrPermission {
+		t.Fatalf("global identity failure: %v", err)
+	}
+}
+
 func TestLinuxProcStat(t *testing.T) {
 	const row = "42 (a\n ) b) Z 33 0 0 0 0 0 0 0 0 0 7 13 0 0 0 0 0 0 12345 0"
 	s, err := parseProcStat(row, 1000)

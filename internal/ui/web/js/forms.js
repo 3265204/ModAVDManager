@@ -4,7 +4,7 @@ import { t, tNode, gap, semi, cap, enumComma } from './i18n.js';
 import { h, icon, btn, ibtn, showError, attr, setText } from './dom.js';
 import { api } from './api.js';
 import { S, update, subscribe, instance, lastJob, previewEngines } from './store.js';
-import { can } from './enginecaps.js';
+import { can, engineCapsOf } from './enginecaps.js';
 import { openDialog, toast } from './ui.js';
 import { quoted, label, ownTitle, defaultName, uptime, fmtBytes } from './format.js';
 import * as A from './actions.js';
@@ -421,11 +421,9 @@ export function openSettings(i, field) {
   const boss = bossKeyField(inst0.boss_key || '', () => dirty());
   const runNote = h('div', { class: 'note-box tone-warn', role: 'status' }, icon('info'), h('span', { text: t('实例运行中，内存、CPU、帧率、分辨率、DPI、数据盘和声音在下次开机生效。诊断设置立即生效。') }));
   const kv = h('dl', { class: 'kv' });
-  // What the engine can do (InstanceInfo.engine_caps). null for the classic engine, and with the preview switch off:
-  // the drawer is then exactly what it was.
-  const caps = previewEngines() && inst0.engine_caps ? inst0.engine_caps : null;
-  // No data disk changes for an engine without them (the size, 自动扩盘): the field is not shown at all.
-  const diskEditable = !caps || caps.disk.grow;
+  const caps = engineCapsOf(inst0);
+  // The settings drawer follows the same per-instance limits as the menu.
+  const diskEditable = !caps || caps.disk?.grow;
   const diskAuto0 = cfg.data_disk_mode !== 'manual';
   const diskGB0 = cfg.data_partition_gb || 16;
   // the size can only grow

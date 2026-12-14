@@ -7,12 +7,12 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
-	"modavd/internal/adb"
 	"modavd/internal/avd"
 	"modavd/internal/bosskey"
 	"modavd/internal/diagnostics"
@@ -498,25 +498,21 @@ func (m *Manager) Delete(ctx context.Context, i int) (*DeleteResult, error) {
 		stopLock.Unlock()
 		startLock.Unlock()
 	}
-	_, running, err := m.qemuOf(i)
-	// Linux lets us unlink live disks. A conflicting registration forbids
-	// adopting QEMU, but a live run lock must still prevent deletion.
-	if err == nil && !running && root.CurrentPlatform().Linux() {
-		var procs []host.Process
-		procs, err = host.ListProcesses()
-		for _, p := range procs {
-			if isQemuName(p.Name) && adb.RunLockHeldBy(in.Dir, p.PID, p.StartedAt()) {
-				running = true
-				break
-			}
-		}
-	}
-	if err != nil {
+	if _, running, err := m.qemuOf(i); err != nil {
 		unlock()
 		return nil, err
 	} else if running {
 		unlock()
 		return nil, errs.WithDetails(errs.Newf(errs.Busy, "ModAVD 实例 %d 未关闭，无法删除", i), map[string]string{errs.Reason: "running"})
+	}
+	// Linux can unlink a live disk. Even a successful process snapshot may
+	// omit the owner. Require positive absence of this instance's run lock;
+	// an unreadable, stale or inconsistent lock is not proof of shutdown.
+	if root.CurrentPlatform().Linux() {
+		if _, err := os.Lstat(filepath.Join(in.Dir, "hardware-qemu.ini.lock")); !os.IsNotExist(err) {
+			unlock()
+			return nil, errs.WithDetails(errs.Newf(errs.Busy, "无法确认实例 %d 的模拟器运行锁已释放，暂不能删除", i), map[string]string{errs.Reason: "run_lock"})
+		}
 	}
 	// qemu is off; a window program it left behind is ended here, by its recorded PID only.
 	m.settleWindowProgram(i, host.Process{}, 2*time.Second)

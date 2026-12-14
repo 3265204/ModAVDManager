@@ -217,6 +217,14 @@ func TestLinuxClassicLifecycle(t *testing.T) {
 	if stop := run(true, "stop", "0"); stop["method"] != "graceful" || stop["synced"] != true || stop["pid"] != float64(q.PID) {
 		t.Fatalf("stop: %+v", stop)
 	}
+	// Only a fixture lock remains, with no visible QEMU. Never infer that
+	// the disk is safe to remove from an empty process snapshot alone.
+	lock := filepath.Join(r.AvdHome(), root.AvdName(0)+".avd", "hardware-qemu.ini.lock")
+	write(lock, []byte("unknown"))
+	run(false, "delete", "0", "--yes")
+	if err := os.Remove(lock); err != nil {
+		t.Fatal(err)
+	}
 	run(true, "delete", "0", "--yes")
 	run(true, "list")
 }

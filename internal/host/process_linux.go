@@ -47,7 +47,11 @@ var bootSeconds = sync.OnceValues(func() (uint64, error) {
 	}
 	for line := range strings.Lines(string(b)) {
 		if s, ok := strings.CutPrefix(line, "btime "); ok {
-			return strconv.ParseUint(strings.TrimSpace(s), 10, 64)
+			boot, err := strconv.ParseUint(strings.TrimSpace(s), 10, 64)
+			if err != nil || boot == 0 {
+				return 0, os.ErrInvalid
+			}
+			return boot, nil
 		}
 	}
 	return 0, os.ErrInvalid
@@ -134,6 +138,11 @@ func FindProcess(pid uint32) (Process, bool) {
 }
 
 func ListProcesses() ([]Process, error) {
+	// A disappearing PID is normal. A missing identity clock invalidates
+	// every PID at once and must not turn into a successful empty snapshot.
+	if _, err := bootSeconds(); err != nil {
+		return nil, err
+	}
 	entries, err := os.ReadDir("/proc")
 	if err != nil {
 		return nil, err
