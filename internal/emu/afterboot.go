@@ -85,6 +85,9 @@ const (
 	// Start). Everything runs as after a launch, except that the guest may be in use meanwhile: the guest library
 	// fixes are mounted only while no app is in the foreground and no install holds the guest lock (owedMountGate).
 	setupOwed
+	// setupNextRebooted is setupOwed with a confirmed guest reboot on the next engine.
+	// A setup marker alone is not enough to disable apps on an adopted instance.
+	setupNextRebooted
 )
 
 // afterBoot is AUTO-MAS _after_boot: the per-boot tuning (gone after a reboot, also one of the guest alone: the boot
@@ -103,7 +106,11 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 	i := inst.Index
 	if inst.Engine == engine.Next {
 		// The new engine's setup is its own, much smaller one (afterboot_next.go).
-		return m.afterBootNext(ctx, inst, mode, orientation, logPath, prog)
+		r, err := m.afterBootNext(ctx, inst, mode, orientation, logPath, prog)
+		if err == nil && ctx.Err() == nil {
+			m.setupLaunchPrefetch(ctx, inst, settings, prefetchPackage)
+		}
+		return r, err
 	}
 	ports := m.Root.Ports()
 	port := ports.Console(i)

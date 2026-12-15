@@ -25,6 +25,25 @@ let view = 'card';
 const $apk = () => document.getElementById('apkInput');
 const FIRST_START = t('首次开机会做初始化，约 1⁠–⁠2 分钟');
 
+// The version mark (class nmark): how many digits it shows. 2 = 14 / 17; 1 = 4 / 7 (the last digit), for if two do
+// not fit. A constant, not a setting; the hover text always has the full version.
+export const ANDROID_BADGE_DIGITS = 2;
+const API_TO_ANDROID = { 34: 14, 35: 15, 36: 16, 37: 17 };
+
+// The Android major version of an instance: from its image's API level when the instance info carries one
+// (inst.api_level; today's InstanceInfo has no such field, so this is the fallback), else by engine: 17 for the
+// new engine, 14 for the classic one.
+export function androidVersion(inst) {
+  const v = API_TO_ANDROID[Number(inst && inst.api_level)];
+  return v || (inst && inst.engine === 'next' ? 17 : 14);
+}
+
+// What the mark shows: the version, cut to its last digit when ANDROID_BADGE_DIGITS is 1.
+export function androidBadgeText(inst, digits = ANDROID_BADGE_DIGITS) {
+  const s = String(androidVersion(inst));
+  return digits === 1 ? s.slice(-1) : s;
+}
+
 export function initGrid(el) {
   grid = el;
   io = new IntersectionObserver((es) => {
@@ -164,7 +183,7 @@ function makeCard(i) {
   //    --text-2 (--tf for the adb tag, which is a button too, and a proxy mark in tone-warn / tone-err; the icon only, never a background).
   //    The two buttons (cat head, A) darken the frame to --text-3 on hover. No words, no second letter; what it means goes in its title and aria-label.
   //  - Today: cat head = 按应用走代理, G = Google Play 商店, K = KernelSU,
-  //    monitor with a slash = 无头 (headless), N = 新引擎（预览）, the question mark = 引擎不明.
+  //    monitor with a slash = 无头 (headless), 14 / 17 = the Android version (17 is 新引擎（预览）), the question mark = 引擎不明.
   //  - Order: marks that are always there come first; marks that come and go with the run state come last, so one
   //    appearing never pushes the others.
   //  - In the card view the marks sit at the right end of the title line (the name takes the rest of the width), where
@@ -195,12 +214,11 @@ function makeCard(i) {
   // run state, so being last it never moves the G or KernelSU marks (ModAVD/ModAVD#377)
   const headlessTip = t('无头：命令行开的，没有窗口，可以在这里关机');
   c.hmark = h('span', { class: 'hmark', role: 'img', title: headlessTip, 'aria-label': headlessTip, hidden: true }, icon('monitorOff'));
-  // The engine, when it is not the classic one: one glyph like the other marks (N = the new engine, the question
-  // mark icon = an engine value this version does not know). They are put into the title line only when one is
-  // needed, so a classic card's DOM is exactly what it was.
-  const engineTip = t('新引擎（预览）');
+  // The engine, when more than the classic one is offered: the Android version (17 = the new engine, 14 = classic; text
+  // and title are set in updateCard), and the question mark icon = an engine value this version does not know. They
+  // are put into the title line only when one is needed, so a card's DOM without the preview is exactly what it was.
   const unknownEngineTip = t('引擎不明');
-  c.nmark = h('span', { class: 'nmark', role: 'img', title: engineTip, 'aria-label': engineTip, hidden: true, text: 'N' });
+  c.nmark = h('span', { class: 'nmark', role: 'img', hidden: true });
   c.umark = h('span', { class: 'umark', role: 'img', title: unknownEngineTip, 'aria-label': unknownEngineTip, hidden: true }, icon('unknown'));
   // the line under the name is for the list view (diagnostics mode, the boot message); the card view hides it
   c.sub = h('div', { class: 'card-sub' });
@@ -252,11 +270,18 @@ function updateCard(c, inst) {
   const name = label(inst);
   c.el.dataset.status = v.key;
   setText(c.title, name);
-  // The engine mark, only with the preview switch on: N for the new engine, the question mark for a value this
-  // version does not know (engine.Unknown included). A classic instance has no engine key and no mark.
-  const engineMark = previewEngines() ? (inst.engine === 'next' ? 'next' : inst.engine ? 'unclear' : '') : '';
-  c.nmark.hidden = engineMark !== 'next';
+  // The version mark, only when an engine beyond classic is offered (without it every card is the classic one and the
+  // mark would tell nothing): the Android version for the new engine and for a classic instance (no engine key), the
+  // question mark for a value this version does not know (engine.Unknown included).
+  const engineMark = previewEngines() ? (inst.engine === 'next' ? 'next' : inst.engine ? 'unclear' : 'classic') : '';
+  c.nmark.hidden = engineMark !== 'next' && engineMark !== 'classic';
   c.umark.hidden = engineMark !== 'unclear';
+  if (!c.nmark.hidden) {
+    const tip = engineMark === 'next' ? t('Android {v} · 新引擎（预览）', { v: androidVersion(inst) }) : `Android ${androidVersion(inst)}`;
+    setText(c.nmark, androidBadgeText(inst));
+    attr(c.nmark, 'title', tip);
+    attr(c.nmark, 'aria-label', tip);
+  }
   if (engineMark && !c.engineMarkShown) {
     c.engineMarkShown = true;
     c.title.parentNode.insertBefore(c.umark, c.title.nextSibling);
@@ -386,7 +411,7 @@ function updateCard(c, inst) {
   attr(c.screen, 'aria-label', failure ? [pt, t('查看详情')].join(' · ') : live ? t('打开「{name}」的画面', { name }) : mode[0] === 'blocked' ? t('打开组件')
     : mode[0] === 'start' || mode[0] === 'resume' ? [mode[1], why].filter(Boolean).join(' · ') : null);
   // the card view hides the power button: what its hover text says (why a start is not possible, the first start's setup) is the screen's
-  c.screen.title = failure ? failTip : why || ((mode[0] === 'start' || mode[0] === 'blocked') ? [mode[0] === 'blocked' && bootGateHint(gate), first && FIRST_START].filter(Boolean).join('\n') || null : null);
+  attr(c.screen, 'title', failure ? failTip : why || ((mode[0] === 'start' || mode[0] === 'blocked') ? [mode[0] === 'blocked' && bootGateHint(gate), first && FIRST_START].filter(Boolean).join('\n') || null : null));
   if (live && v.key !== 'stopping' && !c.url) tick();
 }
 
@@ -481,14 +506,14 @@ function menuItems(c) {
   ];
 }
 
-// The Google Play Store's items (InstanceInfo.play_store, play_store_partial). 补全 and 移除 boot the instance cold once
-// (playstore.js asks first); the store lives in the execution bridge's writable system overlay, so an instance without
-// the bridge cannot get it. With the store: 移除 and 复制 GSF ID (the running guest's, to register it); after an
+// Only classic gets the writable system from its bridge. With the store:
+// 移除 and 复制 GSF ID (the running guest's, to register it); after an
 // install that failed half way (partial): 补全 to finish it and 移除 to take it out. held: setup not done, a boot or
 // stop, or a job on the instance.
 function storeItems(inst, i, held) {
-  const add = { label: t('补全 Google Play 商店…'), icon: 'plus', disabled: held || inst.bridge === 'off',
-    hint: inst.bridge === 'off' ? t('要执行桥') : '', run: () => openPlayStore(i, 'install') };
+  const needsBridge = can(inst, 'bridge') && inst.bridge === 'off';
+  const add = { label: t('补全 Google Play 商店…'), icon: 'plus', disabled: held || needsBridge,
+    hint: needsBridge ? t('要执行桥') : '', run: () => openPlayStore(i, 'install') };
   const remove = { label: t('移除 Google Play 商店…'), icon: 'x', disabled: held, run: () => openPlayStore(i, 'uninstall') };
   if (inst.play_store) {
     const online = inst.status === 'online';

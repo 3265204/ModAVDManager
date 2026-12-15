@@ -9,6 +9,7 @@ import (
 	"context"
 	"fmt"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -40,6 +41,9 @@ type ImportApp struct {
 	ResourceBytes  int64  `json:"resource_bytes"`
 	SkippedFiles   int    `json:"skipped_files,omitempty"`
 	SkippedExample string `json:"skipped_example,omitempty"`
+	// EstimateSeconds is how long importing this app alone is expected to take, as things stand when it is listed
+	// (EstimateImportGames has the same for a choice of apps).
+	EstimateSeconds int `json:"estimate_seconds,omitempty"`
 }
 
 func isClassicEngine(k engine.Kind) bool { return k == "" || k == engine.Classic }
@@ -68,21 +72,57 @@ func importDirection(source, target *avd.Instance) error {
 	return nil
 }
 
+// noImportTarget is "no target instance named": a local ModAVD source is never
+// listed or browsed without one.
+const noImportTarget = -1
+
+// listExternalSources lists the MuMu and LDPlayer sources. A variable for tests.
+var listExternalSources = gamesource.List
+
 // SourcePlayers is /api/game-sources and `modavd game-sources`: the external
-// emulators, plus this root's classic instances while the preview switch is on.
-func (m *Manager) SourcePlayers(ctx context.Context) ([]gamesource.Player, error) {
-	players, err := gamesource.List(ctx)
+// emulators, plus this root's classic instances when the import's target is a
+// new-engine instance of this root (see importSourceList) and the new engine is
+// offered (see newEngineOffered). A classic target, or none, gets the external
+// emulators only, so the page never offers a source the import would refuse
+// after starting it. The target's engine is read strictly.
+func (m *Manager) SourcePlayers(ctx context.Context, target int) ([]gamesource.Player, error) {
+	players, err := listExternalSources(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if !engine.PreviewEnabled() {
+	if target < 0 || !newEngineOffered() {
 		return players, nil
 	}
-	list, err := m.List(ctx)
+	if _, err := m.instance(target); err != nil {
+		return nil, err
+	}
+	kind, err := readInstanceEngine(m, target, "没有列出本机来源")
 	if err != nil {
 		return nil, err
 	}
-	for _, in := range list.Instances {
+	var instances []InstanceInfo
+	if kind == engine.Next { // only a new-engine target lists this root's instances
+		list, err := m.List(ctx)
+		if err != nil {
+			return nil, err
+		}
+		instances = list.Instances
+	}
+	return importSourceList(kind, players, instances), nil
+}
+
+// importSourceList is the source list of an import into a target of engine
+// targetKind, given the external emulators and this root's instances: the
+// external ones always, plus this root's classic instances (the only local
+// source an import accepts) when the target is a new-engine instance. It never
+// changes its arguments and does not look at the platform, the root or the
+// preview mechanism: those are checked by its caller.
+func importSourceList(targetKind engine.Kind, external []gamesource.Player, instances []InstanceInfo) []gamesource.Player {
+	players := slices.Clone(external)
+	if targetKind != engine.Next {
+		return players
+	}
+	for _, in := range instances {
 		if in.Engine != "" { // classic only: an instance without the key
 			continue
 		}
@@ -94,11 +134,38 @@ func (m *Manager) SourcePlayers(ctx context.Context) ([]gamesource.Player, error
 			Port:    in.Ports.Adb,
 		})
 	}
-	return players, nil
+	return players
+}
+
+// checkImportTarget is the direction check of a local source for browsing, run
+// before the source instance is started: the same importDirection the import
+// itself ends with, against the target's engine read strictly (an unreadable or
+// unknown engine is refused, never taken for classic or new).
+func (m *Manager) checkImportTarget(srcIn *avd.Instance, target int) error {
+	if target < 0 {
+		return errs.New(errs.InvalidArgument, "请选择要导入到的目标实例")
+	}
+	if _, err := m.instance(target); err != nil {
+		return err
+	}
+	kind, err := readInstanceEngine(m, target, "没有启动源实例")
+	if err != nil {
+		return err
+	}
+	return importDirection(srcIn, &avd.Instance{Index: target, Engine: kind})
+}
+
+// newEngineOffered reports whether the new engine, the only target of an
+// instance import, is open: with no preview mechanism in front of it (this
+// version) it always is. Whether the host can run it is checked where an
+// instance is created or started.
+func newEngineOffered() bool {
+	spec, _ := engine.For(engine.Next)
+	return engine.Offered(spec)
 }
 
 // previewOff is the one error of a new-engine entry point while the preview
-// switch is off.
+// mechanism, when one is in front of the engine, keeps it closed.
 func previewOff() error {
 	return errs.New(errs.Unsupported, "新引擎还是预览功能，还没有打开").
 		WithAdvice("设置环境变量 " + engine.PreviewEnv + "=1 后再试")
@@ -123,14 +190,15 @@ func CheckLocalImportData(source gamesource.Source, games []ImportGame) error {
 
 // checkLocalSource is the one gate of a local (modavd) source, shared by listing
 // apps, browsing files and importing, and always before anything may start the
-// source: the preview switch must be on, the instance must exist in this root,
+// source: the new engine must be offered (see newEngineOffered), the instance
+// must exist in this root,
 // and it must be a classic one. An external emulator's source is not this
 // root's: it passes untouched, with a nil instance.
 func (m *Manager) checkLocalSource(source gamesource.Source) (*avd.Instance, error) {
 	if source.Kind != "modavd" {
 		return nil, nil
 	}
-	if !engine.PreviewEnabled() {
+	if !newEngineOffered() {
 		return nil, previewOff()
 	}
 	in, err := m.instance(source.Index)
@@ -145,15 +213,83 @@ func (m *Manager) checkLocalSource(source gamesource.Source) (*avd.Instance, err
 
 // SourceApps lists a classic instance's third-party apps with the bytes they take
 // (APK plus the public data and OBB directories), starting the instance if needed.
-func (m *Manager) SourceApps(ctx context.Context, source gamesource.Source) ([]ImportApp, error) {
+// target is the instance the import would go into: a target the import could not
+// go into is refused before the source is started.
+func (m *Manager) SourceApps(ctx context.Context, source gamesource.Source, target int) ([]ImportApp, error) {
 	if source.Kind != "modavd" {
 		return nil, errs.New(errs.Unsupported, "只有本机 ModAVD 实例能列出可搬的应用")
 	}
-	d, err := m.gameSource(ctx, source)
+	d, err := m.gameSource(ctx, source, target)
 	if err != nil {
 		return nil, err
 	}
-	return listImportApps(ctx, d)
+	apps, err := listImportApps(ctx, d)
+	if err != nil {
+		return nil, err
+	}
+	for k := range apps {
+		apps[k].EstimateSeconds = m.importEstimate(source, target, apps[k:k+1]).Seconds
+	}
+	return apps, nil
+}
+
+// importEstimate is the time of importing apps from a local source into target as things are now: the instances
+// that are not running still have to start, and the ones this import starts or takes over from browsing are shut
+// down at the end. The bytes are the ones the source counted for the listing; nothing is scanned again.
+func (m *Manager) importEstimate(source gamesource.Source, target int, apps []ImportApp) ImportEstimate {
+	var bytes int64
+	for _, a := range apps {
+		bytes += max(0, a.APKBytes) + max(0, a.ResourceBytes)
+	}
+	srcRunning, _ := m.instanceRunning(source.Index)
+	dstRunning, _ := m.instanceRunning(target)
+	return estimateLocalImport(bytes, len(apps), srcRunning, dstRunning, m.hasTemporary(source.Index), m.hasTemporary(target), m.lastImportSpeed(source.Kind))
+}
+
+// estimateLocalImport is the estimate from what the state of the two instances says: the ones that are not running are
+// started and shut down by the import, and so are the ones browsing started (srcBrowse, dstBrowse: the import takes
+// their boot over).
+func estimateLocalImport(bytes int64, apps int, srcRunning, dstRunning, srcBrowse, dstBrowse bool, lastSpeed float64) ImportEstimate {
+	return EstimateImportTime(ImportEstimateInput{
+		Bytes: bytes, Installs: apps,
+		BootSource: !srcRunning, BootTarget: !dstRunning,
+		StopSource: !srcRunning || srcBrowse,
+		StopTarget: !dstRunning || dstBrowse,
+		LastSpeed:  lastSpeed,
+	})
+}
+
+// EstimateImportGames is POST /api/game-sources/estimate: the time of importing the chosen apps from a source into
+// target, before the user confirms. A local ModAVD source: the sizes are the ones the listing gave (the dialog
+// passes them back), so nothing is scanned and nothing is started; a source or target an import could not use is
+// refused as the listing refuses it. MuMu and LDPlayer: the sizes are counted on the running source (estimateExternal).
+func (m *Manager) EstimateImportGames(ctx context.Context, target int, source gamesource.Source, games []ImportEstimateGame) (ImportEstimate, error) {
+	if source.Kind != "modavd" {
+		return m.estimateExternal(ctx, source, games)
+	}
+	apps := make([]ImportApp, len(games))
+	for k, g := range games {
+		if len(g.Data) > 0 {
+			return ImportEstimate{}, errs.New(errs.InvalidArgument, "本机来源整份搬，不能指定子目录")
+		}
+		apps[k] = g.ImportApp
+	}
+	srcIn, err := m.checkLocalSource(source)
+	if err != nil {
+		return ImportEstimate{}, err
+	}
+	if err := m.checkImportTarget(srcIn, target); err != nil {
+		return ImportEstimate{}, err
+	}
+	if len(apps) == 0 {
+		return ImportEstimate{}, errs.New(errs.InvalidArgument, "请选择第三方应用")
+	}
+	for _, a := range apps {
+		if a.APKBytes < 0 || a.ResourceBytes < 0 {
+			return ImportEstimate{}, errs.New(errs.InvalidArgument, "应用的大小不能是负数")
+		}
+	}
+	return m.importEstimate(source, target, apps), nil
 }
 
 // ensureInstanceRunning starts instance i headless when it is off. false: it was already running.
