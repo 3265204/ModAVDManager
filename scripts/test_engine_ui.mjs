@@ -72,6 +72,9 @@ class Element {
     if (['id', 'name', 'type', 'class'].includes(key)) this[key === 'class' ? 'className' : key] = String(value);
   }
   getAttribute(key) { return this.attrs.get(key) ?? null; }
+  // The browser reflects title into an attribute, converting null to the string "null".
+  get title() { return this.getAttribute('title') ?? ''; }
+  set title(value) { this.setAttribute('title', value); }
   hasAttribute(key) { return this.attrs.has(key); }
   removeAttribute(key) { this.attrs.delete(key); }
   addEventListener(type, fn) { this.events.set(type, [...(this.events.get(type) || []), fn]); }
@@ -671,6 +674,20 @@ test('an engine this version does not know offers nothing that would change it',
 });
 
 // ---- the primary button, the screen and the list row: the same judgment as the menu (cards.js)
+
+test('the instance screen keeps a failure tooltip and removes it when the hint clears', async () => {
+  const { c, inst, mod, S } = await card({});
+  assert.equal(c.screen.getAttribute('title'), null);
+  S.jobs.set('j9', {
+    id: 'j9', index: inst.index, kind: 'start', state: 'failed', created_at: '2026-12-02T10:00:00Z',
+    error: { message: '连接失败', advice: '请重试' },
+  });
+  mod.updateCard(c, inst);
+  assert.equal(c.screen.getAttribute('title'), '开机失败：连接失败\n请重试');
+  S.jobs.delete('j9');
+  mod.updateCard(c, inst);
+  assert.equal(c.screen.getAttribute('title'), null);
+});
 
 test('an offline instance of an unknown engine: the card screen and the list 开机 send nothing', async () => {
   const m = await card({ engine: 'bogus' }, { caps: UNKNOWN_CAPS });
