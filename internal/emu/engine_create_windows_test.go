@@ -37,11 +37,6 @@ func TestCreateNextRunsSetup(t *testing.T) {
 	ctx := context.Background()
 
 	t.Setenv(engine.PreviewEnv, "")
-	if _, err := m.Create(ctx, CreateRequest{Engine: engine.Next}); errs.CodeOf(err) != errs.Unsupported {
-		t.Fatalf("preview off: %v", err)
-	}
-
-	t.Setenv(engine.PreviewEnv, "1")
 	spec, ok := engine.For(engine.Next)
 	if !ok {
 		t.Skip("the new engine is Windows-only")
@@ -82,9 +77,9 @@ func TestCreateNextRunsSetup(t *testing.T) {
 	if v, _ := m.Root.InstanceMeta(info.Index).Get("engine").Str(); v != "next" {
 		t.Errorf("engine key = %q", v)
 	}
-	if c := info.EngineCaps; c == nil || !c.Known || c.Bridge || c.PlayStore || c.KernelSU || c.GuestLibPatches ||
+	if c := info.EngineCaps; c == nil || !c.Known || c.Bridge || !c.PlayStore || c.KernelSU || c.GuestLibPatches ||
 		c.AppProxy || c.AppKeepalive || c.Diagnostics || c.GLES32 || c.Disk.Compact || c.Disk.Grow || c.Keymap {
-		t.Errorf("engine caps = %+v, want the new engine's (no optional feature)", c)
+		t.Errorf("engine caps = %+v, want the new engine's", c)
 	}
 	entries, err := os.ReadDir(info.Path)
 	if err != nil {
@@ -142,10 +137,10 @@ func TestCreateNextResume(t *testing.T) {
 	}
 }
 
-// TestRequireBootableEngine: the preview switch and the host gate the new
-// engine's boot; an unknown engine never boots.
+// TestRequireBootableEngine: the host gates the new engine's boot (the preview
+// variable does not); an unknown engine never boots.
 func TestRequireBootableEngine(t *testing.T) {
-	t.Setenv(engine.PreviewEnv, "1")
+	t.Setenv(engine.PreviewEnv, "")
 	in := &avd.Instance{Index: 1, Engine: engine.Next}
 	if _, ok := engine.For(engine.Next); ok {
 		if err := requireBootableEngine(in); err != nil {
@@ -154,10 +149,11 @@ func TestRequireBootableEngine(t *testing.T) {
 	} else if err := requireBootableEngine(in); errs.CodeOf(err) != errs.Unsupported {
 		t.Errorf("next on an unsupported host: %v", err)
 	}
-	t.Setenv(engine.PreviewEnv, "")
-	if err := requireBootableEngine(in); errs.CodeOf(err) != errs.Unsupported ||
-		!strings.Contains(err.Error(), "预览") {
-		t.Errorf("preview off: %v", err)
+	t.Setenv(engine.PreviewEnv, "1")
+	if _, ok := engine.For(engine.Next); ok {
+		if err := requireBootableEngine(in); err != nil {
+			t.Errorf("next with the preview variable: %v", err)
+		}
 	}
 	if err := requireBootableEngine(&avd.Instance{Index: 1, Engine: engine.Kind("mystery")}); errs.CodeOf(err) != errs.Unsupported {
 		t.Errorf("unknown engine: %v", err)
@@ -167,7 +163,7 @@ func TestRequireBootableEngine(t *testing.T) {
 	}
 }
 
-// TestNextUnsupportedEntriesRefused: the execution bridge, Play Store,
+// TestNextUnsupportedEntriesRefused: the execution bridge,
 // KernelSU, per-app proxy, app keepalive, diagnostics and GLES 3.2 stay
 // refused for the new engine (the boot itself is B5's now).
 func TestNextUnsupportedEntriesRefused(t *testing.T) {
@@ -200,7 +196,6 @@ func TestNextUnsupportedEntriesRefused(t *testing.T) {
 	if m.Root.InstanceMeta(i).Has(bridgeMetaKey) {
 		t.Error("bridge wrote its setting")
 	}
-	check("play store", m.PlayStoreCheck(i, "install"), "Google Play 商店")
 	check("kernelsu", m.KernelSUCheck(i, "install"), "KernelSU")
 
 	// The entries whose after-boot step the new engine does not run: their
@@ -335,18 +330,15 @@ func TestInvalidEngineEntriesRefused(t *testing.T) {
 	}
 }
 
-// TestRootInfoEngines: the create form's engine list is there only with the
-// preview switch on, and only where this host can run the engine.
+// TestRootInfoEngines: the create form's engine list is there without any
+// preview variable where this host can run the engine, and the preview
+// variable changes nothing.
 func TestRootInfoEngines(t *testing.T) {
 	m := New(managerTestRoot(t, 1), nil)
 	t.Setenv(engine.PreviewEnv, "")
-	if got := m.RootInfo().Engines; got != nil {
-		t.Errorf("preview off: Engines = %+v, want none", got)
-	}
-	t.Setenv(engine.PreviewEnv, "1")
 	info := m.RootInfo()
 	if !info.PreviewEngines {
-		t.Fatal("preview on: PreviewEngines is false")
+		t.Fatal("PreviewEngines is false")
 	}
 	_, hostOK := engine.For(engine.Next)
 	if !hostOK {
@@ -360,5 +352,9 @@ func TestRootInfoEngines(t *testing.T) {
 	}
 	if c := info.Engines[0].EngineCaps; !c.Known || c.Bridge || !slices.Equal(c.MemoryChoices, []int{3072, 4096, 6144}) {
 		t.Errorf("new engine option = %+v", c)
+	}
+	t.Setenv(engine.PreviewEnv, "1")
+	if again := m.RootInfo(); len(again.Engines) != len(info.Engines) || again.PreviewEngines != info.PreviewEngines {
+		t.Errorf("preview variable changed the engine list: %+v -> %+v", info, again)
 	}
 }

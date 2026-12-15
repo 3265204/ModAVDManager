@@ -2,6 +2,7 @@ package emu
 
 import (
 	"fmt"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -16,6 +17,11 @@ import (
 // argument: the features are separated by ';' inside it.
 const nextRendererFeatures = "VulkanAllocateUncachedHostVisibleAsCached:enabled;" +
 	"VulkanAstcEmulation:enabled;VulkanEtc2Emulation:enabled"
+
+// Separate from the classic bridge marker: no bridge setup, installer or recovery.
+func nextWritableMarker(dir string) string {
+	return filepath.Join(dir, "modavd-next-writable-system")
+}
 
 // nextLaunchArgs is the new engine's emulator.exe argument list: the set
 // verified on a real boot that could boot and run games. Only these are passed;
@@ -41,6 +47,9 @@ func nextLaunchArgs(avdName string, console, memoryMB int, o launchOptions, qemu
 		"-grpc", strconv.Itoa(console + 2),
 		"-grpc-use-token",
 	}
+	if o.writableSystem {
+		args = append(args, "-writable-system")
+	}
 	if !o.sound {
 		// -no-audio, not -audio none: the new launcher still turns the mixer on
 		// with -audio none.
@@ -55,6 +64,10 @@ func nextLaunchArgs(avdName string, console, memoryMB int, o launchOptions, qemu
 		"-no-metrics",
 		"-no-netsim",
 		"-no-window",
+		// The guest kernel console goes to the engine's stdout, which is the instance's emulator log. A guest that
+		// dies before adb (WHPX "Unexpected VP exit code 4" a few seconds into boot on a user's machine) leaves
+		// nothing else: the kernel logs the problem report and stop_record save are read through adb.
+		"-show-kernel",
 		// The screenshot shared memory: the new engine's console has no
 		// "screenrecord webrtc start", so the bundled capture library cannot ask
 		// for it on demand as it does on the classic engine. Always on; measured

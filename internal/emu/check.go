@@ -22,6 +22,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -51,17 +52,19 @@ const (
 // Check runs all host checks (path, components, emulator, acceleration, vulkan, disk).
 func (m *Manager) Check(ctx context.Context, opt CheckOptions) (*CheckResult, error) {
 	comps := m.Root.Components()
-	preview := engine.PreviewEnabled()
+	// The engines beyond classic this host can run; the new engine is one of
+	// them on Windows, with or without the preview variable.
+	showEngines := len(m.engineOptions()) > 0
 
 	// The slow ones (a child process each) run side by side, like AUTO-MAS run_prechecks.
 	// The acceleration probe is per engine (its own launcher, its own cache entry, as
-	// in precheckBeforeLaunch): the classic result is the check's own item, and with
-	// the preview switch on the new engine is probed too, so neither engine's result
-	// decides for the other. With the switch off nothing extra runs.
+	// in precheckBeforeLaunch): the classic result is the check's own item, and when
+	// another engine is offered it is probed too, so neither engine's result decides
+	// for the other.
 	var accel, nextAccel, vulkan CheckItem
 	var wg sync.WaitGroup
 	wg.Go(func() { accel = m.accelerationItem(ctx, !opt.Refresh, engine.Classic) })
-	if preview {
+	if showEngines {
 		wg.Go(func() { nextAccel = m.accelerationItem(ctx, !opt.Refresh, engine.Next) })
 	}
 	wg.Go(func() { vulkan = m.graphicsItem(ctx, !opt.Refresh) })
@@ -70,11 +73,15 @@ func (m *Manager) Check(ctx context.Context, opt CheckOptions) (*CheckResult, er
 		return nil, err
 	}
 
+	// Where the new engine is usable either system image meets the image item; otherwise (and for every root that has
+	// Android 14) it is the classic check as it was. Where Android 17 alone meets it, the acceleration item is the new
+	// engine's too (rootAccelerationItem): that is the only engine this root can boot.
+	choice := ImageChoiceOf(m.Root)
 	items := []CheckItem{
 		pathItem(m.Root.Dir),
-		componentsItem(comps, m.missingAdvice),
+		componentsItemFor(comps, choice, m.missingAdvice),
 		platformEmulatorItem(m.emulatorFacts()),
-		accel,
+		rootAccelerationItem(choice, accel, nextAccel),
 		vulkan,
 		m.diskItemNow(),
 	}
@@ -82,12 +89,13 @@ func (m *Manager) Check(ctx context.Context, opt CheckOptions) (*CheckResult, er
 	if it, ok := portsItem(m.Root.Ports(), m.Root.CheckPorts()); ok {
 		items = append(items[:1], append([]CheckItem{it}, items[1:]...)...)
 	}
-	res := &CheckResult{RootInfo: m.RootInfo(), Ready: true, Items: items, Components: ComponentStatuses(comps)}
+	res := &CheckResult{RootInfo: m.RootInfo(), Ready: true, Items: items, Components: ComponentStatuses(comps),
+		SystemImage: SystemImageInfoFor(choice)}
 	if _, failed := firstBlockingFailure(items); failed {
 		res.Ready = false
 	}
-	// The page judges each instance by its engine: with the preview switch off there
-	// is only the classic one and the JSON stays as it was.
+	// The page judges each instance by its engine: the engine entries are there
+	// whenever the create form can offer one.
 	if res.PreviewEngines {
 		res.EngineChecks = m.engineChecks(items, map[engine.Kind]CheckItem{
 			engine.Classic: accel,
@@ -102,7 +110,9 @@ func (m *Manager) Check(ctx context.Context, opt CheckOptions) (*CheckResult, er
 // emulator and acceleration, judged as a boot of it would be. accel is each
 // engine's own acceleration item, from the same per-engine probe and cache as
 // precheckBeforeLaunch, so one launcher's failure never blocks the other engine.
-// The classic entry has the same verdict as CheckResult.Ready.
+// The classic entry has the same verdict as CheckResult.Ready, except on a root whose image item is met by Android 17
+// alone: Ready is true there, and the classic entry still lists the missing Android 14 image, because a classic
+// instance cannot boot without it.
 func (m *Manager) engineChecks(items []CheckItem, accel map[engine.Kind]CheckItem) []EngineCheck {
 	common := make([]CheckItem, 0, len(items))
 	for _, it := range items {
@@ -356,6 +366,52 @@ func componentsItem(comps []root.ComponentStatus, advice func(missing []string) 
 		Reason: "这个目录里缺少：" + strings.Join(missing, "、"),
 		Advice: advice(missing),
 	}
+}
+
+// ImageChoiceOf is the state of the two system images of r: the new engine counts when this host runs it (the same
+// condition as the create form offering it) and its programs are in the package.
+func ImageChoiceOf(r *root.Root) root.ImageChoice {
+	spec, ok := engine.For(engine.Next)
+	return r.ImageChoice(ok && engine.Offered(spec) && r.NextEngineAvailable())
+}
+
+// componentsItemFor is componentsItem for the root's required components. Without a choice (no new engine, or Android
+// 14 installed) it is componentsItem unchanged. With one, the image is judged by what is on disk: Android 17 alone
+// satisfies it and is named in the list; with neither, the missing item is "系统镜像（Android 14 或 Android 17）" and
+// the advice offers both downloads.
+func componentsItemFor(comps []root.ComponentStatus, c root.ImageChoice, advice func([]string) string) CheckItem {
+	if !c.Differs() {
+		return componentsItem(comps, advice)
+	}
+	view := make([]root.ComponentStatus, len(comps))
+	copy(view, comps)
+	for k := range view {
+		if view[k].ID != "system-image" {
+			continue
+		}
+		if c.Next {
+			view[k].Name, view[k].Installed = root.NextSystemImageName, true
+		} else {
+			view[k].Name = root.SystemImageChoiceName
+		}
+	}
+	return componentsItem(view, func(missing []string) string {
+		if slices.Contains(missing, root.SystemImageChoiceName) {
+			return root.FetchComponentsChoiceAdvice
+		}
+		return advice(missing)
+	})
+}
+
+// rootAccelerationItem is the acceleration item of the root's own check: the classic probe's, as it always was. Where
+// Android 17 alone meets the image item (the choice differs and Android 17 is the image there), the root can boot only
+// through the new engine, so its probe is the one that counts: its verdict and its reason, the same as the new engine's
+// boot gate reads. nextAccel is the zero item when no engine beyond classic is offered, which a choice never is.
+func rootAccelerationItem(c root.ImageChoice, classic, next CheckItem) CheckItem {
+	if c.Differs() && c.Next {
+		return next
+	}
+	return classic
 }
 
 // missingAdvice is the root's advice for missing components (package / manager component-fetch action).

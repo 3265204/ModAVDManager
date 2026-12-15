@@ -89,7 +89,8 @@ func (s *server) handleCreate(w http.ResponseWriter, r *http.Request) {
 		}
 		req.Engine = k
 	}
-	// The preview switch is enforced here as on the other entry points, before a job starts.
+	// The engine choice (the preview mechanism, when one is behind it, and the
+	// host) is enforced here as on the other entry points, before a job starts.
 	if _, err := avd.EngineSpec(req.Engine); err != nil {
 		writeError(w, err)
 		return
@@ -435,6 +436,7 @@ func (s *server) handleStop(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if runtime.GOOS == "windows" {
+			s.setProgress(j, jobProgress{Step: "stop", Message: fmt.Sprintf("实例 %d 正在准备关机", i), Total: progressTotal})
 			// A cancellation before Stop takes the restart lock would release
 			// the very lock that should reject this request.
 			opt.BeforeShutdown = prepare
@@ -588,6 +590,10 @@ func (s *server) handleComponents(w http.ResponseWriter, r *http.Request) {
 			}
 			res.Engine = string(k)
 			res.Components = toDiagComponents(emu.ComponentStatuses(s.root.EngineComponents(string(k))))
+			res.PlayStore = components.NextPlayStoreState(s.root)
+			store := playStoreComponent(res.PlayStore)
+			store.ID = root.NextPlayStoreID
+			res.Components = append(res.Components, store)
 		}
 	}
 	writeJSON(w, http.StatusOK, res)
@@ -700,13 +706,9 @@ func (s *server) handleComponentsFetch(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if k == engine.Next {
-			// the preview switch and the host, before a job starts (as create --engine)
+			// the engine choice (preview mechanism and host), before a job starts (as create --engine)
 			if _, err := avd.EngineSpec(k); err != nil {
 				writeError(w, err)
-				return
-			}
-			if body.PlayStore {
-				writeError(w, errs.New(errs.Usage, "补全新引擎的组件时不能同时补全 Google Play 商店"))
 				return
 			}
 			engineNext = true

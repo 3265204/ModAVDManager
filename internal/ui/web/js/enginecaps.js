@@ -17,8 +17,10 @@ const ENGINE_ALLOWS = {
   change: (x) => x.known, // settings, proxy: anything that changes the instance
 };
 
-// A classic instance can have host-specific limits even without the engine
-// preview. Only an absent capability record means the legacy unrestricted UI.
+// The engine's capabilities of an instance, whenever the back end gives them (InstanceInfo.engine_caps): a new
+// engine's instance, and a classic instance on a host with its own limits (Linux), even when no engine beyond classic
+// is offered. null = no limits known (a classic instance on Windows): the page is then exactly what it was and every
+// item stays as before.
 export function engineCapsOf(inst) {
   return inst?.engine_caps || null;
 }
