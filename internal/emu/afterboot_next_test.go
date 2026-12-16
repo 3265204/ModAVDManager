@@ -160,6 +160,114 @@ func TestAfterBootNextAutoTrimSkipsFirstSetupAndCreate(t *testing.T) {
 	}
 }
 
+// TestAfterBootNextDownloadDisk: the download disk is set up after the new engine's boot
+// setup, also on a first boot whose automatic trim is skipped, but only on a rooted boot
+// that completed: without root (KernelSU off) the script's `su 0` cannot run, and a boot
+// that asks for a KernelSU restart tunes after the restart. download_disk = false still
+// runs the script, with `off`, to remove the disks of an earlier boot. A create's boot
+// does neither: the instance is shut down right after its setup.
+func TestAfterBootNextDownloadDisk(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		noRoot   bool
+		restart  bool
+		enabled  bool
+		creating bool
+		daemon   int
+		off      int
+	}{
+		{"rooted", false, false, true, false, 1, 0},
+		{"no root", true, false, true, false, 0, 0},
+		{"KernelSU restart", false, true, true, false, 0, 0},
+		{"turned off", false, false, false, false, 0, 1},
+		{"create's boot", false, false, true, true, 0, 0},
+		{"create's boot, turned off", false, false, false, true, 0, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, _ := portPlanRoot(t)
+			m := New(r, nil)
+			inst := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
+			i := inst.Index
+			fastDebloatWait(t)
+			f := &nextBootFake{ksuRestart: tc.restart}
+			m.ADB.Exec = f.exec
+			fakeNextQemu(t)
+			s := instsettings.Defaults()
+			s.DownloadDisk = tc.enabled
+			if tc.noRoot {
+				s.NextKernelSU = "off"
+			}
+			if tc.creating {
+				if err := m.setCreation(i, creationCreating, "", ""); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := m.afterBoot(t.Context(), inst, s, setupLaunched, "", time.Time{}, "", "", &progressor{}); err != nil {
+				t.Fatal(err)
+			}
+			if got := f.count("modavd-dldisk.sh daemon"); got != tc.daemon {
+				t.Errorf("daemon ran %d times, want %d: %q", got, tc.daemon, f.cmds)
+			}
+			if got := f.count("modavd-dldisk.sh off"); got != tc.off {
+				t.Errorf("off ran %d times, want %d: %q", got, tc.off, f.cmds)
+			}
+			// The first setup's trim is skipped; the download disk is not behind that check.
+			if tc.daemon == 1 && f.count(nextDiscardProbe) != 0 {
+				t.Errorf("the first setup probed for a trim: %q", f.cmds)
+			}
+		})
+	}
+}
+
+// A cancel during the download disk step ends the start: the step is optional, but its cancellation is the
+// caller's, and the boot must not go on as if it were complete.
+func TestAfterBootNextDownloadDiskCancel(t *testing.T) {
+	r, _ := portPlanRoot(t)
+	m := New(r, nil)
+	inst := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
+	fastDebloatWait(t)
+	f := &nextBootFake{}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	m.ADB.Exec = func(c context.Context, args []string, stdout, stderr io.Writer) int {
+		if strings.Contains(strings.Join(args, " "), "modavd-dldisk.sh daemon") {
+			cancel()
+		}
+		return f.exec(c, args, stdout, stderr)
+	}
+	fakeNextQemu(t)
+	if _, err := m.afterBoot(ctx, inst, instsettings.Defaults(), setupLaunched, "", time.Time{}, "", "", &progressor{}); errs.CodeOf(err) != errs.Canceled {
+		t.Fatalf("cancel in the download disk step: err = %v, want Canceled", err)
+	}
+}
+
+// A download disk the script could not turn off (exit 1: an unreadable image, a kept disk) is a warning.
+func TestAfterBootNextDownloadDiskOffFailure(t *testing.T) {
+	r, _ := portPlanRoot(t)
+	var warns []string
+	m := New(r, logx.New(func(level logx.Level, msg string) {
+		if level == logx.Warn {
+			warns = append(warns, msg)
+		}
+	}))
+	inst := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
+	fastDebloatWait(t)
+	f := &nextBootFake{fail: []string{"modavd-dldisk.sh off"}}
+	m.ADB.Exec = f.exec
+	fakeNextQemu(t)
+	s := instsettings.Defaults()
+	s.DownloadDisk = false
+	if _, err := m.afterBoot(t.Context(), inst, s, setupLaunched, "", time.Time{}, "", "", &progressor{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range warns {
+		if strings.Contains(w, "关闭没做完") {
+			return
+		}
+	}
+	t.Errorf("no warning that the download disk was not turned off: %q", warns)
+}
+
 // linkerBootFake answers the linker64 alias step's guest commands through adb.Client.Exec: a synthetic API 37
 // linker comes from "pull", the mount is accepted and its hash verifies. noRoot makes the probe say su is not root.
 type linkerBootFake struct {
@@ -199,7 +307,7 @@ func (f *linkerBootFake) exec(_ context.Context, args []string, stdout, _ io.Wri
 		switch {
 		case cmd == "svc bluetooth disable":
 		case cmd == nextProbe:
-			fakeModuleProbe(stdout, guestpatch.SHA256Hex(f.orig), f.fix)
+			fakeModuleProbe(stdout, guestpatch.SHA256Hex(f.orig), f.fix, fmt.Sprint(nextModuleVersion))
 		case cmd == linkerProbeScript:
 			uid := "0"
 			if f.noRoot {
@@ -373,6 +481,9 @@ type nextBootFake struct {
 	// disabled are the packages the guest reports as disabled, for `pm list packages -d`.
 	disabled []string
 	fail     []string // a command containing one of these exits 1
+	// ksuRestart: the module probe reports an installed module without a versionCode, so
+	// the boot installs it again and asks for a KernelSU restart instead of tuning.
+	ksuRestart bool
 	// listShort: the first this many full-list reads answer a short list (a boot that just finished: pm exits 0
 	// while the list has not arrived). servedShort counts the short answers that were given.
 	listShort   int
@@ -456,7 +567,17 @@ func (f *nextBootFake) exec(_ context.Context, args []string, stdout, _ io.Write
 	case cmd == "su 0 sh -c '"+nextDiscardProbe+"'":
 		fmt.Fprintln(stdout, f.discard)
 	case cmd == nextProbe:
-		fakeModuleProbe(stdout, guestpatch.SHA256Hex([]byte("stock")), guestpatch.SHA256Hex([]byte(fakeAliasData)))
+		version := fmt.Sprint(nextModuleVersion)
+		if f.ksuRestart {
+			version = ""
+		}
+		fakeModuleProbe(stdout, guestpatch.SHA256Hex([]byte("stock")), guestpatch.SHA256Hex([]byte(fakeAliasData)), version)
+	case strings.Contains(cmd, "MODAVD_MODULE_INSTALLED"):
+		fmt.Fprintln(stdout, "MODAVD_MODULE_INSTALLED")
+	case strings.Contains(cmd, "modavd-dldisk.sh daemon"):
+		fmt.Fprintf(stdout, "modavd-dldisk: started\n%s\nwatchers: 4321\n", statusMarker)
+	case strings.Contains(cmd, "modavd-dldisk.sh off"):
+		fmt.Fprintln(stdout, "modavd-dldisk: stopped")
 	case cmd == linkerStateScript:
 		fmt.Fprintln(stdout, "orig="+guestpatch.SHA256Hex([]byte(fakeAliasData)))
 	case strings.Contains(cmd, "sha256sum /proc/$1/root"):
@@ -577,8 +698,8 @@ func fakeInstalledPlayModule(t *testing.T, m *Manager, inst *avd.Instance) {
 	}
 }
 
-func fakeModuleProbe(out io.Writer, orig, fix string) {
-	fmt.Fprintf(out, "installed\noriginal=%s\nalias=%s\nversionCode=%d\n%s  linker64.alias\n", orig, fix, nextModuleVersion, fix)
+func fakeModuleProbe(out io.Writer, orig, fix, version string) {
+	fmt.Fprintf(out, "installed\noriginal=%s\nalias=%s\nversionCode=%s\n%s  linker64.alias\n", orig, fix, version, fix)
 }
 
 // nextBootInstance creates the API 37 Play image used by the setup tests.
