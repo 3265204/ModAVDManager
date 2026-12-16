@@ -654,7 +654,6 @@
   "跟随系统（{language}）": "Follow system ({language})",
   "跟随系统": "Follow system",
   "路径": "Paths",
-  "软件渲染（没有可用的显卡驱动）": "software rendering (no usable graphics driver)",
   "软件渲染：显卡驱动不可用，游戏会卡": "Software rendering: no usable graphics driver, games will lag",
   "过程（{n} 条）": "Steps ({n})",
   "运行中": "Running",
@@ -942,5 +941,11 @@
   "将删除 {names}，共 {size}。删除后不能恢复。": "This deletes {names}, {size} in total. It cannot be undone.",
   "旧组件已清理": "Old components cleaned up",
   "清理…": "Clean up...",
-  "腾出 {size}。": "Freed {size}."
+  "腾出 {size}。": "Freed {size}.",
+  "上次检测的结果，下次开机会重新检测": "Last detection result; it will be checked again at the next start",
+  "显卡驱动有问题，退回了软件渲染": "graphics driver has a problem, fell back to software rendering",
+  "渲染方式": "Render mode",
+  "硬件（host）": "Hardware (host)",
+  "软件渲染：游戏会卡": "Software rendering: games will lag",
+  "软件（software）": "Software (software)"
 }
