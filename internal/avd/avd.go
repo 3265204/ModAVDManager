@@ -950,7 +950,26 @@ func validateTitle(title string) error {
 // StockInstallerKey records that a new instance should keep Android's stock installer.
 const StockInstallerKey = "stockInstaller"
 
-// EngineSpec checks an engine choice for creating an instance: a known engine,
+// ClassicCreationRetired is the refusal of every entry point that would make
+// another Android 14 instance (create, clone) or download its image.
+const ClassicCreationRetired = "不再支持新建安卓 14 实例，已有的安卓 14 实例照常能用"
+
+// NewInstanceSpec checks an engine choice for a NEW instance. On Windows only
+// the new engine (Android 17) is accepted, and "" means it too: Android 14 is
+// retired for new instances there, while its existing instances keep working
+// through EngineSpec. Other hosts cannot run the new engine and keep the
+// classic one as before.
+func NewInstanceSpec(k engine.Kind) (engine.Spec, error) {
+	if k == "" {
+		k = engine.DefaultForHost()
+	}
+	if k == engine.Classic && root.CurrentPlatform().Windows() {
+		return engine.Spec{}, errs.New(errs.Usage, ClassicCreationRetired)
+	}
+	return EngineSpec(k)
+}
+
+// EngineSpec checks an engine choice for an existing instance: a known engine,
 // allowed by the preview mechanism (ENGINE-DESIGN §7.8; no engine is behind it
 // in this version) and runnable on this host. It returns the engine's
 // description so callers write the same values.
