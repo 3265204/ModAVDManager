@@ -176,6 +176,9 @@ type InstanceInfo struct {
 	// DataSpace is the data disk's host side and /data's free space after the last boot (autogrow.go; the guest is not
 	// asked).
 	DataSpace DataSpace `json:"data_space"`
+	// DataGrowth describes pending Next disk or guest growth. Omitted on
+	// classic and after confirmed growth.
+	DataGrowth *DataGrowth `json:"data_growth,omitempty"`
 }
 
 // EngineCaps is what an instance's engine can do, as the page needs it

@@ -604,6 +604,7 @@ type StatusResult struct {
 	Ports      emu.Ports `json:"ports"`
 	// DataSpace: emu.InstanceInfo.DataSpace (the data disk on the host, /data's free space after the last boot)
 	DataSpace   emu.DataSpace      `json:"data_space"`
+	DataGrowth  *emu.DataGrowth    `json:"data_growth,omitempty"`
 	NextAppRoot *emu.AppRootStatus `json:"next_app_root,omitempty"`
 }
 
@@ -938,7 +939,8 @@ func statusOf(in *emu.InstanceInfo) *StatusResult {
 	return &StatusResult{Index: in.Index, Name: in.Name, Status: in.Status, Running: in.Running, Booted: in.Booted, Window: in.Window,
 		Busy: in.Busy, PID: in.PID, Creation: in.Creation, CreationError: in.CreationError, CreationLog: in.CreationLog,
 		CreationProgress: in.CreationProgress, SetupStep: in.SetupStep, SetupProgress: in.SetupProgress,
-		SetupUnfinished: in.SetupUnfinished, Serial: in.Serial, AdbAddress: in.AdbAddress, Ports: in.Ports, DataSpace: in.DataSpace, NextAppRoot: in.NextAppRoot}
+		SetupUnfinished: in.SetupUnfinished, Serial: in.Serial, AdbAddress: in.AdbAddress, Ports: in.Ports, DataSpace: in.DataSpace,
+		DataGrowth: in.DataGrowth, NextAppRoot: in.NextAppRoot}
 }
 
 // ---- run functions -----------------------------------------------------------------------------------------------
