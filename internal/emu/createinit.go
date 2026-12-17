@@ -310,7 +310,7 @@ func (p *createProgress) stage(step, msg string) {
 	} else if k := p.next(step); k >= 0 {
 		p.advance(k)
 	}
-	p.send(step, msg)
+	p.send(step, msg, false)
 }
 
 // boot is the Progress of the boots inside the setup.
@@ -319,7 +319,7 @@ func (p *createProgress) boot(ev Progress) {
 	switch step {
 	case "boot":
 		// the boot wait (Start counts it by the clock) or its end (the tuning that follows starts the next stage)
-		if ev.Done < progressBooted && p.pos < len(p.plan) && p.plan[p.pos].step == "launch" && p.bootLog != nil {
+		if !ev.BootComplete && p.pos < len(p.plan) && p.plan[p.pos].step == "launch" && p.bootLog != nil {
 			p.part = max(p.part, bootLogShare(p.bootLog()))
 		}
 	case "done":
@@ -334,18 +334,18 @@ func (p *createProgress) boot(ev Progress) {
 			p.advance(k)
 		}
 	}
-	p.send(step, msg)
+	p.send(step, msg, ev.BootComplete && step == "boot")
 }
 
 // send reports the bar. It never goes back (stages only advance, the boot milestones only add up) and stays below
 // 100 % until done: the shutdown is the last stage, and only done completes it.
-func (p *createProgress) send(step, msg string) {
+func (p *createProgress) send(step, msg string, bootComplete bool) {
 	done := p.done()
 	if step == "done" {
 		done = progressTotal
 	}
 	if p.fn != nil {
-		p.fn(Progress{Step: step, Message: msg, Done: done, Total: progressTotal})
+		p.fn(Progress{Step: step, Message: msg, Done: done, Total: progressTotal, BootComplete: bootComplete})
 	}
 }
 
@@ -442,11 +442,16 @@ func (m *Manager) setupNew(ctx context.Context, i int, cfg *avd.Ini, req CreateR
 	}
 	prog.fn = func(ev Progress) {
 		now := time.Now()
-		if lastStep != ev.Step {
+		changed := lastStep != ev.Step
+		if changed {
 			logElapsed(now)
 			lastStep, stepStart = ev.Step, now
 		}
-		logStep("create instance %d [%s] %s", i, ev.Step, ev.Message)
+		// The boot heartbeat still goes to progress listeners and the
+		// on-disk countdown, but repeat polls do not fill the setup log.
+		if ev.Step != "boot" || changed || ev.BootComplete {
+			logStep("create instance %d [%s] %s", i, ev.Step, ev.Message)
+		}
 		timing.update(&ev, prog.pos, now)
 		m.writeCreateProgress(i, ev)
 		if req.Progress != nil {
@@ -484,7 +489,7 @@ func (m *Manager) setupNew(ctx context.Context, i int, cfg *avd.Ini, req CreateR
 		if err == nil {
 			prog.stage("create_stop", fmt.Sprintf("实例 %d 初始化做完，先 sync 再正常关机", i))
 		} else {
-			prog.send("create_stop", fmt.Sprintf("实例 %d 初始化没做完，先 sync 再正常关机", i))
+			prog.send("create_stop", fmt.Sprintf("实例 %d 初始化没做完，先 sync 再正常关机", i), false)
 		}
 		sctx, scancel := context.WithTimeout(context.WithoutCancel(ctx), createStopTimeout)
 		stopErr = createStop(m, context.WithValue(sctx, stopOriginKey{}, "create-final"), i)

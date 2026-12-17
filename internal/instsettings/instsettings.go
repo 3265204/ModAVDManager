@@ -845,14 +845,53 @@ func rememberAppRootTypo(vals map[string]fileValue, parts []string, line int) {
 	if _, set := vals[KeyNextAppRoot]; set || len(parts) == 0 {
 		return
 	}
+	if appRootKeyLooksMisspelled(parts) {
+		vals[KeyNextAppRoot] = fileValue{line: line, invalid: true}
+	}
+}
+
+func appRootKeyLooksMisspelled(parts []string) bool {
 	name := strings.ToLower(strings.Join(parts, ""))
 	name = strings.NewReplacer("_", "", "-", "", ".", "", " ", "").Replace(name)
 	name = strings.TrimPrefix(name, "guest")
-	if strings.HasSuffix(name, "approot") || strings.HasPrefix(name, "nextappr") ||
+	// Keep the prior fail-closed cases: a key previously treated as
+	// ambiguous must not turn into consent to revoke on upgrade.
+	priorTypo := strings.HasSuffix(name, "approot") || strings.HasPrefix(name, "nextappr") ||
 		strings.HasPrefix(name, "nextapp") && strings.HasSuffix(name, "oot") ||
-		strings.HasPrefix(name, "next") && strings.HasSuffix(name, "root") {
-		vals[KeyNextAppRoot] = fileValue{line: line, invalid: true}
+		strings.HasPrefix(name, "next") && strings.HasSuffix(name, "root")
+	return priorTypo || nearAppRootKey(name)
+}
+
+// nearAppRootKey recognizes up to two edits to the normalized key, counting
+// an adjacent swap as one edit. Keep the matrix bounded by the fixed key, even
+// for arbitrary unknown TOML keys.
+func nearAppRootKey(name string) bool {
+	const want = "nextapproot"
+	const maxEdits = 2
+	if len(name) < len(want)-maxEdits || len(name) > len(want)+maxEdits {
+		return false
 	}
+	var distance [len(want) + maxEdits + 1][len(want) + 1]int
+	for i := 0; i <= len(name); i++ {
+		distance[i][0] = i
+	}
+	for j := range distance[0] {
+		distance[0][j] = j
+	}
+	for i := 1; i <= len(name); i++ {
+		for j := 1; j <= len(want); j++ {
+			sub := 0
+			if name[i-1] != want[j-1] {
+				sub = 1
+			}
+			d := min(distance[i-1][j]+1, distance[i][j-1]+1, distance[i-1][j-1]+sub)
+			if i > 1 && j > 1 && name[i-1] == want[j-2] && name[i-2] == want[j-1] {
+				d = min(d, distance[i-2][j-2]+1)
+			}
+			distance[i][j] = d
+		}
+	}
+	return distance[len(name)][len(want)] <= maxEdits
 }
 
 // keyValue takes one key = value under table into vals. An inline table is walked into.
@@ -872,7 +911,11 @@ func keyValue(p *unstable.Parser, table []string, e *unstable.Node, vals map[str
 	o, ok := optionAt(path)
 	if !ok {
 		rememberAppRootTypo(vals, parts, line)
-		warn("%s 第 %d 行有一个不认识的开关，不用它%s", FileName, line, suggestion(path))
+		if appRootKeyLooksMisspelled(parts) && parts[len(parts)-1] != "next_app_root" {
+			warn("%s 第 %d 行有一个不认识的开关，不用它（是不是要写 %s？）", FileName, line, KeyNextAppRoot)
+		} else {
+			warn("%s 第 %d 行有一个不认识的开关，不用它%s", FileName, line, suggestion(path))
+		}
 		return
 	}
 	value, auto, ok := valueOf(o, v)
