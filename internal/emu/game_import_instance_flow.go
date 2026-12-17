@@ -103,7 +103,7 @@ func (m *Manager) importFromInstance(ctx context.Context, target int, source gam
 		if !slices.Contains(pkgs, g.Package) {
 			return nil, errs.New(errs.InvalidArgument, "请选择第三方应用")
 		}
-		plan, err := planInstanceGame(ctx, src, g.Package)
+		plan, err := planInstanceGame(ctx, src, g.Package, true)
 		if err != nil {
 			return nil, err
 		}
@@ -423,7 +423,7 @@ func importInstanceGame(ctx context.Context, src, dst importDevice, plan instanc
 			result.Incomplete = true
 			return result, err
 		}
-		if err := copyResourceSelected(ctx, src, resDev, r.Path, r.Size, r.Unreadable, r.Example, plan.Overwrite, p, r.Excluded); err != nil {
+		if err := copyResourceSelected(ctx, src.as(plan.SourceIdentity), resDev, r.Path, r.Size, r.Unreadable, r.Example, plan.Overwrite, p, r.Excluded); err != nil {
 			result.Incomplete = true
 			if e := ctxErr(ctx); e != nil {
 				return result, e
