@@ -105,7 +105,8 @@ type InstanceInfo struct {
 	PlayStore bool `json:"play_store"`
 	// PlayStorePartial: an install failed and could not take back all it put in (the record is "partial"); uninstall
 	// removes what is there, another install completes it.
-	PlayStorePartial bool `json:"play_store_partial"`
+	PlayStorePartial bool           `json:"play_store_partial"`
+	NextAppRoot      *AppRootStatus `json:"next_app_root,omitempty"`
 	// KernelSU: KernelSU was enabled on this instance (mas-avd.json instances.<i>.kernelsu, set by `ksu <i> install`,
 	// cleared by uninstall; kernelsu.go). Read from that record only; `ksu <i> status` asks the guest.
 	KernelSU        bool `json:"kernelsu"`
@@ -396,7 +397,7 @@ type StartOptions struct {
 	installerXStockRecovery bool
 	// kernelSURamdisk is a private trial boot override used during KernelSU installation.
 	kernelSURamdisk string
-	nextRestarted   bool // one cold restart at most for first Play setup
+	nextRestarted   bool // one cold restart for Play setup or app root revocation
 	// creating: create's own first boot (crud.go), which may boot an instance whose metadata says creating.
 	creating bool
 	// noAutoTrim: the caller trims itself after this boot (disk reclaim, reclaim.go), so the boot's

@@ -89,6 +89,85 @@ func TestAfterBootNextInit(t *testing.T) {
 	}
 }
 
+// Without the running process there is no identity to record an app root
+// revocation under: the pending record is kept and the boot goes on.
+func TestAfterBootNextNoProcessKeepsAppRoot(t *testing.T) {
+	r, _ := portPlanRoot(t)
+	m := New(r, nil)
+	noQemuProcesses(t)
+	fastDebloatWait(t)
+	inst := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
+	if err := m.writeInitMeta(inst.Index, true, "pixel", "", false, "", nil); err != nil {
+		t.Fatal(err)
+	}
+	m.recordNextDebloatVersion(inst.Index)
+	if err := markAppRoot(inst, appRootPending); err != nil {
+		t.Fatal(err)
+	}
+	saved := afterBootFindQemu
+	afterBootFindQemu = func(*Manager, int) (win.Process, bool, error) { return win.Process{}, false, nil }
+	t.Cleanup(func() { afterBootFindQemu = saved })
+	f := &nextBootFake{}
+	m.ADB.Exec = f.exec
+	result, err := m.afterBoot(t.Context(), inst, instsettings.Defaults(), setupAdopted, "", time.Time{}, "", "", &progressor{})
+	if err != nil || result.nextRestart {
+		t.Fatalf("%+v, %v", result, err)
+	}
+	if state, _ := readAppRoot(inst); state != appRootPending {
+		t.Fatalf("state = %q, want the pending record kept", state)
+	}
+	if f.count(managerPackage) != 0 || f.count(".allowlist") != 0 {
+		t.Fatalf("app root touched without a process: %q", f.cmds)
+	}
+}
+
+// A next_app_root value that was not understood is not a choice of "off": the boot keeps the recorded app root
+// state instead of revoking grants and restarting on the fallback (instsettings.Settings.Invalid).
+func TestAfterBootNextInvalidAppRootKeepsState(t *testing.T) {
+	r, _ := portPlanRoot(t)
+	var warnings []string
+	m := New(r, logx.New(func(level logx.Level, msg string) {
+		if level == logx.Warn {
+			warnings = append(warnings, msg)
+		}
+	}))
+	noQemuProcesses(t)
+	fakeNextQemu(t)
+	fastDebloatWait(t)
+	inst := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
+	if err := m.writeInitMeta(inst.Index, true, "pixel", "", false, "", nil); err != nil {
+		t.Fatal(err)
+	}
+	m.recordNextDebloatVersion(inst.Index)
+	if err := markAppRoot(inst, appRootActive); err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, instsettings.Path(inst.Dir), "[guest]\nnext_app_root = \"yes\"\n")
+	f := &nextBootFake{}
+	m.ADB.Exec = f.exec
+	settings, _ := instsettings.Load(inst.Dir, nil)
+	if !settings.Invalid(instsettings.KeyNextAppRoot) {
+		t.Fatal("the test file's value is not invalid")
+	}
+	result, err := m.afterBoot(t.Context(), inst, settings, setupLaunched, "", time.Time{}, "", "", &progressor{})
+	if err != nil || result.nextRestart {
+		t.Fatalf("%+v, %v", result, err)
+	}
+	kept := false
+	for _, w := range warnings {
+		kept = kept || strings.Contains(w, "应用 root 设置这次不动")
+	}
+	if !kept {
+		t.Fatalf("the invalid-value branch was not reached: %q", warnings)
+	}
+	if state, _ := readAppRoot(inst); state != appRootActive {
+		t.Fatalf("state = %q, want the active record kept", state)
+	}
+	if f.count(managerPackage) != 0 || f.count(".allowlist") != 0 {
+		t.Fatalf("app root touched on an invalid value: %q", f.cmds)
+	}
+}
+
 // An active hook needs no printk command over ADB. A staged update, late hook
 // or failed read uses the old best-effort command, not another installation.
 func TestAfterBootNextConsole(t *testing.T) {

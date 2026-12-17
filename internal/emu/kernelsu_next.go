@@ -191,6 +191,10 @@ const nextModuleProbe = `probe_module() (
   sha256sum linker64.alias vulkan.ranchu.so libndk_translation.so 2>/dev/null || true
 )
 probe_module ` + nextModuleDir + `
+if [ -d ` + nextModuleDir + ` ]; then
+  test ! -f ` + nextModuleDir + `/disable || echo disabled
+  test ! -f ` + nextModuleDir + `/remove || echo removed
+fi
 if [ -d ` + nextUpdateDir + ` ]; then
   echo ` + nextPendingMarker + `
   probe_module ` + nextUpdateDir + `
@@ -199,9 +203,9 @@ fi`
 const nextProbe = `su 0 sh -c 'test -x /data/adb/ksud || { echo missing; exit; }; echo installed; ` + nextConsoleProbe + nextModuleProbe + `'`
 
 type nextModuleState struct {
-	installed, consoleQuiet bool
-	nextModuleFiles         // current boot
-	pending                 *nextModuleFiles
+	installed, disabled, removed, consoleQuiet bool
+	nextModuleFiles                            // current boot
+	pending                                    *nextModuleFiles
 }
 
 type nextModuleFiles struct {
@@ -228,6 +232,14 @@ func readNextModule(g guestIO) (nextModuleState, error) {
 		case "installed":
 			if s.pending == nil {
 				s.installed = true
+			}
+		case "disabled":
+			if s.pending == nil {
+				s.disabled = true
+			}
+		case "removed":
+			if s.pending == nil {
+				s.removed = true
 			}
 		case "printk":
 			if s.pending == nil {
@@ -359,6 +371,14 @@ func (m *Manager) ensureNextKernelSU(ctx context.Context, inst *avd.Instance, mo
 	if err != nil {
 		return boot, err
 	}
+	if state.removed || state.disabled {
+		if err := m.restoreNextModule(inst.Index, fx.guestIO, state); err != nil {
+			return boot, err
+		}
+	} else if state.installed && state.version == "" {
+		// ksud may already have pruned the module during early boot.
+		m.Log.Warnf("实例 %d 的 modavd 模块缺失，将重新安装", inst.Index)
+	}
 	boot.consoleQuiet = state.consoleQuiet
 	rec, alias, err := m.playAlias(inst.Index, fx, state)
 	if err != nil {
@@ -404,6 +424,23 @@ func (m *Manager) ensureNextKernelSU(ctx context.Context, inst *avd.Instance, mo
 	// effect next boot. EnsureLinkerAlias covers this boot in either case.
 	boot.restart = mode == setupLaunched && (!state.installed || state.version == "")
 	return boot, nil
+}
+
+func (m *Manager) restoreNextModule(i int, g guestIO, s nextModuleState) error {
+	for _, step := range []struct {
+		needed bool
+		action string
+	}{{s.removed, "undo-uninstall"}, {s.disabled, "enable"}} {
+		if !step.needed {
+			continue
+		}
+		r := g.shell("su 0 /data/adb/ksud module "+step.action+" "+nextModuleID, 0)
+		if r.Code != 0 {
+			return fmt.Errorf("恢复 modavd 模块失败：%s", tail(r.Out, 200))
+		}
+	}
+	m.Log.Warnf("实例 %d 的 modavd 模块被禁用或标记为删除，已恢复", i)
+	return nil
 }
 
 // started is true once the install command has been sent: even on a lost
