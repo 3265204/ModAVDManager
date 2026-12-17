@@ -189,10 +189,17 @@ func (m *Manager) AppRoot(ctx context.Context, i int, action string) (*AppRootSt
 		if err != nil {
 			return nil, err
 		}
-		if info.Booted {
-			m.probeAppRootManager(ctx, info.NextAppRoot)
+		a := info.NextAppRoot
+		// The periodic poll (appRootStatus) only asks the guest when the answer
+		// can matter. This is an explicit query, so a booted instance is always
+		// asked once, even with the switch off and no recorded state; a shut-down
+		// instance or a failed query stays unknown.
+		if a != nil && info.Booted {
+			if present, err := managerPresent(m.guestIO(ctx, i)); err == nil {
+				a.ManagerInstalled = &present
+			}
 		}
-		return info.NextAppRoot, nil
+		return a, nil
 	}
 	value, ok := map[string]string{"on": "true", "off": "false", "auto": "auto"}[action]
 	if !ok {

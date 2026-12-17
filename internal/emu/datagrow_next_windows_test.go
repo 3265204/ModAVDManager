@@ -478,9 +478,12 @@ func TestE12PrepareLaunchReclaimsBeforeSpaceCheck(t *testing.T) {
 				t.Fatal(err)
 			}
 			probes := 0
+			// A Play image reclaims the owned scratch before the space check even with KernelSU off; the
+			// non-Play image keeps it.
+			reclaimed := mode == "play" || mode == "off"
 			withVar(t, &hostDiskFree, func(string) (uint64, error) {
 				probes++
-				if _, err := os.Lstat(tmp); os.IsNotExist(err) != (mode == "play") {
+				if _, err := os.Lstat(tmp); os.IsNotExist(err) != reclaimed {
 					t.Fatalf("scratch at launch-space probe: %v", err)
 				}
 				return 1, nil
@@ -499,7 +502,7 @@ func TestE12PrepareLaunchReclaimsBeforeSpaceCheck(t *testing.T) {
 
 func TestE12ColdLaunchSpaceAfterInterruptedCopy(t *testing.T) {
 	spec, _ := engine.For(engine.Next)
-	for _, mode := range []string{"owned", "unknown", "linked", "missing-original"} {
+	for _, mode := range []string{"owned", "owned-ksu-off", "unknown", "linked", "missing-original"} {
 		t.Run(mode, func(t *testing.T) {
 			m, i, _ := nextDiskManager(t)
 			in, err := avd.Get(m.Root, i)
@@ -507,6 +510,11 @@ func TestE12ColdLaunchSpaceAfterInterruptedCopy(t *testing.T) {
 				t.Fatal(err)
 			}
 			in.Config.Set("image.sysdir.1", spec.ImageSysdir)
+			if mode == "owned-ksu-off" {
+				if err := os.WriteFile(instsettings.Path(in.Dir), []byte("[guest]\nnext_kernelsu = \"off\"\n"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
 			top := filepath.Join(in.Dir, spec.DataDiskOverlay())
 			raw := filepath.Join(in.Dir, spec.DataDiskBacking())
 			tmp := filepath.Join(in.Dir, "userdata.cmp")
@@ -560,11 +568,12 @@ func TestE12ColdLaunchSpaceAfterInterruptedCopy(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer lock.Unlock()
-			got := m.launchDiskItem(in, spec, true)
-			if probes != 2 || got.OK == nil || *got.OK != (mode == "owned") {
+			got := m.launchDiskItem(in, spec)
+			owned := mode == "owned" || mode == "owned-ksu-off"
+			if probes != 2 || got.OK == nil || *got.OK != owned {
 				t.Fatalf("wrong launch-space decision: %+v, reads=%d", got, probes)
 			}
-			if mode == "owned" {
+			if owned {
 				if _, err := os.Lstat(tmp); !os.IsNotExist(err) {
 					t.Fatalf("verified stale copy was not removed: %v", err)
 				}
