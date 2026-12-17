@@ -1793,6 +1793,7 @@ func (c *collector) emulatorLogs() error {
 	}
 
 	c.hostSamples(logDir, all)
+	c.shutdownTimingLogs(logDir, all)
 	c.clocksourceLogs(logDir, all)
 	c.kernelLogs(logDir, all, names)
 
