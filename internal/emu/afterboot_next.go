@@ -136,6 +136,7 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 			return r, nil
 		}
 		needConsoleFallback = !boot.consoleQuiet
+		r.nextServices = boot.services
 	}
 	// The Play module normally binds before zygote. A pending module
 	// update may still need the namespace mount.
