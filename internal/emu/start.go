@@ -690,6 +690,9 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			}
 		}
 		qemu, err = m.waitBoot(waitCtx, i, timeout, emulator, adopted, res.LogFile, prog, observe, &stopSeen, early)
+		if err == nil && nextCreateNeedsADB(opt, mode, inst, settings.NextKernelSU) {
+			err = m.waitNextCreateADB(waitCtx, i, qemu, timeout-time.Since(launchedAt), onQemu)
+		}
 		closing := err == errBootClosing || context.Cause(waitCtx) == errBootClosing || m.bootWindowClosingFor(i, observed)
 		// The stop can finish before we first see QEMU or before the OS is done tearing down the process.
 		stopped := err == errBootStopped || context.Cause(waitCtx) == errBootStopped || newStop()
