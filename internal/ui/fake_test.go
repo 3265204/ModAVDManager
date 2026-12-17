@@ -267,6 +267,10 @@ func (b fakeBackend) Update(ctx context.Context, i int, req emu.UpdateRequest) (
 		return nil, errs.Newf(errs.NotFound, "ModAVD 实例 %d 不存在", i)
 	}
 	applied := map[string]any{}
+	if req.SmartMemoryOptimization != nil {
+		in.Config.SmartMemoryOptimization = *req.SmartMemoryOptimization
+		applied["smart_memory_optimization"] = *req.SmartMemoryOptimization
+	}
 	if req.FPS != nil {
 		applied["fps"] = *req.FPS
 	}

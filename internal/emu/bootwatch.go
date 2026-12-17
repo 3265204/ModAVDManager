@@ -49,8 +49,8 @@ import (
 // BootWatchArg is the hidden subcommand both executables route to RunBootWatch.
 const BootWatchArg = "__bootwatch"
 
-// The new engine needs a last line of defense for disabled windows, not the
-// classic watch's guest setup, adb maintenance or host and memory sampling.
+// Next reuses the guard for disabled windows, together with opt-in smart memory.
+// It does not run classic guest setup, adb sharing or host sampling.
 const overlayOnlyArg = "--overlay-only"
 
 // bootWatchInterval: how often the watch reads the guest's boot_id (one adb shell). A game started within this long
@@ -286,8 +286,15 @@ func RunBootWatch(args []string, w io.Writer) int {
 	}()
 	if overlayOnly {
 		// Keep the very same lock, PID + creation time and mark ownership
-		// checks as classic, but never run a guest or host maintenance loop.
+		// checks as classic. Next does not run classic guest maintenance.
+		smartDone := make(chan struct{})
+		go func() {
+			defer close(smartDone)
+			watch.watchSmartMemory(ctx)
+		}()
 		watch.watchOverlayMarks(ctx, overlayWatchRecoverEvery)
+		cancel()
+		<-smartDone
 		return 0
 	}
 	// the emulator's re-registration and logcat capture start detached processes through this executable too

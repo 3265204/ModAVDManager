@@ -214,6 +214,7 @@ func (m *Manager) instanceInfoSnapshot(ctx context.Context, in *avd.Instance, p 
 		if in.Engine == engine.Next {
 			caps.PlayStore = false
 			caps.Disk.Grow = caps.Disk.Grow && in.NextPlay()
+			caps.SmartMemoryOptimization = smartMemorySupported(in)
 			if !in.NextPlay() {
 				caps.AppProxy, caps.ProxyNextBoot, caps.Diagnostics, caps.AppKeepalive = false, false, false, false
 			} else {
@@ -345,6 +346,7 @@ func (m *Manager) instanceInfoSnapshot(ctx context.Context, in *avd.Instance, p 
 		cfg.DataDiskMode = avd.DataDiskAuto
 	}
 	cfg.Sound = avd.SoundModeMeta(meta)
+	cfg.SmartMemoryOptimization = smartMemoryEnabled(meta)
 	cfg.AppKeepalive = keepBackgroundApps(meta)
 	if in.NextPlay() {
 		cfg.AppKeepalive = nextKeepBackgroundApps(meta)

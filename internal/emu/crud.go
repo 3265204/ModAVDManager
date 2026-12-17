@@ -322,12 +322,15 @@ func (m *Manager) Update(ctx context.Context, i int, req UpdateRequest) (*Update
 	diskChange := req.DataPartitionGB != nil || req.DataDiskAuto
 	serviceChange := req.AppKeepalive != nil || req.Diagnostics != nil
 	var growSpec engine.Spec
-	if serviceChange || diskChange {
+	if serviceChange || diskChange || req.SmartMemoryOptimization != nil {
 		spec, err := strictEngineAt(m, i, "没有修改")
 		if err != nil {
 			return nil, err
 		}
 		entryEngine = spec.Kind
+		if req.SmartMemoryOptimization != nil && *req.SmartMemoryOptimization && (spec.Kind != engine.Next || !smartMemorySupported(in)) {
+			return nil, errs.New(errs.Unsupported, "智能优化内存需要 Windows 新引擎、Google Play 镜像和 KernelSU")
+		}
 		if serviceChange {
 			if err := requireNextServices(in, (req.AppKeepalive != nil && !*req.AppKeepalive) || (req.Diagnostics != nil && *req.Diagnostics)); err != nil {
 				return nil, err
@@ -422,6 +425,25 @@ func (m *Manager) Update(ctx context.Context, i int, req UpdateRequest) (*Update
 		applied["app_keepalive"] = *req.AppKeepalive
 	}
 	nextBoot := len(applied) > 0
+	if req.SmartMemoryOptimization != nil {
+		err := m.Root.EditInstanceMeta(i, func(meta *jsonord.Obj) error {
+			if *req.SmartMemoryOptimization {
+				spec, err := strictEngineMeta(i, meta)
+				if err != nil {
+					return err
+				}
+				if spec.Kind != engine.Next {
+					return errs.New(errs.NotReady, "实例引擎已变更，请重试")
+				}
+			}
+			meta.Set(smartMemoryKey, jsonord.NewBool(*req.SmartMemoryOptimization))
+			return nil
+		})
+		if err != nil {
+			return nil, err
+		}
+		applied["smart_memory_optimization"] = *req.SmartMemoryOptimization
+	}
 	var cleanup *DiagnosticsCleanup
 	var warnings []string
 	if req.FPS != nil {
@@ -457,6 +479,9 @@ func (m *Manager) Update(ctx context.Context, i int, req UpdateRequest) (*Update
 	}
 	if ok {
 		p = &q
+		if req.SmartMemoryOptimization != nil && *req.SmartMemoryOptimization {
+			m.startBootWatch(i, q, engine.Next)
+		}
 		if nextBoot {
 			m.Log.Infof("ModAVD 实例 %d 正在运行，设置改动下次开机生效", i)
 		}
