@@ -6,13 +6,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
 	"modavd/internal/adb"
 	"modavd/internal/avd"
 	"modavd/internal/emu/bootprogress"
+	"modavd/internal/emu/bootwait"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
@@ -48,156 +48,51 @@ func pollUntil(ctx context.Context, limit, every time.Duration, ok func() bool) 
 	}
 }
 
-// waitBoot polls sys.boot_completed every second until it is 1 (AUTO-MAS _wait_boot). An instance this call launched
-// is not re-registered meanwhile (it has not registered with the private server yet, which is normal); an adopted
-// one may have missed a server restart and is. Fails when the deadline passes, when emulator.exe has exited while
-// no qemu is there, or when the adopted qemu is gone. onQemu, when set, is told the qemu process each time the scan
-// finds it (the setup marker records it the first time). stopSeen, when set and a qemu was adopted, is set to true
-// once a stop of this instance is seen holding its lock (relaunchAfterAdoptedGone). early, when set, runs each time
-// adb answers before the boot has completed, until it returns true (earlyGuestFixes).
+// waitBoot supplies Manager-owned process, guest and progress hooks to the polling state machine.
 func (m *Manager) waitBoot(ctx context.Context, i int, timeout time.Duration, emulator, adopted *host.Process,
 	logPath string, prog *progressor, onQemu func(host.Process), stopSeen *bool, early func() bool) (host.Process, error) {
-	launched := emulator != nil
-	// The new engine does not write the classic bootcompleted.ini: its boot is read
-	// from sys.boot_completed alone (the getprop below), never from that file.
-	nextEngine := false
-	if k, ok := instanceEngine(m.Root, i); ok && k == engine.Next {
-		nextEngine = true
-	}
-	started := time.Now()
-	deadline := started.Add(timeout)
+	k, ok := instanceEngine(m.Root, i)
 	tick := bootTickInterval
 	if prog != nil && prog.bootTick > 0 {
 		tick = prog.bootTick
 	}
-	nextTick, nextReport := started.Add(tick), started.Add(bootReportInterval)
-	// booted: when the emulator was first seen to report Android booted; lastRegister: the last RegisterBooted try
-	var booted, lastRegister time.Time
-	var unauth unauthorizedWatch
-	trace := bootTiming(ctx)
-	sawADB := false
-	wokeOnReport := false // the wait was cut short by bootcompleted.ini (see the sleep below)
-	for {
-		if err := ctxErr(ctx); err != nil {
-			return host.Process{}, err
-		}
-		p, found, err := waitBootFindQemu(m, i)
-		if err != nil {
-			return host.Process{}, err
-		}
-		replaced := found && adopted != nil && differentBootProcess(*adopted, p)
-		if replaced {
-			found = false // neither register nor probe the replacement on the old boot's behalf
-		}
-		if found && onQemu != nil {
-			// before the getprop, which may take seconds: a cancel then must find qemu already recorded
-			onQemu(p)
-		}
-		answered := false
-		if found {
-			if m.bootStopped(i, p) {
-				return host.Process{}, errBootStopped
+	input := bootwait.Request{Index: i, Timeout: timeout, Tick: tick, Report: bootReportInterval, Poll: bootPollInterval, ReportPoll: bootReportPoll,
+		RegisterEvery: bootRegisterEvery, AdbAfterBoot: adbAfterBootWait, Emulator: emulator, Adopted: adopted,
+		LogPath: logPath, LogsDir: m.Root.LogsDir(), Next: ok && k == engine.Next}
+	processes := bootwait.Processes{
+		Find:     func() (host.Process, bool, error) { return waitBootFindQemu(m, i) },
+		Stopped:  func(p host.Process) bool { return m.bootStopped(i, p) },
+		Closing:  func(p host.Process) bool { return m.bootWindowClosingFor(i, p) },
+		StopHeld: func() bool { return m.lockHeld(i, "stop") },
+	}
+	var unauthorized unauthorizedWatch
+	device := bootwait.Device{
+		Probe: func(ctx context.Context, reregister bool) (bool, bool) {
+			return waitBootProbe(m, ctx, i, statusAdbTimeout, reregister)
+		},
+		Register:   func(ctx context.Context) bool { return registerBooted(ctx, m, i) },
+		Authorized: func() { unauthorized.since = time.Time{} },
+		Recover:    func(ctx context.Context) (bool, error) { return m.recoverUnauthorized(ctx, i, &unauthorized) },
+		Unusable:   func(booted time.Time) error { return m.adbUnusableAfterBoot(i, booted) },
+	}
+	updates := bootwait.Reporting{
+		ClassicReported:   func(p host.Process) bool { return emulatorReportedBoot(m.Root, i, p) },
+		OnClassicReported: func() { m.Log.Infof("实例 %d 的模拟器已报告安卓开机完成，等私有 adb 连上", i) },
+	}
+	if trace := bootTiming(ctx); trace != nil {
+		updates.FirstAnswer = func() { trace.Event("adb-first-answer", "observed") }
+	}
+	if prog != nil {
+		updates.Progress = func(elapsed time.Duration, force bool) bool {
+			done := bootprogress.WaitDone(elapsed, prog.bootExpect)
+			if done <= prog.last && !force {
+				return false
 			}
-			if m.bootWindowClosingFor(i, p) {
-				return host.Process{}, errBootClosing
-			}
-			var done bool
-			done, answered = waitBootProbe(m, ctx, i, statusAdbTimeout, !launched)
-			if trace != nil && !sawADB && (done || answered) {
-				sawADB = true
-				trace.Event("adb-first-answer", "observed")
-			}
-			if context.Cause(ctx) == errBootStopped || m.bootStopped(i, p) {
-				return host.Process{}, errBootStopped
-			}
-			if done {
-				return p, nil
-			}
-			if nextEngine && answered {
-				// adb answered the boot probe: any "unauthorized" streak is over (a restart already made, and
-				// its registration, stay)
-				unauth.since = time.Time{}
-			}
-			if answered && early != nil && early() {
-				early = nil
-				continue // ask getprop again right away
-			}
-			if nextEngine && !answered {
-				again, err := m.recoverUnauthorized(ctx, i, &unauth)
-				if err != nil {
-					return host.Process{}, err
-				}
-				if again {
-					continue // ask getprop again right away
-				}
-			}
-		}
-		if err := ctxErr(ctx); err != nil {
-			return host.Process{}, err
-		}
-		// Android is up but adb does not answer: register the instance with a private server that came up (or was
-		// restarted) after the emulator's own registration, and stop waiting once that has not helped for a while.
-		if found {
-			// (adb answering, only not booted yet, is the moment between the guest's report and the emulator's file)
-			if booted.IsZero() && !answered && !nextEngine && emulatorReportedBoot(m.Root, i, p) {
-				booted = time.Now()
-				m.Log.Infof("实例 %d 的模拟器已报告安卓开机完成，等私有 adb 连上", i)
-			}
-			if !booted.IsZero() {
-				if time.Since(lastRegister) >= bootRegisterEvery {
-					lastRegister = time.Now()
-					if registerBooted(ctx, m, i) {
-						continue // ask getprop again right away
-					}
-				}
-				if time.Since(booted) >= adbAfterBootWait {
-					return host.Process{}, m.adbUnusableAfterBoot(i, booted)
-				}
-			}
-		}
-		if adopted != nil && stopSeen != nil && !*stopSeen && m.lockHeld(i, "stop") {
-			*stopSeen = true
-		}
-		if adopted != nil && (replaced || !found && !adopted.Alive()) {
-			return host.Process{}, errs.Wrap(errs.LaunchFailed, errAdoptedGone,
-				fmt.Sprintf("ModAVD 实例 %d 的模拟器（pid %d）在等安卓开机时退出了", i, adopted.PID))
-		}
-		if !time.Now().Before(deadline) {
-			if !booted.IsZero() {
-				return host.Process{}, m.adbUnusableAfterBoot(i, booted)
-			}
-			return host.Process{}, bootTimeoutError(i, timeout, m.Root.LogsDir(), logPath)
-		}
-		if !found && emulator != nil && !emulator.Alive() {
-			code := "未知"
-			if c, ok := emulator.ExitCode(); ok {
-				code = strconv.FormatUint(uint64(c), 10)
-			}
-			return host.Process{}, emulatorExitedError(i, code, logPath)
-		}
-		if now := time.Now(); !now.Before(nextTick) && prog != nil {
-			// the bar by the instance's recent boot times (bootprogress.WaitDone), not by the timeout: moved when it grows, and the
-			// wait is named at least every bootReportInterval
-			elapsed := now.Sub(started)
-			if done := bootprogress.WaitDone(elapsed, prog.bootExpect); done > prog.last || !now.Before(nextReport) {
-				prog.emit("boot", fmt.Sprintf("实例 %d 等安卓开机，已 %.0f 秒", i, elapsed.Seconds()), done)
-				nextReport = now.Add(bootReportInterval)
-			}
-			nextTick = now.Add(tick)
-		}
-		// the emulator writes bootcompleted.ini when the guest reports the boot done: asked again at once then, not up to
-		// a poll later (half a second of every boot on average)
-		// (once per boot: should getprop still say no, the polls go on at their pace)
-		watch := !nextEngine && found && booted.IsZero() && !wokeOnReport
-		if !sleepUntilReported(ctx, bootPollInterval, func() bool {
-			if watch && emulatorReportedBoot(m.Root, i, p) {
-				wokeOnReport = true
-			}
-			return wokeOnReport && watch
-		}) {
-			return host.Process{}, ctxErr(ctx)
+			prog.emit("boot", fmt.Sprintf("实例 %d 等安卓开机，已 %.0f 秒", i, elapsed.Seconds()), done)
+			return true
 		}
 	}
+	return bootwait.Wait(ctx, input, processes, device, updates, onQemu, stopSeen, early)
 }
 
 // bootReportPoll: how often the boot wait looks at bootcompleted.ini between two polls (a stat, no adb).
@@ -205,19 +100,7 @@ var bootReportPoll = 100 * time.Millisecond
 
 // sleepUntilReported sleeps d, or less once reported says yes (looked at every bootReportPoll); false when ctx ended.
 func sleepUntilReported(ctx context.Context, d time.Duration, reported func() bool) bool {
-	end := time.Now().Add(d)
-	for {
-		left := time.Until(end)
-		if left <= 0 {
-			return true
-		}
-		if !sleepOrDone(ctx, min(left, bootReportPoll)) {
-			return false
-		}
-		if reported() {
-			return true
-		}
-	}
+	return bootwait.SleepUntilReported(ctx, d, bootReportPoll, reported)
 }
 
 var (
@@ -398,8 +281,8 @@ func (m *Manager) adbUnusableAfterBoot(i int, booted time.Time) error {
 	return errs.New(errs.Timeout, msg+"。日志见 "+m.Root.LogsDir())
 }
 
-var errBootClosing = errs.Wrap(errs.Canceled, context.Canceled, "已取消")
-var errBootStopped = errs.WithDetail(errs.New(errs.Canceled, "开机被关机打断"), errs.Reason, "stopped")
+var errBootClosing = bootwait.ErrClosing
+var errBootStopped = bootwait.ErrStopped
 
 // A managed shutdown or window-close request cancels both the boot probe and setup. An ordinary
 // process exit during waitBoot follows its existing adoption/relaunch rules.
@@ -435,9 +318,7 @@ func (m *Manager) watchBootProcess(ctx context.Context, i int, q host.Process, c
 	}()
 }
 
-func differentBootProcess(old, now host.Process) bool {
-	return old.PID != 0 && (old.PID != now.PID || old.Created != 0 && now.Created != 0 && old.Created != now.Created)
-}
+func differentBootProcess(old, now host.Process) bool { return bootwait.DifferentProcess(old, now) }
 
 // A scan can supply a missing identity, but a replacement process cannot
 // finish setup on behalf of the one that booted.
@@ -454,7 +335,7 @@ func qemuAfterSetup(old, now host.Process, found bool) (host.Process, bool) {
 }
 
 // errAdoptedGone is the cause of waitBoot's error when the qemu it adopted exited before Android was up.
-var errAdoptedGone = errors.New("adopted qemu exited before boot completed")
+var errAdoptedGone = bootwait.ErrAdoptedGone
 
 // relaunchAfterAdoptedGone: the start boots the instance itself after the qemu it adopted exited before Android was
 // up (err is errAdoptedGone). That is a guest which was powering off and no longer answered adb when the start looked
