@@ -40,8 +40,8 @@ func placeRestart(t *testing.T, old [4]int, minimize bool, first [4]int) (*overl
 		}
 		return host.Process{}, false, nil
 	}
-	job := &bridgeBoot{m: f.m, i: f.i, state: bridgeBootState{Round: testRound, Step: "bridge", Done: 600}}
-	job.publish()
+	job := f.m.newBridgeBoot(f.i, bridgeBootState{Round: testRound, Step: "bridge", Done: 600}, nil)
+	job.Publish()
 	f.emu.Move(old[0], old[1], old[2], old[3])
 	f.start()
 	f.waitFor("first window covered", placeLimit, f.covered)

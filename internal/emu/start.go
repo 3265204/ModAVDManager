@@ -141,15 +141,15 @@ func (m *Manager) startBooted(ctx context.Context, i int, opt StartOptions) (res
 		}
 		defer lock.Unlock()
 		if bridge {
-			task := &bridgeBoot{m: m, i: i, state: bridgeBootState{Round: newRound(), Step: "launch"}, forward: opt.Progress}
-			task.publish()
+			task := m.newBridgeBoot(i, bridgeBootState{Round: newRound(), Step: "launch"}, opt.Progress)
+			task.Publish()
 			defer func() {
 				if result != nil {
 					result.TotalSeconds = time.Since(t0).Seconds()
 				}
 				task.finish(result, retErr)
 			}()
-			opt.bridgeBoot, opt.Progress, ownTask = task, task.progress, task
+			opt.bridgeBoot, opt.Progress, ownTask = task, task.Progress, task
 			ctx = context.WithValue(ctx, bridgeBootContextKey{}, task)
 		} else {
 			// what a task whose start was killed left behind
@@ -174,7 +174,7 @@ func (m *Manager) startBooted(ctx context.Context, i int, opt StartOptions) (res
 	// headless, and the window comes with the last boot (afterStartBridge).
 	opt.launchHeadless = bridgePrepLaunch(opt, bridge, regularFile(bridgeMarker(m.Root, i)))
 	if ownTask != nil {
-		ownTask.prep = opt.launchHeadless
+		ownTask.Prepare(opt.launchHeadless)
 	}
 	res, err := startInstanceStep(mm, ctx, inst, opt, t0)
 	// The reason was for this start only, never for a later bridge restart.
@@ -382,7 +382,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	roundID := newRound()
 	var overlay *overlayHandle
 	if opt.bridgeBoot != nil {
-		roundID, overlay = opt.bridgeBoot.state.Round, opt.bridgeBoot.overlay
+		roundID, overlay = opt.bridgeBoot.State().Round, opt.bridgeBoot.overlay
 	} else {
 		defer func() { overlay.Release() }()
 		// this start's bar, under its round, for the boot screen and status (bootprogress.go); the task publishes its own.

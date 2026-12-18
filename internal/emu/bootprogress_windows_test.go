@@ -72,12 +72,12 @@ func TestStartPublishesItsBar(t *testing.T) {
 func TestStartBarOfTheBridgeTask(t *testing.T) {
 	m := markerTestManager(t)
 	m.publishBootProgress(2, "r1", "boot", 345)
-	task := &bridgeBoot{m: m, i: 2, state: bridgeBootState{Round: "task", Step: "bridge-restart", Done: 700, Restarting: true}}
-	task.publish()
+	task := m.newBridgeBoot(2, bridgeBootState{Round: "task", Step: "bridge-restart", Done: 700, Restarting: true}, nil)
+	task.Publish()
 	if bar := m.startBar(2, true); bar != 345 {
 		t.Errorf("a task nobody holds: %d, want the start's 345", bar)
 	}
-	_, release := holdBridgeTask(t, m, 2, task.state)
+	_, release := holdBridgeTask(t, m, 2, task.State())
 	if bar := m.startBar(2, false); bar != 700 {
 		t.Errorf("task: %d, want 700", bar)
 	}

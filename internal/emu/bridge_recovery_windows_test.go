@@ -233,7 +233,7 @@ func TestRestoreBridgeAfterUpdateBootFailure(t *testing.T) {
 	if err = os.WriteFile(filepath.Join(m.bridgePayloadDir(), bridgepayload.Files()[0].Name), []byte("new"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	b := &bridgeBoot{m: m, i: i}
+	b := m.newBridgeBoot(i, bridgeBootState{}, nil)
 	defer b.finish(nil, nil)
 	if b.prepareBackup(ctx) == nil {
 		t.Fatal("new payload not eligible")
@@ -269,7 +269,7 @@ func TestBridgeUpdateBackupCleanup(t *testing.T) {
 func TestBridgeUpdateBackupSpace(t *testing.T) {
 	m, i := opsTestInstance(t)
 	bridgeUpdateFixture(t, m, i)
-	b := &bridgeBoot{m: m, i: i}
+	b := m.newBridgeBoot(i, bridgeBootState{}, nil)
 	defer b.finish(nil, nil)
 	withVar(t, &hostDiskFree, func(string) (uint64, error) { return (minFreeDiskGBToBoot << 30) + 200<<20, nil })
 	if b.prepareBackup(context.Background()) != nil || markerExists(filepath.Join(avd.Dir(m.Root, i), bridgeBackupDir)) || m.bridgeRecoveryPending(i) {
@@ -774,7 +774,7 @@ func TestBridgeUpdateCloseAfterReady(t *testing.T) {
 		t.Run(at, func(t *testing.T) {
 			s := newStartRun(t)
 			s.owedMarker()
-			task := &bridgeBoot{m: s.m, i: s.i, state: bridgeBootState{Round: newRound()}}
+			task := s.m.newBridgeBoot(s.i, bridgeBootState{Round: newRound()}, nil)
 			defer task.finish(nil, nil)
 			closeWindow := func() {
 				t.Run("owner exits", func(t *testing.T) {

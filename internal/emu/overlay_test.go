@@ -1208,8 +1208,8 @@ func TestOverlayRunHoldsItsPlaceBetweenBridgeBoots(t *testing.T) {
 		}
 		return host.Process{}, false, nil
 	}
-	job := &bridgeBoot{m: f.m, i: f.i, state: bridgeBootState{Round: testRound, Step: "bridge", Done: 600}}
-	job.publish()
+	job := f.m.newBridgeBoot(f.i, bridgeBootState{Round: testRound, Step: "bridge", Done: 600}, nil)
+	job.Publish()
 	f.start()
 	f.waitFor("first window covered", 5*time.Second, f.covered)
 	frame := win.GeometryOf(f.emu.Main).Frame

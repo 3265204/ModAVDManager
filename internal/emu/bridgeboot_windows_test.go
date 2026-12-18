@@ -5,6 +5,7 @@ package emu
 import (
 	"context"
 	"encoding/json"
+	"modavd/internal/emu/bridgeboot"
 	"os"
 	"path/filepath"
 	"slices"
@@ -26,8 +27,8 @@ func holdBridgeTask(t *testing.T, m *Manager, i int, state bridgeBootState) (*br
 	if state.Round == "" {
 		state.Round = newRound()
 	}
-	task := &bridgeBoot{m: m, i: i, state: state}
-	task.publish()
+	task := m.newBridgeBoot(i, state, nil)
+	task.Publish()
 	released := false
 	release := func() {
 		if !released {
@@ -126,12 +127,12 @@ func TestStopDuringBridgeTaskBeforeRestart(t *testing.T) {
 		if !prepared || err != nil || res.Method == "already_offline" || len(fake.calls) == 0 {
 			t.Fatalf("force=%v: stop during the task's first boot: result=%+v err=%v calls=%v", force, res, err, fake.calls)
 		}
-		if errs.CodeOf(duringStop) != errs.Canceled || task.state.Restarting {
-			t.Errorf("force=%v: restart while the stop runs: %v, restarting %v", force, duringStop, task.state.Restarting)
+		if errs.CodeOf(duringStop) != errs.Canceled || task.State().Restarting {
+			t.Errorf("force=%v: restart while the stop runs: %v, restarting %v", force, duringStop, task.State().Restarting)
 		}
 		running = false
-		if err := task.restart(); errs.CodeOf(err) != errs.Canceled || task.state.Restarting {
-			t.Errorf("force=%v: restart after the stop: %v, restarting %v", force, err, task.state.Restarting)
+		if err := task.restart(); errs.CodeOf(err) != errs.Canceled || task.State().Restarting {
+			t.Errorf("force=%v: restart after the stop: %v, restarting %v", force, err, task.State().Restarting)
 		}
 		if state, ok := m.readBridgeBoot(index); !ok || state.Restarting {
 			t.Errorf("force=%v: task state after the refused restart: %+v %v", force, state, ok)
@@ -221,8 +222,8 @@ func TestBridgeRestartsGiveUpAfterAStop(t *testing.T) {
 			restarts = 0
 			ctx := context.WithValue(context.Background(), bridgeBootContextKey{}, task)
 			res, err := run(ctx, StartOptions{bridgeBoot: task})
-			if errs.CodeOf(err) != errs.Canceled || res != nil || restarts != 0 || task.state.Restarting {
-				t.Errorf("%s, stop %s: %+v %v, %d restarts, restarting %v", name, stop, res, err, restarts, task.state.Restarting)
+			if errs.CodeOf(err) != errs.Canceled || res != nil || restarts != 0 || task.State().Restarting {
+				t.Errorf("%s, stop %s: %+v %v, %d restarts, restarting %v", name, stop, res, err, restarts, task.State().Restarting)
 			}
 			if stopLock != nil {
 				stopLock.Unlock()
@@ -236,7 +237,7 @@ func TestBridgeRestartsGiveUpAfterAStop(t *testing.T) {
 		task, release := holdBridgeTask(t, m, i, bridgeBootState{Step: readyStepBoot, SetUp: true})
 		restarts = 0
 		ctx := context.WithValue(context.Background(), bridgeBootContextKey{}, task)
-		if _, err := run(ctx, StartOptions{bridgeBoot: task}); err != nil || restarts == 0 || !task.state.Restarting {
+		if _, err := run(ctx, StartOptions{bridgeBoot: task}); err != nil || restarts == 0 || !task.State().Restarting {
 			t.Errorf("%s without a stop: %v, %d restarts", name, err, restarts)
 		}
 		release()
@@ -321,10 +322,10 @@ func TestBridgeTaskProgressIsOneBar(t *testing.T) {
 	t.Run("no restart", func(t *testing.T) {
 		var seen []Progress
 		task, release := holdBridgeTask(t, m, index, bridgeBootState{Step: "launch"})
-		task.forward = func(p Progress) { seen = append(seen, p) }
+		task.Forward(func(p Progress) { seen = append(seen, p) })
 		for _, p := range boot {
 			p.Total = progressTotal
-			task.progress(p)
+			task.Progress(p)
 		}
 		want := []Progress{
 			{Step: "launch", Done: progressLaunch}, {Step: "boot", Done: bootProgressFrom}, {Step: "boot", Done: 350},
@@ -350,12 +351,12 @@ func TestBridgeTaskProgressIsOneBar(t *testing.T) {
 	t.Run("restarts", func(t *testing.T) {
 		var seen []Progress
 		task, release := holdBridgeTask(t, m, index, bridgeBootState{Step: "launch"})
-		task.forward = func(p Progress) { seen = append(seen, p) }
+		task.Forward(func(p Progress) { seen = append(seen, p) })
 		for _, p := range boot {
 			p.Total = progressTotal
-			task.progress(p)
+			task.Progress(p)
 		}
-		task.progress(Progress{Step: "bridge", Done: 0, Total: progressTotal})
+		task.Progress(Progress{Step: "bridge", Done: 0, Total: progressTotal})
 		if last := seen[len(seen)-1]; last.Step != "bridge" || last.Done != progressIme {
 			t.Errorf("the bridge's step: %+v, want the bar held at %d", last, progressIme)
 		}
@@ -370,7 +371,7 @@ func TestBridgeTaskProgressIsOneBar(t *testing.T) {
 			}
 			for _, p := range boot {
 				p.Total = progressTotal
-				task.progress(p)
+				task.Progress(p)
 				if got := seen[len(seen)-1]; (p.Step == "launch" || p.Step == "boot") && got.Step != "bridge-restart" {
 					t.Errorf("round %d: %s of the boot after the restart reads %q", round, p.Step, got.Step)
 				}
@@ -393,28 +394,28 @@ func TestBridgeTaskProgressIsOneBar(t *testing.T) {
 	t.Run("a prep boot leaves room for the restart", func(t *testing.T) {
 		var seen []Progress
 		task, release := holdBridgeTask(t, m, index, bridgeBootState{Step: "launch"})
-		task.prep = true
-		task.forward = func(p Progress) { seen = append(seen, p) }
+		task.Prepare(true)
+		task.Forward(func(p Progress) { seen = append(seen, p) })
 		for _, p := range boot {
 			p.Total = progressTotal
-			task.progress(p)
+			task.Progress(p)
 		}
-		if last := seen[len(seen)-1]; last.Step != readyStepBoot || last.Done != progressIme*bridgePrepShare/progressTotal {
-			t.Errorf("the prep boot ended at %+v, want %d", last, progressIme*bridgePrepShare/progressTotal)
+		if last := seen[len(seen)-1]; last.Step != readyStepBoot || last.Done != progressIme*bridgeboot.PrepShare/progressTotal {
+			t.Errorf("the prep boot ended at %+v, want %d", last, progressIme*bridgeboot.PrepShare/progressTotal)
 		}
 		for _, p := range seen {
-			if p.Done >= bridgePrepShare {
-				t.Errorf("prep boot event %+v past its share %d", p, bridgePrepShare)
+			if p.Done >= bridgeboot.PrepShare {
+				t.Errorf("prep boot event %+v past its share %d", p, bridgeboot.PrepShare)
 			}
 		}
-		task.progress(Progress{Step: "bridge", Total: progressTotal})
+		task.Progress(Progress{Step: "bridge", Total: progressTotal})
 		if err := task.restart(); err != nil {
 			t.Fatal(err)
 		}
 		from := seen[len(seen)-1].Done
 		for _, p := range boot {
 			p.Total = progressTotal
-			task.progress(p)
+			task.Progress(p)
 		}
 		if end := seen[len(seen)-1].Done; end-from < 300 {
 			t.Errorf("the boot after the restart moved the bar from %d to %d only", from, end)
@@ -427,8 +428,8 @@ func TestBridgeTaskProgressIsOneBar(t *testing.T) {
 	t.Run("a step that says 100 is not the task's end", func(t *testing.T) {
 		var seen []Progress
 		task, release := holdBridgeTask(t, m, index, bridgeBootState{Step: "launch"})
-		task.forward = func(p Progress) { seen = append(seen, p) }
-		task.progress(Progress{Step: readyStepSDCard, Done: progressTotal, Total: progressTotal})
+		task.Forward(func(p Progress) { seen = append(seen, p) })
+		task.Progress(Progress{Step: readyStepSDCard, Done: progressTotal, Total: progressTotal})
 		if len(seen) != 1 || seen[0].Done != progressTotal-1 || seen[0].Step != readyStepSDCard {
 			t.Errorf("events %+v, want %s held at %d", seen, readyStepSDCard, progressTotal-1)
 		}
@@ -438,8 +439,8 @@ func TestBridgeTaskProgressIsOneBar(t *testing.T) {
 	t.Run("a failed task never reaches 100", func(t *testing.T) {
 		var seen []Progress
 		task, release := holdBridgeTask(t, m, index, bridgeBootState{Step: "launch"})
-		task.forward = func(p Progress) { seen = append(seen, p) }
-		task.progress(Progress{Step: "launch", Done: progressLaunch, Total: progressTotal})
+		task.Forward(func(p Progress) { seen = append(seen, p) })
+		task.Progress(Progress{Step: "launch", Done: progressLaunch, Total: progressTotal})
 		task.finish(nil, errs.New(errs.Canceled, "已取消"))
 		if len(seen) != 1 || seen[0].Done >= progressTotal {
 			t.Errorf("events %+v", seen)
@@ -467,12 +468,12 @@ func TestStatusOfBridgeTask(t *testing.T) {
 	// the first boot is set up (its record done, its start lock gone); the task checks the bridge
 	putRecord(t, m, i, q, func(r *readyRecord) { r.BootID, r.Done, r.Step, r.Percent = testBootA, true, "sdcard", 100 })
 	unlock()
-	task.progress(Progress{Step: "done", Done: progressTotal, Total: progressTotal})
+	task.Progress(Progress{Step: "done", Done: progressTotal, Total: progressTotal})
 	if in := infoOf(t, m, i, &q); in.Status != StatusStarting || in.Busy != "starting" || in.SetupStep != readyStepBoot ||
 		in.SetupProgress != progressTune*100/progressTotal {
 		t.Errorf("the first boot set up, the task goes on: %+v", in)
 	}
-	task.progress(Progress{Step: "bridge", Total: progressTotal})
+	task.Progress(Progress{Step: "bridge", Total: progressTotal})
 	if in := infoOf(t, m, i, &q); in.Status != StatusStarting || in.SetupStep != "bridge" {
 		t.Errorf("the bridge's step: %s %q", in.Status, in.SetupStep)
 	}
@@ -481,7 +482,7 @@ func TestStatusOfBridgeTask(t *testing.T) {
 		t.Fatal(err)
 	}
 	if in := infoOf(t, m, i, nil); in.Status != StatusStarting || in.Busy != "starting" || in.SetupStep != "bridge-restart" ||
-		in.SetupProgress != task.state.Done*100/progressTotal || in.Running || in.BootProgress != task.state.Done {
+		in.SetupProgress != task.State().Done*100/progressTotal || in.Running || in.BootProgress != task.State().Done {
 		t.Errorf("between the boots: %+v", in)
 	}
 	release()
@@ -578,8 +579,8 @@ func TestStartBridgeTaskKeepsBootProgress(t *testing.T) {
 func TestBridgeTaskStateNeedsItsLock(t *testing.T) {
 	const index = 3
 	m := New(managerTestRoot(t, index), nil)
-	task := &bridgeBoot{m: m, i: index, state: bridgeBootState{Round: newRound(), Step: "bridge", SetUp: true}}
-	task.publish()
+	task := m.newBridgeBoot(index, bridgeBootState{Round: newRound(), Step: "bridge", SetUp: true}, nil)
+	task.Publish()
 	if _, ok := m.readBridgeBoot(index); ok {
 		t.Error("a task nobody holds counts")
 	}
