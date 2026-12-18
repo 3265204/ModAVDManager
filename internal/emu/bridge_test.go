@@ -263,22 +263,3 @@ func TestBridgeGuestHashScript(t *testing.T) {
 		}
 	}
 }
-
-// Advice must work with the Play Store and GLES 3.2 enabled.
-func TestBridgeUpdateRecovery(t *testing.T) {
-	s := bridgeUpdateRecovery(3, "")
-	if strings.Contains(s, "uninstall") {
-		t.Fatal(s)
-	}
-	for _, want := range []string{"正常关机", "实例 3", "恢复更新前的执行桥"} {
-		if !strings.Contains(s, want) {
-			t.Errorf("%q not in %q", want, s)
-		}
-	}
-	if strings.Contains(s, "日志") {
-		t.Errorf("no log file, yet: %q", s)
-	}
-	if s := bridgeUpdateRecovery(3, `C:\ModAVD\logs\b.log`); !strings.HasSuffix(s, `C:\ModAVD\logs\b.log`) {
-		t.Errorf("log file not named: %q", s)
-	}
-}

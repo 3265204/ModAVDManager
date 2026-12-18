@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	emudisk "modavd/internal/emu/disk"
 	"os"
 	"path/filepath"
 	"strings"
@@ -301,20 +302,6 @@ func (m *Manager) installerXBackupRefPath(i int) string {
 	return filepath.Join(avd.Dir(m.Root, i), installerXBackupDir, installerXBackupRef)
 }
 
-// writeOverlayRecord flushes recovery state before any overlay is moved or changed.
-func writeOverlayRecord(ref, id string) error {
-	f, err := os.CreateTemp(filepath.Dir(ref), ".pending-")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(f.Name())
-	_, writeErr := f.WriteString(id)
-	if err := errors.Join(writeErr, f.Sync(), f.Close()); err != nil {
-		return err
-	}
-	return host.MoveFileReplaceThrough(f.Name(), ref)
-}
-
 // archiveInstallerXOverlays runs with the bridge lock held. The pending marker stays in place across
 // every move and through the stock boot, so an interruption can be retried without booting a partial archive.
 func (m *Manager) archiveInstallerXOverlays(ctx context.Context, i int) (string, error) {
@@ -385,7 +372,7 @@ func (m *Manager) archiveInstallerXOverlays(ctx context.Context, i int) (string,
 			}
 		}
 		id := newRound()
-		if err := writeOverlayRecord(ref, id); err != nil {
+		if err := emudisk.WriteRecoveryRecord(ref, id); err != nil {
 			return "", errs.Wrap(errs.Internal, err, "无法记录应用安装器的覆盖层备份目录")
 		}
 		backup = filepath.Join(backupRoot, id)

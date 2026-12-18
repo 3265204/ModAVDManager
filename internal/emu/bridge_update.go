@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"modavd/internal/emu/bridgejournal"
+	emudisk "modavd/internal/emu/disk"
 	"os"
 	"path/filepath"
 	"strings"
@@ -50,10 +52,10 @@ func (m *Manager) updateBridgeLocked(ctx context.Context, i int, opt StartOption
 	bridgeStale := id != "" && before != "" && before != id
 	snap := res.bridgeSnapshot
 	dir := avd.Dir(m.Root, i)
-	checked := filepath.Join(dir, bridgeCheckedFile)
+	checked := filepath.Join(dir, bridgejournal.CheckedFile)
 	if snap != nil && before == snap.Payload {
 		// This cache only avoids a copy. A guest hash mismatch always invalidates it.
-		_ = writeOverlayRecord(checked, snap.Payload)
+		_ = emudisk.WriteRecoveryRecord(checked, snap.Payload)
 	}
 	if bridgeStale {
 		last, _ := os.ReadFile(checked)
@@ -97,8 +99,8 @@ func (m *Manager) updateBridgeLocked(ctx context.Context, i int, opt StartOption
 		}
 		snap.Retry = snap.Previous == ""
 		snap.Previous = before
-		pending := filepath.Join(dir, bridgePendingFile)
-		if err := snap.save(dir); err != nil {
+		pending := filepath.Join(dir, bridgejournal.PendingFile)
+		if err := snap.Save(dir); err != nil {
 			res.Warnings = append(res.Warnings, fmt.Sprintf("实例 %d 保存执行桥备份记录失败，下次开机再更新：%v", i, err))
 			return res, nil
 		}
@@ -113,7 +115,7 @@ func (m *Manager) updateBridgeLocked(ctx context.Context, i int, opt StartOption
 				if err == nil {
 					err = errs.Newf(errs.NotReady, "实例 %d 的执行桥更新结果无法确认（退出码 %d）", i, run.Code)
 				}
-				return nil, bridgeRecoveryError(i, err, logFile)
+				return nil, bridgejournal.RecoveryError(i, err, logFile)
 			}
 			if e := os.Remove(pending); e != nil {
 				return nil, errs.Wrap(errs.Internal, e, "无法清除执行桥备份记录")
@@ -129,8 +131,8 @@ func (m *Manager) updateBridgeLocked(ctx context.Context, i int, opt StartOption
 		} else {
 			snap.Retry = false
 			snap.PreviousQemu = res.qemu.Created
-			if err := snap.save(dir); err != nil {
-				return nil, bridgeRecoveryError(i, err, logFile)
+			if err := snap.Save(dir); err != nil {
+				return nil, bridgejournal.RecoveryError(i, err, logFile)
 			}
 			opt.bridgeRecovery = true
 			needRestart = true
@@ -152,7 +154,7 @@ func (m *Manager) updateBridgeLocked(ctx context.Context, i int, opt StartOption
 	if needRestart {
 		if err := opt.bridgeBoot.restart(); err != nil {
 			if opt.bridgeRecovery {
-				return nil, snap.bootFailure(ctx, dir, i, err, logFile)
+				return nil, snap.BootFailure(ctx, dir, i, err, logFile)
 			}
 			return nil, err
 		}
@@ -163,20 +165,20 @@ func (m *Manager) updateBridgeLocked(ctx context.Context, i int, opt StartOption
 				return nil, err
 			}
 			failure := errs.Wrap(errs.CodeOf(err), err, fmt.Sprintf("实例 %d 更新执行桥后关机再开机失败: %v", i, errs.As(err).Message)).WithAdvice(errs.As(err).Advice)
-			return nil, snap.bootFailure(ctx, dir, i, failure, logFile)
+			return nil, snap.BootFailure(ctx, dir, i, failure, logFile)
 		}
 		r2.Warnings = append(res.Warnings, r2.Warnings...)
 		res = r2
 		if opt.bridgeRecovery {
 			installed, err := mm.probeUpdatedBridge(ctx, i, r2.qemu)
 			if err != nil {
-				return nil, snap.bootFailure(ctx, dir, i, err, logFile)
+				return nil, snap.BootFailure(ctx, dir, i, err, logFile)
 			}
 			if !r2.Launched || installed != snap.Payload {
-				return nil, bridgeRecoveryError(i, errs.Newf(errs.NotReady, "实例 %d 冷启动后未能确认执行桥文件与更新一致", i), logFile)
+				return nil, bridgejournal.RecoveryError(i, errs.Newf(errs.NotReady, "实例 %d 冷启动后未能确认执行桥文件与更新一致", i), logFile)
 			}
 			if err := m.finishBridgeUpdate(i, snap.Payload); err != nil {
-				return nil, errs.Wrap(errs.Internal, err, "未能保存执行桥更新结果").WithAdvice(bridgeUpdateRecovery(i, logFile))
+				return nil, errs.Wrap(errs.Internal, err, "未能保存执行桥更新结果").WithAdvice(bridgejournal.UpdateAdvice(i, logFile))
 			}
 			mm.Log.Infof("实例 %d 的执行桥已更新", i)
 		}

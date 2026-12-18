@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"modavd/internal/emu/bridgejournal"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -471,7 +472,7 @@ func (m *Manager) Bridge(ctx context.Context, i int, action string) (*BridgeResu
 			}
 			r, err := m.recoverGuestInstaller(ctx, i, res, wasRunning)
 			if err == nil {
-				r.Message = bridgeUpdateRecovery(i, "")
+				r.Message = bridgejournal.UpdateAdvice(i, "")
 			}
 			return r, err
 		}

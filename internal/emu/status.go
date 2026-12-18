@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"modavd/internal/emu/bootsetup"
+	"modavd/internal/emu/bridgejournal"
 	emudiag "modavd/internal/emu/diag"
 	"slices"
 	"strconv"
@@ -415,7 +416,7 @@ func (m *Manager) instanceInfoSnapshot(ctx context.Context, in *avd.Instance, p 
 	info.Bridge = m.bridgeState(ctx, i, in.Config, info.Booted, info.Initialized)
 	info.BridgeRecovery = info.Bridge != bridgeStateOff && info.Busy == "" && m.bridgeRecoveryPending(i) && !m.installerXPending(i)
 	if info.BridgeRecovery {
-		snap := readBridgeSnapshot(in.Dir)
+		snap := bridgejournal.Read(in.Dir)
 		info.BridgeRetry = snap != nil && (snap.Retry || snap.RetryBoot)
 	}
 	return info
