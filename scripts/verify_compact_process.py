@@ -36,7 +36,7 @@ def main() -> None:
         ("lost-cancel", replace_once(original, "return context.WithCancel(ctx)",
             "return context.WithCancel(context.Background())"), "^TestCompactBudgetContext$", False),
         ("lost-growth", replace_once(original, "OnDiskDeltaBytes: after - before",
-            "OnDiskDeltaBytes: reclaimable(before, after)"), "^TestCompactResultGrowth$", False),
+            "OnDiskDeltaBytes: Reclaimable(before, after)"), "^TestCompactResultGrowth$", False),
     ]
     disk = src / "internal/emu/disk/disk.go"
     disk_source = disk.read_text(encoding="utf-8")

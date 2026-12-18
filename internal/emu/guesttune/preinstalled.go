@@ -45,8 +45,8 @@ var nextDebloatPackages = slices.Concat(debloatPackages,
 	[]string{"com.google.android.apps.bard", "com.google.android.apps.safetyhub"})
 
 // PreinstalledVersionKey is the mas-avd.json instances.<i> key recording which version of the manifest an instance
-// has been processed with; PreinstalledVersion is the current one.
-const PreinstalledVersionKey = "PreinstalledVersion"
+// has been processed with; PreinstalledVersion is the current one. Keep the persisted key name stable for existing instances.
+const PreinstalledVersionKey = "nextDebloatVersion"
 
 // PreinstalledVersion is the version of nextDebloatPackages instances are processed with: the first boot records it
 // when the setup had no failure, and afterBootNextChecks runs the disable step again on an initialized instance

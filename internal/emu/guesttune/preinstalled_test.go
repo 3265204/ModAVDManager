@@ -1,10 +1,17 @@
 package guesttune
 
 import (
+	"context"
 	"fmt"
 	"reflect"
 	"slices"
 	"testing"
+	"time"
+
+	"modavd/internal/adb"
+	"modavd/internal/jsonord"
+	"modavd/internal/logx"
+	"modavd/internal/root"
 )
 
 // Tests of the debloat step's platform-free pieces: the manifest, the package-list parsing, the readiness rule
@@ -109,5 +116,42 @@ func TestClassicPreinstalledPackageSet(t *testing.T) {
 	}
 	if !reflect.DeepEqual(ClassicPreinstalled(), masDebloat) {
 		t.Errorf("debloat list differs from AUTO-MAS DEBLOAT_PACKAGES: %q", ClassicPreinstalled())
+	}
+}
+
+func TestPreinstalledVersionKeyPersistsLegacyName(t *testing.T) {
+	if PreinstalledVersionKey != "nextDebloatVersion" {
+		t.Fatalf("PreinstalledVersionKey = %q, want %q", PreinstalledVersionKey, "nextDebloatVersion")
+	}
+	r, err := root.New(t.TempDir())
+	if err != nil {
+		t.Fatalf("root.New: %v", err)
+	}
+	if err := r.EditInstanceMeta(1, func(meta *jsonord.Obj) error {
+		meta.Set("nextDebloatVersion", jsonord.NewInt(PreinstalledVersion))
+		return nil
+	}); err != nil {
+		t.Fatalf("seed legacy metadata: %v", err)
+	}
+	shellCalls := 0
+	svc := Service{
+		Root: r,
+		Log:  logx.Nop(),
+		Shell: func(context.Context, int, string, time.Duration) adb.Result {
+			shellCalls++
+			return adb.Result{}
+		},
+	}
+	svc.CatchUpPreinstalled(context.Background(), 1, DefaultDebloatPolicy())
+	if shellCalls != 0 {
+		t.Fatalf("CatchUpPreinstalled ran %d shell commands despite existing nextDebloatVersion record", shellCalls)
+	}
+	svc.RecordPreinstalledVersion(2)
+	meta := r.InstanceMeta(2)
+	if v, ok := meta.Get("nextDebloatVersion").Int(); !ok || v != PreinstalledVersion {
+		t.Fatalf("recorded nextDebloatVersion = (%d, %v), want (%d, true)", v, ok, PreinstalledVersion)
+	}
+	if meta.Has("PreinstalledVersion") {
+		t.Fatalf("unexpected PreinstalledVersion key written to metadata")
 	}
 }
