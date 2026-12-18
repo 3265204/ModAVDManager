@@ -1,5 +1,5 @@
 // Copyright 2026 jinghero. SPDX-License-Identifier: AGPL-3.0-or-later
-package emu
+package gameimport
 
 import (
 	"archive/tar"
@@ -227,7 +227,7 @@ func TestImportInstanceResultKeepsCompletedDirectorySkips(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			src, dst, apk := importInstanceGuests(t)
 			var warnings []string
-			dst.m = &Manager{Log: logx.New(func(level logx.Level, msg string) {
+			dst.m = &Service{Log: logx.New(func(level logx.Level, msg string) {
 				if level == logx.Warn {
 					warnings = append(warnings, msg)
 				}

@@ -701,8 +701,9 @@ func TestE12MountedData(t *testing.T) {
 				t.Fatalf("reads=%d resize=%d record=%+v ok=%v", reads, resizes, rec, ok)
 			}
 			// A live import may not spend the configured 32 GB when df did not confirm it.
-			noDF := (&scriptedGuest{reply: func(string) (string, error) { return "", nil }}).device()
-			if _, _, err := m.targetDataFree(t.Context(), in, &noDF); errs.CodeOf(err) != errs.PrecheckFailed {
+			if _, _, err := m.gameImporter().TargetDataFreeWithShell(t.Context(), in, func(context.Context, ...string) (string, error) {
+				return "", nil
+			}); errs.CodeOf(err) != errs.PrecheckFailed {
 				t.Fatalf("df fallback: %v", err)
 			}
 		})

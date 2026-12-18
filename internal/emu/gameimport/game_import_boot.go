@@ -1,5 +1,5 @@
 // Copyright 2026 jinghero. SPDX-License-Identifier: AGPL-3.0-or-later
-package emu
+package gameimport
 
 // A source instance started only to browse its apps or to import from it is ours to shut down again. What
 // identifies that boot is the qemu's PID and creation time (host.Process), or the launcher identity in the
@@ -70,8 +70,18 @@ var tempBootTimeout = 10 * time.Minute
 var tempBootAfter = time.AfterFunc
 
 // startForImport and stopForImport are Start and Stop for the temporary boots; tests replace them.
-var startForImport = (*Manager).Start
-var stopForImport = (*Manager).Stop
+var startForImport = func(m *Service, ctx context.Context, i int, opt BootOptions) (StartOutcome, error) {
+	if m.Start == nil {
+		return StartOutcome{}, nil
+	}
+	return m.Start(ctx, i, opt)
+}
+var stopForImport = func(m *Service, ctx context.Context, i int, expect host.Process) error {
+	if m.StopExpect == nil {
+		return nil
+	}
+	return m.StopExpect(ctx, i, expect)
+}
 
 // bootLauncherAlive and bootKillTree are how a launcher that never registered its qemu is judged and ended; tests
 // replace them.
@@ -80,7 +90,7 @@ var (
 	bootKillTree      = host.KillTree
 )
 
-func (m *Manager) bootRegistry() *tempBootRegistry {
+func (m *Service) bootRegistry() *tempBootRegistry {
 	key := ""
 	if m.Root != nil {
 		key = m.Root.Dir
@@ -97,7 +107,7 @@ func (m *Manager) bootRegistry() *tempBootRegistry {
 
 // rememberTemporary records b as the boot that browsing i may later have to shut down, replacing (and
 // re-timing) an earlier record of the same instance.
-func (m *Manager) rememberTemporary(b startedBoot) {
+func (m *Service) rememberTemporary(b startedBoot) {
 	if !b.known() {
 		return
 	}
@@ -113,7 +123,7 @@ func (m *Manager) rememberTemporary(b startedBoot) {
 }
 
 // expireTemporary is the idle timeout: nothing browsed or imported this boot for tempBootTimeout.
-func (m *Manager) expireTemporary(i int, e *tempBoot) {
+func (m *Service) expireTemporary(i int, e *tempBoot) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 	if b, ok := m.takeTemporary(i, e); ok {
@@ -122,7 +132,7 @@ func (m *Manager) expireTemporary(i int, e *tempBoot) {
 }
 
 // takeTemporary removes the record of i (only when only is nil or the record itself) and returns its boot.
-func (m *Manager) takeTemporary(i int, only *tempBoot) (startedBoot, bool) {
+func (m *Service) takeTemporary(i int, only *tempBoot) (startedBoot, bool) {
 	r := m.bootRegistry()
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -140,7 +150,7 @@ func (m *Manager) takeTemporary(i int, only *tempBoot) (startedBoot, bool) {
 // claimTemporary takes the browsing-started boot of i while it is still that boot: its qemu when the instance runs
 // that very process, else the launcher it left before qemu registered, while that launcher is alive. A record that
 // no longer matches is dropped: the user restarted the instance themselves.
-func (m *Manager) claimTemporary(i int) (startedBoot, bool) {
+func (m *Service) claimTemporary(i int) (startedBoot, bool) {
 	q, running, err := m.qemuOf(i)
 	if err != nil {
 		return startedBoot{}, false
@@ -179,7 +189,7 @@ func (m *Manager) claimTemporary(i int) (startedBoot, bool) {
 
 // hasTemporary reports whether browsing started i and nothing has taken or ended that boot yet: the import that
 // follows would shut it down. It only looks; the record stays.
-func (m *Manager) hasTemporary(i int) bool {
+func (m *Service) hasTemporary(i int) bool {
 	r := m.bootRegistry()
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -189,16 +199,16 @@ func (m *Manager) hasTemporary(i int) bool {
 // startTemporary starts i for a browsing or import request and returns the boot this call launched. ok is false
 // for a start that adopted a running instance or never launched one (it waited for another start's lock and was
 // canceled): that boot is not this call's to shut down.
-func (m *Manager) startTemporary(ctx context.Context, i int, opt StartOptions) (startedBoot, bool, error) {
+func (m *Service) startTemporary(ctx context.Context, i int, opt BootOptions) (startedBoot, bool, error) {
 	res, err := startForImport(m, ctx, i, opt)
-	if res == nil || !res.Launched {
+	if !res.Launched {
 		return startedBoot{}, false, err
 	}
-	return startedBoot{index: i, qemu: res.qemu, launcher: res.launcher}, true, err
+	return startedBoot{index: i, qemu: res.Qemu, launcher: res.Launcher}, true, err
 }
 
 // stopStarted shuts b down, but only while the instance still runs that boot.
-func (m *Manager) stopStarted(ctx context.Context, b startedBoot) {
+func (m *Service) stopStarted(ctx context.Context, b startedBoot) {
 	if b.qemu.PID == 0 {
 		m.stopLauncherStarted(ctx, b)
 		return
@@ -210,20 +220,20 @@ func (m *Manager) stopStarted(ctx context.Context, b startedBoot) {
 	m.stopStartedQemu(ctx, b.index, q)
 }
 
-func (m *Manager) stopStartedQemu(ctx context.Context, i int, q host.Process) {
-	if _, err := stopForImport(m, ctx, i, StopOptions{expect: &q}); err != nil {
-		m.Log.Warnf("临时启动的实例 %d 关闭失败：%v", i, err)
+func (m *Service) stopStartedQemu(ctx context.Context, i int, q host.Process) {
+	if err := stopForImport(m, ctx, i, q); err != nil {
+		m.log().Warnf("临时启动的实例 %d 关闭失败：%v", i, err)
 	}
 }
 
 // stopLauncherStarted: the start of this round returned before qemu registered. The launcher is still ours:
 // wait for the qemu it starts (the registration has to name it) and stop that; if none appears by the timeout,
 // end the launcher tree instead.
-func (m *Manager) stopLauncherStarted(ctx context.Context, b startedBoot) {
+func (m *Service) stopLauncherStarted(ctx context.Context, b startedBoot) {
 	if err := m.waitLauncherQemu(ctx, b, func(ctx context.Context, q host.Process) {
 		m.stopStartedQemu(ctx, b.index, q)
 	}); err != nil {
-		m.Log.Warnf("临时启动的实例 %d 的启动器（pid %d）结束失败：%v", b.index, b.launcher.PID, err)
+		m.log().Warnf("临时启动的实例 %d 的启动器（pid %d）结束失败：%v", b.index, b.launcher.PID, err)
 	}
 }
 
@@ -231,7 +241,7 @@ func (m *Manager) stopLauncherStarted(ctx context.Context, b startedBoot) {
 // registration names it as that launcher's child (startedBoot.names): never a stop of whatever runs as the
 // instance now. A launcher that registers none is ended by its own tree after the wait; the returned error is
 // that kill's. Whether stop ended the qemu is the stop's own to report.
-func (m *Manager) waitLauncherQemu(ctx context.Context, b startedBoot, stop func(context.Context, host.Process)) error {
+func (m *Service) waitLauncherQemu(ctx context.Context, b startedBoot, stop func(context.Context, host.Process)) error {
 	deadline := time.Now().Add(startingQemuWait)
 	stopRegistered := func() bool {
 		q, running, err := m.qemuOf(b.index)
@@ -262,7 +272,7 @@ func (m *Manager) waitLauncherQemu(ctx context.Context, b startedBoot, stop func
 }
 
 // releaseTemporary shuts down the browsing-started boot of i, if it is still that boot.
-func (m *Manager) releaseTemporary(ctx context.Context, i int) {
+func (m *Service) releaseTemporary(ctx context.Context, i int) {
 	if b, ok := m.claimTemporary(i); ok {
 		m.stopStarted(ctx, b)
 	}
@@ -271,7 +281,7 @@ func (m *Manager) releaseTemporary(ctx context.Context, i int) {
 // EndSourceBrowse is the page's "browsing is over" (the dialog closed or another source was picked): an
 // instance this process started just for browsing is shut down again. A source the user runs themselves
 // has no record and is left alone.
-func (m *Manager) EndSourceBrowse(ctx context.Context, source gamesource.Source) {
+func (m *Service) EndSourceBrowse(ctx context.Context, source gamesource.Source) {
 	if source.Kind != "modavd" {
 		return
 	}

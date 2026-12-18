@@ -190,6 +190,8 @@ type (
 	EngineDiskCaps = contract.EngineDiskCaps
 	EngineOption   = contract.EngineOption
 	RootInfo       = contract.RootInfo
+	CreateETA      = contract.CreateETA
+	Progress       = contract.Progress
 )
 
 type ListResult struct {
@@ -340,34 +342,6 @@ type StartOptions struct {
 	// prefetchPackage carries the validated package through the bridge's internal cold boots. They must not
 	// inherit Launch itself: only the outer Start opens the app, after the last boot has been checked.
 	prefetchPackage string
-}
-
-type Progress struct {
-	CreateETA CreateETA `json:"create_eta,omitzero"`
-	Step      string    // launch / boot / tune / first_boot / ime / vulkan_fix / done; a game import: precheck / start / estimate / copy / install
-	Message   string    // Chinese, for people
-	Done      int
-	Total     int
-	// StepPercent is the local percentage within a reclaim stage (CLI); Done/Total is the whole job.
-	StepPercent int `json:"-"`
-	// BootComplete distinguishes the end of an individual Android boot from a
-	// waiting heartbeat after create has rescaled Done to the whole job.
-	BootComplete bool `json:"-"`
-	// A game import's copy step (importProgress): the bytes of the current app moved and in all, the bytes per second
-	// now and the seconds left for the whole import. Speed and Remaining are 0 while they are not known: no
-	// remaining time is made up for a stage that moves no bytes or the first seconds of a transfer.
-	DoneBytes, TotalBytes int64
-	Speed, Remaining      float64
-	// Estimate is the seconds the import is expected to take, on the estimate step before it starts.
-	Estimate int
-}
-
-// Percent is Done as a whole percentage of Total (0 without a Total).
-func (p Progress) Percent() int {
-	if p.Total <= 0 {
-		return 0
-	}
-	return max(0, min(100, p.Done*100/p.Total))
 }
 
 type StartResult struct {

@@ -1,5 +1,5 @@
 // Copyright 2026 jinghero. SPDX-License-Identifier: AGPL-3.0-or-later
-package emu
+package gameimport
 
 import (
 	"bytes"
@@ -23,7 +23,7 @@ import (
 )
 
 type importDevice struct {
-	m        *Manager
+	m        *Service
 	serial   string
 	bootID   string
 	identity suIdentity
@@ -89,7 +89,7 @@ func (d importDevice) script(s string) string {
 	return s
 }
 
-func (m *Manager) connectImportDevice(ctx context.Context, port int) (importDevice, error) {
+func (m *Service) connectImportDevice(ctx context.Context, port int) (importDevice, error) {
 	r, err := m.Root.SnapshotRuntime()
 	if err != nil {
 		return importDevice{}, err
@@ -162,26 +162,26 @@ func (d importDevice) disconnect() {
 	server := d
 	server.serial = ""
 	if _, err := server.output(ctx, "disconnect", d.serial); err != nil {
-		d.m.Log.Warnf("断开与 %s 的 adb 连接失败：%v", d.serial, err)
+		d.m.log().Warnf("断开与 %s 的 adb 连接失败：%v", d.serial, err)
 	}
 }
 
 // gameSource connects to the source emulator on the script adb server, starting it when it is off: browsing lists
 // its apps from it and the import moves from it. A failure drops the connection it made.
-func (m *Manager) gameSource(ctx context.Context, source gamesource.Source, target int) (importDevice, error) {
+func (m *Service) gameSource(ctx context.Context, source gamesource.Source, target int) (importDevice, error) {
 	return m.gameSourceStarting(ctx, source, target, true)
 }
 
 // gameSourceConnected is gameSource for a source that must not be started: it connects only while the source is
 // running and refuses one that is off with not_ready (the estimate; browsing and the import keep gameSource).
-func (m *Manager) gameSourceConnected(ctx context.Context, source gamesource.Source, target int) (importDevice, error) {
+func (m *Service) gameSourceConnected(ctx context.Context, source gamesource.Source, target int) (importDevice, error) {
 	return m.gameSourceStarting(ctx, source, target, false)
 }
 
 // gameSourceStarting connects to the source emulator on the script adb server. start: the source may be started
 // when it is off (browsing and the import do); without it, one that is off is refused, never started. A failure
 // drops the connection it made.
-func (m *Manager) gameSourceStarting(ctx context.Context, source gamesource.Source, target int, start bool) (_ importDevice, failure error) {
+func (m *Service) gameSourceStarting(ctx context.Context, source gamesource.Source, target int, start bool) (_ importDevice, failure error) {
 	// A ModAVD instance of this root uses the root's own port; selecting it
 	// starts it when it is off, like a vendor emulator. target is the instance the
 	// import would go into (noImportTarget: none); only a local source looks at it.
@@ -331,7 +331,7 @@ func checkGamesStopped(ctx context.Context, src, dst importDevice, games []Impor
 	}
 	return nil
 }
-func (m *Manager) SourcePackages(ctx context.Context, source gamesource.Source) ([]string, error) {
+func (m *Service) SourcePackages(ctx context.Context, source gamesource.Source) ([]string, error) {
 	d, err := m.gameSource(ctx, source, noImportTarget)
 	if err != nil {
 		return nil, err
@@ -389,7 +389,7 @@ func listResourceDir(ctx context.Context, d importDevice, base, rel string) ([]R
 	return entries, nil
 }
 
-func (m *Manager) SourceFiles(ctx context.Context, source gamesource.Source, pkg, rel string, target int) ([]ResourceEntry, error) {
+func (m *Service) SourceFiles(ctx context.Context, source gamesource.Source, pkg, rel string, target int) ([]ResourceEntry, error) {
 	if !validPackageName(pkg) {
 		return nil, errs.New(errs.InvalidArgument, "请选择第三方应用")
 	}

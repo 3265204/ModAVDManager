@@ -1,5 +1,5 @@
 // Copyright 2026 jinghero. SPDX-License-Identifier: AGPL-3.0-or-later
-package emu
+package gameimport
 
 import (
 	"context"
@@ -28,7 +28,7 @@ func TestAppNamesWithoutLabelSh(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "dumpsys"), []byte(dumpsys), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	d := importDevice{m: &Manager{Log: logx.Nop()}, exec: func(ctx context.Context, args ...string) (string, error) {
+	d := importDevice{m: &Service{Log: logx.Nop()}, exec: func(ctx context.Context, args ...string) (string, error) {
 		cmd := exec.CommandContext(ctx, sh, "-c", args[len(args)-1])
 		cmd.Env = append(os.Environ(), "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 		out, err := cmd.Output()

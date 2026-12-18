@@ -1,5 +1,5 @@
 // Copyright 2026 jinghero. SPDX-License-Identifier: AGPL-3.0-or-later
-package emu
+package gameimport
 
 // What an import of a game from a source emulator moves, counted on the source (ModAVD/ModAVD#576): the size of its
 // APKs and of each selected resource. importGame always counted it just before the copy; the estimate the import
@@ -96,7 +96,7 @@ var sizeCacheNow = time.Now
 
 // sizeKey names one counted selection: the root (the page builds a Manager for every request), the source, the app
 // and the resource folders picked for it. Another selection is another key, so it is counted again.
-func sizeKey(m *Manager, source gamesource.Source, g ImportGame) string {
+func sizeKey(m *Service, source gamesource.Source, g ImportGame) string {
 	dir := ""
 	if m != nil && m.Root != nil {
 		dir = m.Root.Dir
@@ -141,7 +141,7 @@ func storeSizes(key string, gs gameSizes) {
 // import, which counts for itself when it starts) the count is always made again: the source may have written more
 // since the last count. The resource list is read from the source each time (a listing of the OBB folder); a kept
 // count whose list differs is not used.
-func (m *Manager) gameSizesFor(ctx context.Context, src importDevice, source gamesource.Source, g ImportGame, keep bool) (gameSizes, error) {
+func (m *Service) gameSizesFor(ctx context.Context, src importDevice, source gamesource.Source, g ImportGame, keep bool) (gameSizes, error) {
 	if !validPackageName(g.Package) {
 		return gameSizes{}, errs.New(errs.InvalidArgument, "请选择第三方应用")
 	}
@@ -186,7 +186,7 @@ func importSizesFor(ctx context.Context, pkg string, resources []string) (gameSi
 // measureGames counts the games of an import before it starts, so that the whole import has one estimate (and one
 // time left). The count is always made here, when the import starts: a count the estimate kept is the estimate's
 // own, and the source may have written files since.
-func (m *Manager) measureGames(ctx context.Context, src importDevice, source gamesource.Source, games []ImportGame) (map[string]gameSizes, error) {
+func (m *Service) measureGames(ctx context.Context, src importDevice, source gamesource.Source, games []ImportGame) (map[string]gameSizes, error) {
 	out := make(map[string]gameSizes, len(games))
 	for _, g := range games {
 		gs, err := m.gameSizesFor(ctx, src, source, g, false)
@@ -218,7 +218,7 @@ func sourceReadyPlayer(players []gamesource.Player, source gamesource.Source) bo
 }
 
 // estimateExternalOn is the estimate of importing games from an external emulator already connected as src.
-func (m *Manager) estimateExternalOn(ctx context.Context, src importDevice, source gamesource.Source, games []ImportEstimateGame) (ImportEstimate, error) {
+func (m *Service) estimateExternalOn(ctx context.Context, src importDevice, source gamesource.Source, games []ImportEstimateGame) (ImportEstimate, error) {
 	var bytes int64
 	for _, eg := range games {
 		gs, err := m.gameSizesFor(ctx, src, source, ImportGame{Package: eg.Package, Data: eg.Data}, true)
@@ -232,7 +232,7 @@ func (m *Manager) estimateExternalOn(ctx context.Context, src importDevice, sour
 
 // connectEstimateSource connects an estimate to its source: gameSourceConnected, which connects only while the
 // source is running and refuses one that is off instead of starting it. A variable for tests.
-var connectEstimateSource = func(m *Manager, ctx context.Context, source gamesource.Source) (importDevice, error) {
+var connectEstimateSource = func(m *Service, ctx context.Context, source gamesource.Source) (importDevice, error) {
 	return m.gameSourceConnected(ctx, source, noImportTarget)
 }
 
@@ -240,7 +240,7 @@ var connectEstimateSource = func(m *Manager, ctx context.Context, source gamesou
 // it connects to the emulator that is running (the dialog listed its apps from it) and reads sizes with the same
 // commands the import uses; a source that is not running is refused, not started, and one that goes offline while
 // the sizes are counted ends the estimate refused the same way. It ends within two minutes.
-func (m *Manager) estimateExternal(ctx context.Context, source gamesource.Source, games []ImportEstimateGame) (ImportEstimate, error) {
+func (m *Service) estimateExternal(ctx context.Context, source gamesource.Source, games []ImportEstimateGame) (ImportEstimate, error) {
 	if len(games) == 0 {
 		return ImportEstimate{}, errs.New(errs.InvalidArgument, "请选择第三方应用")
 	}

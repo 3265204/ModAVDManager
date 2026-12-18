@@ -1,5 +1,5 @@
 // Copyright 2026 jinghero. SPDX-License-Identifier: AGPL-3.0-or-later
-package emu
+package gameimport
 
 import (
 	"archive/tar"
@@ -24,7 +24,7 @@ import (
 // scriptedGuest answers the shell commands of the import code the way a guest would, and records every script.
 // Nothing here starts adb: importDevice.exec stands in for it.
 type scriptedGuest struct {
-	m       *Manager // for tests that need a root
+	m       *Service // for tests that need a root
 	mu      sync.Mutex
 	scripts []string
 	reply   func(script string) (string, error)
@@ -35,7 +35,7 @@ var mktempParent = regexp.MustCompile(`(/[^'"\s]+)/\.modavd-import\.XXXXXXXX`)
 func (g *scriptedGuest) device() importDevice {
 	m := g.m
 	if m == nil {
-		m = &Manager{Log: logx.Nop()}
+		m = &Service{Log: logx.Nop()}
 	}
 	return importDevice{m: m, exec: func(_ context.Context, args ...string) (string, error) {
 		script := args[len(args)-1]
@@ -359,7 +359,7 @@ func TestImportDeviceDisconnect(t *testing.T) {
 	var logged []string
 	log := logx.New(func(_ logx.Level, msg string) { logged = append(logged, msg) })
 	fail := false
-	d := importDevice{m: &Manager{Log: log}, serial: "127.0.0.1:16384", fresh: true, exec: func(_ context.Context, args ...string) (string, error) {
+	d := importDevice{m: &Service{Log: log}, serial: "127.0.0.1:16384", fresh: true, exec: func(_ context.Context, args ...string) (string, error) {
 		calls = append(calls, args)
 		if fail {
 			return "", errors.New("adb: boom")
@@ -376,7 +376,7 @@ func TestImportDeviceDisconnect(t *testing.T) {
 		t.Fatalf("calls=%q logged=%q", calls, logged)
 	}
 	// A device that never connected has nothing to drop.
-	importDevice{m: &Manager{Log: log}, exec: d.exec}.disconnect()
+	importDevice{m: &Service{Log: log}, exec: d.exec}.disconnect()
 	if len(calls) != 2 {
 		t.Fatalf("disconnected an unconnected device: %q", calls)
 	}
@@ -443,7 +443,7 @@ func TestImportEachChecksBeforeEveryLaterGame(t *testing.T) {
 				imported = append(imported, g.Package)
 				return GameImportResult{Package: g.Package}, nil
 			}
-			m := &Manager{Log: logx.Nop()}
+			m := &Service{Log: logx.Nop()}
 			results, err := m.importEach(context.Background(), src.device(), dst.device(), games, nil)
 			if tc.wantErr == "" && err != nil {
 				t.Fatal(err)

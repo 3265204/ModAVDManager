@@ -1,5 +1,5 @@
 // Copyright 2026 jinghero. SPDX-License-Identifier: AGPL-3.0-or-later
-package emu
+package gameimport
 
 import (
 	"context"
@@ -41,7 +41,7 @@ func writePreviewTestInstance(t *testing.T, r *root.Root, i int) {
 	}
 }
 
-func markPreviewTestEngine(t *testing.T, m *Manager, i int, k engine.Kind) {
+func markPreviewTestEngine(t *testing.T, m *Service, i int, k engine.Kind) {
 	t.Helper()
 	if err := m.Root.EditInstanceMeta(i, func(meta *jsonord.Obj) error {
 		meta.Set(root.InstanceEngineKey, jsonord.NewString(string(k)))
@@ -55,7 +55,7 @@ func markPreviewTestEngine(t *testing.T, m *Manager, i int, k engine.Kind) {
 // and a recording fake launcher: a boot attempt is counted and fails at once,
 // so no emulator is ever run and a refused entry point can prove it did not
 // start anything.
-func previewTestManager(t *testing.T, indexes ...int) (*Manager, *[]int) {
+func previewTestManager(t *testing.T, indexes ...int) (*Service, *[]int) {
 	t.Helper()
 	r, err := root.New(t.TempDir())
 	if err != nil {
@@ -64,12 +64,12 @@ func previewTestManager(t *testing.T, indexes ...int) (*Manager, *[]int) {
 	for _, i := range indexes {
 		writePreviewTestInstance(t, r, i)
 	}
-	m := &Manager{Root: r, Log: logx.Nop(), ADB: adb.New(r, logx.Nop())}
+	m := &Service{Root: r, Log: logx.Nop(), ADB: adb.New(r, logx.Nop())}
 	var starts []int
 	setTestVar(t, &qemuScan, func([]int) map[int]host.Process { return map[int]host.Process{} })
-	setTestVar(t, &startForImport, func(_ *Manager, _ context.Context, i int, _ StartOptions) (*StartResult, error) {
+	setTestVar(t, &startForImport, func(_ *Service, _ context.Context, i int, _ BootOptions) (StartOutcome, error) {
 		starts = append(starts, i)
-		return nil, errors.New("假启动器：不应该走到开机")
+		return StartOutcome{}, errors.New("假启动器：不应该走到开机")
 	})
 	return m, &starts
 }
@@ -77,7 +77,7 @@ func previewTestManager(t *testing.T, indexes ...int) (*Manager, *[]int) {
 // localSourceEntries are every way into a local source: `game-apps` and the
 // browse-apps route end in SourceApps, `game-files` and browse-files in
 // SourceFiles, `import-game` and the import route in ImportGames.
-func localSourceEntries(m *Manager, source gamesource.Source, target int) map[string]func() error {
+func localSourceEntries(m *Service, source gamesource.Source, target int) map[string]func() error {
 	ctx := context.Background()
 	return map[string]func() error{
 		"list apps": func() error {
@@ -229,7 +229,7 @@ func TestImportSourceList(t *testing.T) {
 		{Source: gamesource.Source{Kind: "mumu", Index: 0}, Name: "MuMu"},
 		{Source: gamesource.Source{Kind: "ldplayer", Index: 1}, Name: "LDPlayer"},
 	}
-	instances := []InstanceInfo{
+	instances := []InstanceSummary{
 		{Index: 1, Title: "one"},
 		{Index: 2, Title: "two", Engine: string(engine.Next)},
 		{Index: 3, Title: "three", Engine: string(engine.Classic)}, // only an instance without the engine key is taken as classic
@@ -238,7 +238,7 @@ func TestImportSourceList(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		target engine.Kind
-		inst   []InstanceInfo
+		inst   []InstanceSummary
 		locals []int
 	}{
 		{"new-engine target lists the classic instances", engine.Next, instances, []int{1, 4}},

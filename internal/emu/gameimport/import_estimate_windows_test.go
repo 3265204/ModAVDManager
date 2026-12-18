@@ -1,7 +1,7 @@
 //go:build windows
 
 // Copyright 2026 jinghero. SPDX-License-Identifier: AGPL-3.0-or-later
-package emu
+package gameimport
 
 import (
 	"context"

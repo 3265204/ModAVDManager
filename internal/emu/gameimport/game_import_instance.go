@@ -1,5 +1,5 @@
 // Copyright 2026 jinghero. SPDX-License-Identifier: AGPL-3.0-or-later
-package emu
+package gameimport
 
 // Importing games from a classic ModAVD instance into a new-engine instance
 // (ModAVD/ModAVD#576 B12). Only the APKs and the public game resources move;
@@ -86,7 +86,7 @@ var listExternalSources = gamesource.List
 // offered (see newEngineOffered). A classic target, or none, gets the external
 // emulators only, so the page never offers a source the import would refuse
 // after starting it. The target's engine is read strictly.
-func (m *Manager) SourcePlayers(ctx context.Context, target int) ([]gamesource.Player, error) {
+func (m *Service) SourcePlayers(ctx context.Context, target int) ([]gamesource.Player, error) {
 	players, err := listExternalSources(ctx)
 	if err != nil {
 		return nil, err
@@ -97,17 +97,16 @@ func (m *Manager) SourcePlayers(ctx context.Context, target int) ([]gamesource.P
 	if _, err := m.instance(target); err != nil {
 		return nil, err
 	}
-	kind, err := readInstanceEngine(m, target, "没有列出本机来源")
+	kind, err := m.readInstanceEngine(target, "没有列出本机来源")
 	if err != nil {
 		return nil, err
 	}
-	var instances []InstanceInfo
+	var instances []InstanceSummary
 	if kind == engine.Next { // only a new-engine target lists this root's instances
-		list, err := m.List(ctx)
+		instances, err = m.listInstances(ctx)
 		if err != nil {
 			return nil, err
 		}
-		instances = list.Instances
 	}
 	return importSourceList(kind, players, instances), nil
 }
@@ -118,7 +117,7 @@ func (m *Manager) SourcePlayers(ctx context.Context, target int) ([]gamesource.P
 // source an import accepts) when the target is a new-engine instance. It never
 // changes its arguments and does not look at the platform, the root or the
 // preview mechanism: those are checked by its caller.
-func importSourceList(targetKind engine.Kind, external []gamesource.Player, instances []InstanceInfo) []gamesource.Player {
+func importSourceList(targetKind engine.Kind, external []gamesource.Player, instances []InstanceSummary) []gamesource.Player {
 	players := slices.Clone(external)
 	if targetKind != engine.Next {
 		return players
@@ -132,7 +131,7 @@ func importSourceList(targetKind engine.Kind, external []gamesource.Player, inst
 			Name:    in.Title,
 			Running: in.Running,
 			Ready:   in.Booted,
-			Port:    in.Ports.Adb,
+			Port:    in.AdbPort,
 		})
 	}
 	return players
@@ -142,14 +141,14 @@ func importSourceList(targetKind engine.Kind, external []gamesource.Player, inst
 // before the source instance is started: the same importDirection the import
 // itself ends with, against the target's engine read strictly (an unreadable or
 // unknown engine is refused, never taken for classic or new).
-func (m *Manager) checkImportTarget(srcIn *avd.Instance, target int) error {
+func (m *Service) checkImportTarget(srcIn *avd.Instance, target int) error {
 	if target < 0 {
 		return errs.New(errs.InvalidArgument, "请选择要导入到的目标实例")
 	}
 	if _, err := m.instance(target); err != nil {
 		return err
 	}
-	kind, err := readInstanceEngine(m, target, "没有启动源实例")
+	kind, err := m.readInstanceEngine(target, "没有启动源实例")
 	if err != nil {
 		return err
 	}
@@ -195,7 +194,7 @@ func CheckLocalImportData(source gamesource.Source, games []ImportGame) error {
 // must exist in this root,
 // and it must be a classic one. An external emulator's source is not this
 // root's: it passes untouched, with a nil instance.
-func (m *Manager) checkLocalSource(source gamesource.Source) (*avd.Instance, error) {
+func (m *Service) checkLocalSource(source gamesource.Source) (*avd.Instance, error) {
 	if source.Kind != "modavd" {
 		return nil, nil
 	}
@@ -216,7 +215,7 @@ func (m *Manager) checkLocalSource(source gamesource.Source) (*avd.Instance, err
 // (APK plus the public data and OBB directories), starting the instance if needed.
 // target is the instance the import would go into: a target the import could not
 // go into is refused before the source is started.
-func (m *Manager) SourceApps(ctx context.Context, source gamesource.Source, target int) ([]ImportApp, error) {
+func (m *Service) SourceApps(ctx context.Context, source gamesource.Source, target int) ([]ImportApp, error) {
 	if source.Kind != "modavd" {
 		return nil, errs.New(errs.Unsupported, "只有本机 ModAVD 实例能列出可搬的应用")
 	}
@@ -237,7 +236,7 @@ func (m *Manager) SourceApps(ctx context.Context, source gamesource.Source, targ
 // importEstimate is the time of importing apps from a local source into target as things are now: the instances
 // that are not running still have to start, and the ones this import starts or takes over from browsing are shut
 // down at the end. The bytes are the ones the source counted for the listing; nothing is scanned again.
-func (m *Manager) importEstimate(source gamesource.Source, target int, apps []ImportApp) ImportEstimate {
+func (m *Service) importEstimate(source gamesource.Source, target int, apps []ImportApp) ImportEstimate {
 	var bytes int64
 	for _, a := range apps {
 		bytes += max(0, a.APKBytes) + max(0, a.ResourceBytes)
@@ -264,7 +263,7 @@ func estimateLocalImport(bytes int64, apps int, srcRunning, dstRunning, srcBrows
 // target, before the user confirms. A local ModAVD source: the sizes are the ones the listing gave (the dialog
 // passes them back), so nothing is scanned and nothing is started; a source or target an import could not use is
 // refused as the listing refuses it. MuMu and LDPlayer: the sizes are counted on the running source (estimateExternal).
-func (m *Manager) EstimateImportGames(ctx context.Context, target int, source gamesource.Source, games []ImportEstimateGame) (ImportEstimate, error) {
+func (m *Service) EstimateImportGames(ctx context.Context, target int, source gamesource.Source, games []ImportEstimateGame) (ImportEstimate, error) {
 	if source.Kind != "modavd" {
 		return m.estimateExternal(ctx, source, games)
 	}
@@ -295,13 +294,13 @@ func (m *Manager) EstimateImportGames(ctx context.Context, target int, source ga
 
 // ensureInstanceRunning starts instance i headless when it is off. false: it was already running.
 // A boot started here is recorded (game_import_boot.go), so a browse end or an import can shut that boot down.
-func (m *Manager) ensureInstanceRunning(ctx context.Context, i int) (bool, error) {
+func (m *Service) ensureInstanceRunning(ctx context.Context, i int) (bool, error) {
 	if _, ok, err := m.qemuOf(i); err != nil {
 		return false, err
 	} else if ok {
 		return false, nil
 	}
-	b, ok, err := m.startTemporary(ctx, i, StartOptions{Headless: true, NoBridge: true})
+	b, ok, err := m.startTemporary(ctx, i, BootOptions{Headless: true, NoBridge: true})
 	if ok {
 		// Even a canceled start may have left the launcher (or qemu) running: the record lets the browse end
 		// or the idle timer shut exactly that boot down.
@@ -314,13 +313,13 @@ func (m *Manager) ensureInstanceRunning(ctx context.Context, i int) (bool, error
 }
 
 // connectInstance connects to instance i's own adb port and waits for Android.
-func (m *Manager) connectInstance(ctx context.Context, i int) (importDevice, error) {
+func (m *Service) connectInstance(ctx context.Context, i int) (importDevice, error) {
 	return m.connectBooted(ctx, m.Root.Ports().Adb(i))
 }
 
 // connectBooted waits until the device at port answers as a booted Android.
 // It gives up after a minute, keeping the connection only when it succeeded.
-func (m *Manager) connectBooted(ctx context.Context, port int) (importDevice, error) {
+func (m *Service) connectBooted(ctx context.Context, port int) (importDevice, error) {
 	deadline, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 	var opened importDevice
@@ -681,7 +680,7 @@ func dfAvailableKB(out string) (int64, error) {
 // guest's own answer when it runs, the last boot's reading when it belongs to
 // the configured size, or else the partition size minus what the data disk
 // files already take on the host (a sparse disk grows with what the guest writes).
-func (m *Manager) targetDataFree(ctx context.Context, in *avd.Instance, dev *importDevice) (free int64, from string, err error) {
+func (m *Service) targetDataFree(ctx context.Context, in *avd.Instance, dev *importDevice) (free int64, from string, err error) {
 	if dev != nil {
 		out, e := dev.shell(ctx, "df -Pk /data")
 		if e == nil {
@@ -697,14 +696,14 @@ func (m *Manager) targetDataFree(ctx context.Context, in *avd.Instance, dev *imp
 	if gb, ok := in.DataPartitionGB(); ok && gb > 0 {
 		configured = gb
 	}
-	if rec, ok := readDataSpace(m.Root.InstanceMeta(in.Index)); ok && rec.SizeGB == configured {
+	if rec, ok := m.readDataSpace(in.Index); ok && rec.SizeGB == configured {
 		from := "上次开机时"
 		if rec.At > 0 {
 			from += " " + time.Unix(rec.At, 0).Format("2006-01-02 15:04")
 		}
 		return rec.FreeBytes, from, nil
 	}
-	hostBytes := hostDataBytes(in.Dir, in.Engine)
+	hostBytes := m.hostDataBytes(in.Dir, in.Engine)
 	if hostBytes < 0 {
 		hostBytes = 0
 	}
@@ -712,9 +711,15 @@ func (m *Manager) targetDataFree(ctx context.Context, in *avd.Instance, dev *imp
 	return max(0, free), "按数据盘大小估算", nil
 }
 
+// TargetDataFreeWithShell runs targetDataFree against a custom guest shell (for integration tests).
+func (m *Service) TargetDataFreeWithShell(ctx context.Context, in *avd.Instance, exec func(context.Context, ...string) (string, error)) (int64, string, error) {
+	dev := importDevice{m: m, exec: exec}
+	return m.targetDataFree(ctx, in, &dev)
+}
+
 // precheckImportDisk checks the target's data disk and the host volume of its
 // data disk against need, before the target boots.
-func (m *Manager) precheckImportDisk(ctx context.Context, in *avd.Instance, dev *importDevice, need int64, report func(Progress)) error {
+func (m *Service) precheckImportDisk(ctx context.Context, in *avd.Instance, dev *importDevice, need int64, report func(Progress)) error {
 	free, from, err := m.targetDataFree(ctx, in, dev)
 	if err != nil {
 		return err
@@ -725,7 +730,7 @@ func (m *Manager) precheckImportDisk(ctx context.Context, in *avd.Instance, dev 
 	if err := importSpaceError("目标实例的数据盘", need, free); err != nil {
 		return err
 	}
-	hostFree, err := hostDiskFree(in.Dir)
+	hostFree, err := m.diskFree(in.Dir)
 	if err != nil {
 		return errs.Wrap(errs.PrecheckFailed, err, "读不到宿主盘的剩余空间")
 	}

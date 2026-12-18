@@ -1,20 +1,33 @@
 //go:build windows
 
 // Copyright 2026 jinghero. SPDX-License-Identifier: AGPL-3.0-or-later
-package emu
+package gameimport
 
 import (
 	"context"
 	"errors"
+	"fmt"
+	"os"
 	"os/exec"
 	"slices"
 	"strings"
 	"testing"
 
+	"modavd/internal/adb"
 	"modavd/internal/errs"
 	"modavd/internal/gamesource"
 	"modavd/internal/logx"
 )
+
+const fakeImportAdbEnv = "MODAVD_GAMEIMPORT_FAKE_ADB"
+
+func init() {
+	if os.Getenv(fakeImportAdbEnv) == "failed-import-stat" {
+		fmt.Fprint(os.Stdout, os.Getenv("MODAVD_FAKE_IMPORT_STDOUT"))
+		fmt.Fprint(os.Stderr, os.Getenv("MODAVD_FAKE_IMPORT_STDERR"))
+		os.Exit(1)
+	}
+}
 
 const (
 	flowSum = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
@@ -25,7 +38,7 @@ const (
 // installed is true.
 func flowGuests(t *testing.T, installed bool) (src, dst *scriptedGuest) {
 	t.Helper()
-	m := &Manager{Root: managerTestRoot(t, 1), Log: logx.Nop()}
+	m := &Service{Root: managerTestRoot(t, 1), Log: logx.Nop()}
 	apk := "package:/data/app/~~x/example.game-1/base.apk\n"
 	common := func(script string) (string, bool) {
 		switch {
@@ -357,9 +370,10 @@ func TestImportGameSkipsUnreadableFiles(t *testing.T) {
 
 // Batched stat can report many partial sizes on stdout when one file is unreadable.
 func TestImportSizePreservesFailureDiagnostic(t *testing.T) {
-	m := New(managerTestRoot(t, 1), nil)
+	r := managerTestRoot(t, 1)
+	m := &Service{Root: r, Log: logx.Nop(), ADB: adb.New(r, logx.Nop())}
 	copyTestExe(t, m.Root.AdbExe())
-	t.Setenv(fakeAdbEnv, "failed-import-stat")
+	t.Setenv(fakeImportAdbEnv, "failed-import-stat")
 	const denied = "stat: /test: Permission denied"
 	partial := strings.Repeat("1234567890\n", 100)
 	for _, tc := range []struct{ name, stdout, stderr, detail string }{

@@ -1,5 +1,5 @@
 // Copyright 2026 jinghero. SPDX-License-Identifier: AGPL-3.0-or-later
-package emu
+package gameimport
 
 import (
 	"context"
@@ -374,13 +374,13 @@ func TestImportJobWithoutAJobDoesNothing(t *testing.T) {
 	}
 }
 
-func rootManager(t *testing.T) *Manager {
+func rootManager(t *testing.T) *Service {
 	t.Helper()
 	r, err := root.New(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &Manager{Root: r, Log: logx.Nop()}
+	return &Service{Root: r, Log: logx.Nop()}
 }
 
 // measuredJob is a job that has moved 600 MiB at 60 MiB/s.

@@ -1,5 +1,5 @@
 // Copyright 2026 jinghero. SPDX-License-Identifier: AGPL-3.0-or-later
-package emu
+package gameimport
 
 // The time of a game import (ModAVD/ModAVD#576): the estimate shown before it starts (the import dialog, `game-apps`,
 // the first line of `import-game`) and the time left while it runs. The manager's page, the HTTP answers and the
@@ -26,7 +26,6 @@ package emu
 
 import (
 	"context"
-	"fmt"
 	"math"
 	"sync"
 	"time"
@@ -124,38 +123,6 @@ func EstimateImportTime(in ImportEstimateInput) ImportEstimate {
 	bytes := max(0, in.Bytes)
 	sec := float64(bytes)/speed + importFixedSeconds(in.Installs, in.BootSource, in.BootTarget, in.StopSource, in.StopTarget)
 	return ImportEstimate{Seconds: int(math.Ceil(min(sec, importMaxSeconds))), Bytes: bytes, Speed: int64(speed), SpeedFrom: from}
-}
-
-// ImportDurationText is a time in the words of the dialog and the command line: "不到 1 分钟" below a minute, then
-// "约 N 分钟", and from an hour on "约 N 小时 M 分钟" ("约 N 小时" on the hour).
-func ImportDurationText(seconds float64) string {
-	if !(seconds >= 60) {
-		return "不到 1 分钟"
-	}
-	minutes := int(math.Round(min(seconds, importMaxSeconds) / 60))
-	if minutes < 60 {
-		return fmt.Sprintf("约 %d 分钟", minutes)
-	}
-	if m := minutes % 60; m > 0 {
-		return fmt.Sprintf("约 %d 小时 %d 分钟", minutes/60, m)
-	}
-	return fmt.Sprintf("约 %d 小时", minutes/60)
-}
-
-// ImportEstimateText is the line before the start.
-func ImportEstimateText(seconds float64) string {
-	return fmt.Sprintf("预计用时：%s", ImportDurationText(seconds))
-}
-
-// Line is the message of a progress event for people: while the bytes of a game import move and the transfer has a
-// time left to tell, the message is followed by it ("正在导入 …（5 / 10 MiB），剩余约 3 分钟"). The command line and the
-// manager (cards, activity list) both show this one, so the time left is worked out and worded in one place; the
-// stages that move no bytes (install, start, estimate) have none.
-func (p Progress) Line() string {
-	if p.Step == "copy" && p.Remaining > 0 {
-		return fmt.Sprintf("%s，剩余%s", p.Message, ImportDurationText(p.Remaining))
-	}
-	return p.Message
 }
 
 // importMeter measures the speed of one transfer from the running total of bytes moved. A pause (an install) is not
@@ -381,7 +348,7 @@ func (j *importJob) measured() (float64, bool) {
 }
 
 // lastImportSpeed is the speed the last finished import from a source of this kind measured in this root, 0 if none.
-func (m *Manager) lastImportSpeed(kind string) float64 {
+func (m *Service) lastImportSpeed(kind string) float64 {
 	if m == nil || m.Root == nil {
 		return 0
 	}
@@ -394,7 +361,7 @@ func (m *Manager) lastImportSpeed(kind string) float64 {
 
 // recordIfFinished keeps the speed of an import that moved everything: it ended without an error (a failure, a cancel)
 // and no app of it failed or was left half done. Only such an import says how fast this computer moves a game.
-func (m *Manager) recordIfFinished(j *importJob, results []GameImportResult, err error) {
+func (m *Service) recordIfFinished(j *importJob, results []GameImportResult, err error) {
 	if j == nil || err != nil || len(results) == 0 {
 		return
 	}
@@ -409,7 +376,7 @@ func (m *Manager) recordIfFinished(j *importJob, results []GameImportResult, err
 // recordImportSpeed keeps what a finished import measured as the speed the next estimate of this root starts from.
 // It is called only for an import that finished without a failure or a cancel, and only a transfer long enough to
 // measure is kept; failing to write it is only logged.
-func (m *Manager) recordImportSpeed(j *importJob) {
+func (m *Service) recordImportSpeed(j *importJob) {
 	speed, ok := j.measured()
 	if !ok {
 		return

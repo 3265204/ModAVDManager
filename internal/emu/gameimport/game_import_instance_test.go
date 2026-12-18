@@ -1,5 +1,5 @@
 // Copyright 2026 jinghero. SPDX-License-Identifier: AGPL-3.0-or-later
-package emu
+package gameimport
 
 import (
 	"archive/tar"
@@ -139,7 +139,7 @@ func TestPrecheckImportDisk(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := &Manager{Root: r, Log: logx.Nop()}
+	m := &Service{Root: r, Log: logx.Nop()}
 	saved := hostDiskFree
 	t.Cleanup(func() { hostDiskFree = saved })
 	hostDiskFree = func(string) (uint64, error) { return 10 << 30, nil }
@@ -657,7 +657,7 @@ func TestImportInstanceEachContinues(t *testing.T) {
 		}
 		return GameImportResult{Package: plan.Package}, nil
 	}
-	m := &Manager{Log: logx.Nop()}
+	m := &Service{Log: logx.Nop()}
 	results := m.importInstanceEach(context.Background(), importDevice{}, importDevice{},
 		[]instanceGamePlan{{Package: "bad.app"}, {Package: "good.app"}}, nil)
 	if !slices.Equal(seen, []string{"bad.app", "good.app"}) || len(results) != 2 {

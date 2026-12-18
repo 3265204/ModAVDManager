@@ -1,10 +1,11 @@
 // Copyright 2026 jinghero. SPDX-License-Identifier: AGPL-3.0-or-later
-package emu
+package gameimport
 
 import (
 	"context"
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -23,9 +24,9 @@ func bootTestHooks(t *testing.T) *[]int {
 		bootLauncherAlive, bootKillTree = savedAlive, savedKill
 	})
 	var stops []int
-	stopForImport = func(_ *Manager, _ context.Context, i int, _ StopOptions) (*StopResult, error) {
+	stopForImport = func(_ *Service, _ context.Context, i int, _ host.Process) error {
 		stops = append(stops, i)
-		return &StopResult{Index: i}, nil
+		return nil
 	}
 	tempBootAfter = func(time.Duration, func()) *time.Timer { return time.NewTimer(time.Hour) }
 	return &stops
@@ -47,19 +48,19 @@ func bootRuns(q host.Process) {
 		}
 		return map[int]host.Process{3: q}
 	}
-	startForImport = func(*Manager, context.Context, int, StartOptions) (*StartResult, error) {
+	startForImport = func(*Service, context.Context, int, BootOptions) (StartOutcome, error) {
 		running = true
-		return &StartResult{Launched: true, qemu: q}, nil
+		return StartOutcome{Launched: true, Qemu: q}, nil
 	}
 }
 
-func newBootTestManager(t *testing.T) *Manager {
+func newBootTestManager(t *testing.T) *Service {
 	t.Helper()
 	r, err := root.New(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &Manager{Root: r, Log: logx.Nop()}
+	return &Service{Root: r, Log: logx.Nop()}
 }
 
 func TestTemporaryBootStopsOnlyItsOwnRound(t *testing.T) {
@@ -158,17 +159,20 @@ func TestCanceledStartWaitingForTheLockOwnsNothing(t *testing.T) {
 	if err := os.MkdirAll(r.AvdHome(), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	m := &Manager{Root: r, Log: logx.Nop()}
-	b, err := json.Marshal(setupMarker{QemuPID: user.PID, QemuCreated: user.Created})
+	m := &Service{Root: r, Log: logx.Nop()}
+	b, err := json.Marshal(struct {
+		QemuPID     uint32 `json:"qemu_pid"`
+		QemuCreated uint64 `json:"qemu_created"`
+	}{QemuPID: user.PID, QemuCreated: user.Created})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(m.setupMarkerPath(3), b, 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(r.AvdHome(), "."+root.AvdName(3)+".setup"), b, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	startForImport = func(*Manager, context.Context, int, StartOptions) (*StartResult, error) {
+	startForImport = func(*Service, context.Context, int, BootOptions) (StartOutcome, error) {
 		running = true // the user's start took the lock while this one waited
-		return nil, context.Canceled
+		return StartOutcome{}, context.Canceled
 	}
 	if _, err := m.ensureInstanceRunning(context.Background(), 3); err == nil {
 		t.Fatal("the canceled start reported success")
@@ -194,8 +198,8 @@ func TestCanceledStartAfterLauncherStopsTheRegisteredQemu(t *testing.T) {
 		}
 		return map[int]host.Process{3: q}
 	}
-	startForImport = func(*Manager, context.Context, int, StartOptions) (*StartResult, error) {
-		return &StartResult{Launched: true, launcher: launcher}, context.Canceled
+	startForImport = func(*Service, context.Context, int, BootOptions) (StartOutcome, error) {
+		return StartOutcome{Launched: true, Launcher: launcher}, context.Canceled
 	}
 	setTestVar(t, &startingQemuPoll, time.Millisecond)
 	m := newBootTestManager(t)

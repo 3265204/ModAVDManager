@@ -8,13 +8,6 @@ import (
 	"modavd/internal/jsonord"
 )
 
-// CreateETA lets a card keep counting down between events, including during
-// shutdown and when it attaches to another process halfway through a create.
-type CreateETA struct {
-	EndMS   int64 `json:"end_ms"`
-	TotalMS int64 `json:"total_ms"`
-}
-
 type createTiming struct {
 	keys      []string
 	completed []int64 // cumulative planned milliseconds at each stage boundary

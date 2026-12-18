@@ -1,5 +1,5 @@
 // Copyright 2026 jinghero. SPDX-License-Identifier: AGPL-3.0-or-later
-package emu
+package gameimport
 
 import (
 	"context"
@@ -431,7 +431,7 @@ func importGame(ctx context.Context, src, dst importDevice, g ImportGame, progre
 	return result, nil
 }
 
-func (m *Manager) ImportGames(ctx context.Context, target int, source gamesource.Source, games []ImportGame, progress func(Progress)) ([]GameImportResult, error) {
+func (m *Service) ImportGames(ctx context.Context, target int, source gamesource.Source, games []ImportGame, progress func(Progress)) ([]GameImportResult, error) {
 	if err := CheckLocalImportData(source, games); err != nil {
 		return nil, err
 	}
@@ -540,7 +540,7 @@ var importGameFunc = importGame
 
 // importEach imports the games one after another. checkGamesStopped has already looked at all of them; a batch can
 // run for a long time, so each later game is looked at again right before its turn.
-func (m *Manager) importEach(ctx context.Context, src, dst importDevice, games []ImportGame, progress func(Progress)) ([]GameImportResult, error) {
+func (m *Service) importEach(ctx context.Context, src, dst importDevice, games []ImportGame, progress func(Progress)) ([]GameImportResult, error) {
 	results := make([]GameImportResult, 0, len(games))
 	for k, g := range games {
 		if k > 0 {
@@ -555,7 +555,7 @@ func (m *Manager) importEach(ctx context.Context, src, dst importDevice, games [
 		if err != nil {
 			return results, err
 		}
-		m.Log.Infof("已导入 %s", g.Package)
+		m.log().Infof("已导入 %s", g.Package)
 		results = append(results, r)
 	}
 	return results, nil

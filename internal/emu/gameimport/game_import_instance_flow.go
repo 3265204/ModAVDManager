@@ -1,5 +1,5 @@
 // Copyright 2026 jinghero. SPDX-License-Identifier: AGPL-3.0-or-later
-package emu
+package gameimport
 
 import (
 	"context"
@@ -18,7 +18,7 @@ import (
 
 // importFromInstance moves selected apps from a classic instance of this root
 // into a new-engine instance of this root (ModAVD/ModAVD#576 B12).
-func (m *Manager) importFromInstance(ctx context.Context, target int, source gamesource.Source, games []ImportGame, progress func(Progress)) (results []GameImportResult, retErr error) {
+func (m *Service) importFromInstance(ctx context.Context, target int, source gamesource.Source, games []ImportGame, progress func(Progress)) (results []GameImportResult, retErr error) {
 	srcIn, err := m.checkLocalSource(source)
 	if err != nil {
 		return nil, err
@@ -39,7 +39,7 @@ func (m *Manager) importFromInstance(ctx context.Context, target int, source gam
 	if err := importDirection(srcIn, dstIn); err != nil {
 		return nil, err
 	}
-	if err := requireBootableEngine(dstIn); err != nil {
+	if err := m.requireBootableEngine(dstIn); err != nil {
 		return nil, err
 	}
 	srcRunning, err := m.instanceRunning(source.Index)
@@ -71,7 +71,7 @@ func (m *Manager) importFromInstance(ctx context.Context, target int, source gam
 		if progress != nil {
 			progress(Progress{Step: "start", Message: fmt.Sprintf("正在启动源实例 %d…", source.Index)})
 		}
-		b, ok, err := m.startTemporary(ctx, source.Index, StartOptions{Headless: true, NoBridge: true})
+		b, ok, err := m.startTemporary(ctx, source.Index, BootOptions{Headless: true, NoBridge: true})
 		if ok {
 			// The boot this call launched, even when the start was canceled after it: the cleanup below
 			// waits for its qemu and shuts it down.
@@ -150,7 +150,7 @@ func (m *Manager) importFromInstance(ctx context.Context, target int, source gam
 		if progress != nil {
 			progress(Progress{Step: "start", Message: fmt.Sprintf("正在启动目标实例 %d…", target)})
 		}
-		b, ok, err := m.startTemporary(ctx, target, StartOptions{Headless: true})
+		b, ok, err := m.startTemporary(ctx, target, BootOptions{Headless: true})
 		if ok {
 			started = append(started, b)
 		}
@@ -211,7 +211,7 @@ func (m *Manager) importFromInstance(ctx context.Context, target int, source gam
 	return results, nil
 }
 
-func (m *Manager) instanceRunning(i int) (bool, error) {
+func (m *Service) instanceRunning(i int) (bool, error) {
 	_, ok, err := m.qemuOf(i)
 	return ok, err
 }
@@ -223,7 +223,7 @@ func importMemoryMB(in *avd.Instance) int {
 	return avd.DefaultMemoryFor(in.Engine)
 }
 
-func (m *Manager) precheckImportMemory(srcIn, dstIn *avd.Instance, srcRunning, dstRunning bool) error {
+func (m *Service) precheckImportMemory(srcIn, dstIn *avd.Instance, srcRunning, dstRunning bool) error {
 	sys, err := hostSystemMemory()
 	if err != nil {
 		return errs.Wrap(errs.PrecheckFailed, err, "读不到电脑的内存")
@@ -260,7 +260,7 @@ func checkInstanceDevice(ctx context.Context, d importDevice, i int, k engine.Ki
 
 // importInstanceEach moves the plans one by one; a failed app is recorded and
 // the next one goes on. A cancel stops the loop.
-func (m *Manager) importInstanceEach(ctx context.Context, src, dst importDevice, plans []instanceGamePlan, progress func(Progress)) []GameImportResult {
+func (m *Service) importInstanceEach(ctx context.Context, src, dst importDevice, plans []instanceGamePlan, progress func(Progress)) []GameImportResult {
 	results := make([]GameImportResult, 0, len(plans))
 	for k, plan := range plans {
 		if err := ctxErr(ctx); err != nil {

@@ -1,5 +1,5 @@
 // Copyright 2026 jinghero. SPDX-License-Identifier: AGPL-3.0-or-later
-package emu
+package gameimport
 
 import (
 	"context"
@@ -82,7 +82,7 @@ func (c *countingSource) set(f func()) {
 	f()
 }
 
-func sizeTestManager(t *testing.T) *Manager { return rootManager(t) }
+func sizeTestManager(t *testing.T) *Service { return rootManager(t) }
 
 // The estimate counts what the games move on the source once and keeps the count for itself: asking again about the
 // same selection within the minutes does not count twice. The import counts for itself: it never takes the
@@ -332,7 +332,7 @@ func TestEstimateExternalNeverStartsTheSource(t *testing.T) {
 	games := []ImportEstimateGame{{ImportApp: ImportApp{Package: "a.game"}, Data: []string{"files/res"}}}
 	offline := []gamesource.Player{{Source: mumu, Name: "MuMu"}}
 	connected := 0
-	setTestVar(t, &connectEstimateSource, func(_ *Manager, _ context.Context, _ gamesource.Source) (importDevice, error) {
+	setTestVar(t, &connectEstimateSource, func(_ *Service, _ context.Context, _ gamesource.Source) (importDevice, error) {
 		connected++
 		return importDevice{}, errors.New("不应该连到一个没在运行的来源")
 	})
@@ -359,7 +359,7 @@ func TestEstimateExternalNeverStartsTheSource(t *testing.T) {
 	})
 	src := newCountingSource()
 	src.set(func() { src.failSize = true })
-	setTestVar(t, &connectEstimateSource, func(_ *Manager, _ context.Context, _ gamesource.Source) (importDevice, error) {
+	setTestVar(t, &connectEstimateSource, func(_ *Service, _ context.Context, _ gamesource.Source) (importDevice, error) {
 		connected++
 		return src.device(), nil
 	})

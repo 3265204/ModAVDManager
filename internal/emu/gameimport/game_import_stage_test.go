@@ -1,5 +1,5 @@
 // Copyright 2026 jinghero. SPDX-License-Identifier: AGPL-3.0-or-later
-package emu
+package gameimport
 
 import (
 	"context"
@@ -329,7 +329,7 @@ func TestUnstageKeepsTheListWhenARemovalFails(t *testing.T) {
 	// rm fails for the directory on the other mount only.
 	fake := `rm() { case "$2" in */dl/*) return 1 ;; esac; command rm "$@"; }` + "\n"
 	var logged []string
-	g := &scriptedGuest{m: &Manager{Log: logx.New(func(_ logx.Level, msg string) { logged = append(logged, msg) })}, reply: func(script string) (string, error) { return posix(fake + script) }}
+	g := &scriptedGuest{m: &Service{Log: logx.New(func(_ logx.Level, msg string) { logged = append(logged, msg) })}, reply: func(script string) (string, error) { return posix(fake + script) }}
 	dev := g.device()
 	if err := removeStaleImportDirs(context.Background(), dev, []string{parent}); err != nil {
 		t.Fatal(err)

@@ -1,5 +1,5 @@
 // Copyright 2026 jinghero. SPDX-License-Identifier: AGPL-3.0-or-later
-package emu
+package gameimport
 
 import (
 	"archive/tar"
@@ -119,7 +119,7 @@ func TestCopyResourceLogsSkippedLinks(t *testing.T) {
 		return copyData(io.Discard, &buf)
 	}
 	var logged []string
-	g := &scriptedGuest{m: &Manager{Log: logx.New(func(_ logx.Level, msg string) { logged = append(logged, msg) })}}
+	g := &scriptedGuest{m: &Service{Log: logx.New(func(_ logx.Level, msg string) { logged = append(logged, msg) })}}
 	dev := g.device()
 	p := &importProgress{skipped: 7, skippedExample: "stale"}
 	if err := copyResource(context.Background(), dev, dev, "/sdcard/Android/data/example.game/files/assets", 10, 0, "", false, p); err != nil {
