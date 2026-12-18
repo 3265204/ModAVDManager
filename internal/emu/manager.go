@@ -15,7 +15,6 @@ import (
 	"context"
 	"modavd/internal/emu/shutdown"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -25,7 +24,6 @@ import (
 	"modavd/internal/emu/precheck"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
-	"modavd/internal/host"
 	"modavd/internal/logx"
 	"modavd/internal/regional"
 	"modavd/internal/root"
@@ -39,9 +37,6 @@ var bootPollInterval = time.Second
 const (
 	DefaultBootTimeout = contract.DefaultBootTimeout
 	statusAdbTimeout   = 5 * time.Second
-	// how long a start waits for an earlier start / stop of the same instance
-	startLockWait = DefaultBootTimeout + 300*time.Second
-	stopLockWait  = 60 * time.Second
 
 	adbServerStartOnClose = shutdown.AdbServerStartOnClose
 	homeTimeout           = shutdown.HomeTimeout
@@ -144,125 +139,6 @@ func consolePortOfSerial(serial string) (int, bool) {
 func tail(s string, n int) string {
 	return contract.Tail(s, n)
 }
-
-// ---- locks -------------------------------------------------------------------------------------------------------
-
-// lockPath is <root>\avd\.mas_<i>.<kind>.lock, kind "start" (held for a whole start), "boot" (from launch until
-// Android booted: no re-registration then), "stop", "watch" (bootwatch.go), or "logcat" (the capture writer's life).
-func (m *Manager) lockPath(i int, kind string) string {
-	return filepath.Join(m.Root.AvdHome(), "."+root.AvdName(i)+"."+kind+".lock")
-}
-
-func (m *Manager) lock(ctx context.Context, i int, kind string, wait time.Duration, what string) (*host.FileLock, error) {
-	l, ok, err := m.tryOperationLock(i, kind)
-	if err != nil {
-		return nil, err
-	}
-	if ok {
-		return l, nil
-	}
-	m.Log.Infof("实例 %d %s，等它做完再继续", i, what)
-	deadline := time.Now().Add(wait)
-	for {
-		if err := ctx.Err(); err != nil {
-			return nil, errs.Wrap(errs.Canceled, err, "已取消")
-		}
-		select {
-		case <-ctx.Done():
-			return nil, errs.Wrap(errs.Canceled, ctx.Err(), "已取消")
-		case <-time.After(100 * time.Millisecond):
-		}
-		l, ok, err = m.tryOperationLock(i, kind)
-		if err != nil {
-			return nil, err
-		}
-		if ok {
-			return l, nil
-		}
-		if time.Now().After(deadline) {
-			return nil, errs.WithDetails(errs.Newf(errs.Busy, "实例 %d %s，等了 %.0f 秒仍没做完", i, what, wait.Seconds()), map[string]string{errs.Reason: "locked", errs.Lock: kind})
-		}
-	}
-}
-
-// booting: some modavd process is between launch and boot completion of instance i (holds its boot lock).
-func (m *Manager) booting(i int) bool { return m.lockHeld(i, "boot") }
-
-// stopping: some modavd process is stopping instance i.
-func (m *Manager) stopping(i int) bool { return m.lockHeld(i, "stop") }
-
-// lockBridgeOperation takes instance i's bridge lock: shared across bridge, Play Store, GLES 3.2, KernelSU,
-// and Next app-root operations that touch the writable overlay or guest push directory.
-func (m *Manager) lockBridgeOperation(i int) (*host.FileLock, error) {
-	lock, ok, err := m.tryOperationLock(i, "bridge")
-	if err != nil {
-		return nil, err
-	}
-	if !ok {
-		return nil, errs.WithDetails(errs.Newf(errs.Busy, "ModAVD 实例 %d 正在装卸执行桥、Google Play 商店或改 GLES 3.2 开关，稍后再试", i),
-			map[string]string{errs.Reason: "locked", errs.Lock: "bridge"})
-	}
-	return lock, nil
-}
-
-// guestLockPath is <root>\avd\.mas_<i>.guest.lock, held while a modavd process does something in the guest that a
-// zygote restart would break (InstallAPK). A start that owes the Vulkan fix of this boot (setup marker) mounts it, which
-// restarts zygote, only when it can take this lock.
-func (m *Manager) guestLockPath(i int) string {
-	return filepath.Join(m.Root.AvdHome(), "."+root.AvdName(i)+".guest.lock")
-}
-
-// instanceAuxPrefix is what every auxiliary file of instance i under avd\ is
-// named with: ".mas_<i>.". The trailing dot is the boundary that keeps mas_1
-// from matching mas_10 or mas_12.
-func (m *Manager) instanceAuxPrefix(i int) string {
-	return "." + root.AvdName(i) + "."
-}
-
-// removeInstanceFile removes path only when it is one of instance i's own
-// auxiliary files under avd\. A path of another instance is never removed,
-// even when a caller computes it wrong: instance numbers are prefixes of each
-// other (1 of 10 and 12).
-func (m *Manager) removeInstanceFile(i int, path string) {
-	if !strings.EqualFold(filepath.Dir(path), m.Root.AvdHome()) ||
-		!strings.HasPrefix(filepath.Base(path), m.instanceAuxPrefix(i)) {
-		return
-	}
-	// Linux permits unlinking an open lock, splitting a waiting writer and a new
-	// caller onto two inodes. Keep these fixed per-index lock files for reuse.
-	if root.CurrentPlatform().Linux() && strings.HasSuffix(path, ".lock") {
-		return
-	}
-	os.Remove(path)
-}
-
-// removeLockFiles deletes the lock files, the setup marker, create's progress / cancellation files, the clock source
-// record and the boot record (after Delete); best effort. Only instance i's own files go (removeInstanceFile).
-func (m *Manager) removeLockFiles(i int) {
-	for _, kind := range []string{"start", "boot", "stop", "watch", "logcat", "bridge", "create", "proxy", "disk", "overlay", "overlaymark", "crash-copy", "window"} {
-		m.removeInstanceFile(i, m.lockPath(i, kind))
-	}
-	m.removeInstanceFile(i, m.stoppedQemuPath(i))
-	m.removeInstanceFile(i, m.setupMarkerPath(i))
-	m.removeInstanceFile(i, m.windowRecordPath(i))
-	m.removeInstanceFile(i, m.readiness().Path(i))
-	m.removeInstanceFile(i, m.overlayMarkPath(i))
-	m.removeInstanceFile(i, m.createProgressPath(i))
-	m.removeInstanceFile(i, m.bootProgressStore().ProgressPath(i))
-	m.removeInstanceFile(i, m.bootProgressStore().HistoryPath(i))
-	m.removeInstanceFile(i, m.reclaimHistoryPath(i))
-	m.removeInstanceFile(i, m.lockPath(i, bridgeTaskLock))
-	m.removeInstanceFile(i, m.lockPath(i, bridgeBootLock))
-	m.removeInstanceFile(i, m.creationAttempt().CancelPath(i))
-	m.removeInstanceFile(i, m.guestLockPath(i))
-	m.removeInstanceFile(i, m.localeBootPath(i))
-	m.removeInstanceFile(i, m.zoneBootPath(i))
-	m.removeInstanceFile(i, m.clocksourcePath(i))
-	m.removeBootRecord(i)
-	m.removeInstanceFile(i, m.nextServiceBootPath(i))
-}
-
-// ---- instances ---------------------------------------------------------------------------------------------------
 
 func (m *Manager) instance(i int) (*avd.Instance, error) {
 	if !root.ValidIndex(i) {

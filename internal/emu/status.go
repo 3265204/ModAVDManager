@@ -414,26 +414,6 @@ func (m *Manager) bridgeState(ctx context.Context, i int, cfg *avd.Ini, booted, 
 	return bridgeStateUnknown
 }
 
-// lockHeld: some process (this one included: the lock is per handle) holds lock kind of instance i right now.
-//
-// It looks with a shared byte-range lock (host.ExclusiveLockHeld), so concurrent queries never take each other for
-// the process that holds the lock. Where that probe is not available it takes the lock itself for an instant.
-func (m *Manager) lockHeld(i int, kind string) bool {
-	path := m.lockPath(i, kind)
-	if held, err := host.ExclusiveLockHeld(path); err == nil {
-		return held
-	}
-	l, ok, err := host.TryLock(path)
-	if err != nil {
-		return false
-	}
-	if !ok {
-		return true
-	}
-	l.Unlock()
-	return false
-}
-
 // metaTruthy is Python's bool() of a JSON value: AUTO-MAS reads these flags with bool(meta.get(key, False)).
 func metaTruthy(v *jsonord.Value) bool {
 	switch v.Kind() {
