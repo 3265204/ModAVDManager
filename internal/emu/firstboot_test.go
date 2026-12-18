@@ -3,6 +3,7 @@
 package emu
 
 import (
+	"modavd/internal/emu/guesttune"
 	"os"
 	"reflect"
 	"strconv"
@@ -313,8 +314,8 @@ func TestFirstBootConstants(t *testing.T) {
 		"com.google.android.apps.restore", "com.google.android.feedback",
 		"com.google.android.printservice.recommendation", "com.google.android.markup",
 	}
-	if !reflect.DeepEqual(debloatPackages, masDebloat) {
-		t.Errorf("debloat list differs from AUTO-MAS DEBLOAT_PACKAGES: %q", debloatPackages)
+	if !reflect.DeepEqual(guesttune.ClassicPreinstalled(), masDebloat) {
+		t.Errorf("debloat list differs from AUTO-MAS DEBLOAT_PACKAGES: %q", guesttune.ClassicPreinstalled())
 	}
 	if lightLauncherHome != "com.modavd.applist/.MainActivity" || legacyLauncherPackage != "de.jrpie.android.launcher" ||
 		pixelLauncherPackage != "com.google.android.apps.nexuslauncher" {

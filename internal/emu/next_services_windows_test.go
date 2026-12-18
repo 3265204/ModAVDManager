@@ -234,7 +234,7 @@ func TestE25R3SameBootStartRetriesRequiredProxyReceipt(t *testing.T) {
 	if err := m.writeInitMeta(in.Index, true, "pixel", "", false, "host", nil); err != nil {
 		t.Fatal(err)
 	}
-	m.recordNextDebloatVersion(in.Index)
+	m.guestTune().RecordPreinstalledVersion(in.Index)
 	q := fakeQemu(t, filepath.Join(r.Dir, "fakeq"), in.Index, r.Ports().Console(in.Index), false, "")
 	writeNextRuntime(t, adb.NextDiscoveryDir(r), q.PID, fmt.Sprintf(nextRuntimeIni, r.Ports().Adb(in.Index), r.Ports().Console(in.Index), in.Dir, r.Ports().Console(in.Index)+2), time.Now())
 	withVar(t, &startFindQemu, func(*Manager, int) (host.Process, bool, error) { return q, true, nil })

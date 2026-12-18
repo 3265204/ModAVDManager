@@ -1,4 +1,4 @@
-package emu
+package guesttune
 
 import (
 	"fmt"
@@ -43,7 +43,7 @@ func TestNextDebloatPackageSet(t *testing.T) {
 func fillerSet(n int, withSettings bool) map[string]bool {
 	set := map[string]bool{}
 	if withSettings {
-		set[settingsPackage] = true
+		set[SettingsPackage] = true
 	}
 	for k := len(set); k < n; k++ {
 		set[fmt.Sprintf("com.modavd.filler%03d", k)] = true
@@ -54,11 +54,11 @@ func fillerSet(n int, withSettings bool) map[string]bool {
 // TestNextDebloatListReady: the readiness rule of waitNextDebloatList — enough packages for the list to be the
 // whole image's, Settings in it, and the previous read's set the same (two reads in a row).
 func TestNextDebloatListReady(t *testing.T) {
-	full := fillerSet(nextDebloatListMinLines+1, true)
-	grown := fillerSet(nextDebloatListMinLines+2, true)
-	noSettings := fillerSet(nextDebloatListMinLines+1, false)
-	short := fillerSet(nextDebloatListMinLines-1, true)
-	sameSizeDifferent := fillerSet(nextDebloatListMinLines+1, true)
+	full := fillerSet(DefaultDebloatPolicy().MinLines+1, true)
+	grown := fillerSet(DefaultDebloatPolicy().MinLines+2, true)
+	noSettings := fillerSet(DefaultDebloatPolicy().MinLines+1, false)
+	short := fillerSet(DefaultDebloatPolicy().MinLines-1, true)
+	sameSizeDifferent := fillerSet(DefaultDebloatPolicy().MinLines+1, true)
 	sameSizeDifferent["com.example.replace"] = true
 	delete(sameSizeDifferent, "com.modavd.filler001")
 	for _, tc := range []struct {
@@ -76,7 +76,7 @@ func TestNextDebloatListReady(t *testing.T) {
 		{"nothing read yet is not ready", nil, nil, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := nextDebloatListReady(tc.set, tc.prev); got != tc.want {
+			if got := nextDebloatListReady(tc.set, tc.prev, DefaultDebloatPolicy().MinLines); got != tc.want {
 				t.Errorf("nextDebloatListReady = %v, want %v", got, tc.want)
 			}
 		})

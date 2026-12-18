@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"modavd/internal/emu/guesttune"
 	"os"
 	"path/filepath"
 	"slices"
@@ -100,7 +101,7 @@ func TestAfterBootNextNoProcessKeepsAppRoot(t *testing.T) {
 	if err := m.writeInitMeta(inst.Index, true, "pixel", "", false, "", nil); err != nil {
 		t.Fatal(err)
 	}
-	m.recordNextDebloatVersion(inst.Index)
+	m.guestTune().RecordPreinstalledVersion(inst.Index)
 	if err := markAppRoot(inst, appRootPending); err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +139,7 @@ func TestAfterBootNextInvalidAppRootKeepsState(t *testing.T) {
 	if err := m.writeInitMeta(inst.Index, true, "pixel", "", false, "", nil); err != nil {
 		t.Fatal(err)
 	}
-	m.recordNextDebloatVersion(inst.Index)
+	m.guestTune().RecordPreinstalledVersion(inst.Index)
 	if err := markAppRoot(inst, appRootActive); err != nil {
 		t.Fatal(err)
 	}
@@ -629,8 +630,8 @@ func (f *linkerBootFake) exec(_ context.Context, args []string, stdout, _ io.Wri
 			fmt.Fprintf(stdout, "%s  %s\n", got, linkerImagePath)
 		case cmd == "pm list packages --user 0":
 			// A ready package list: the debloat step waits for two identical complete reads.
-			fmt.Fprintln(stdout, "package:"+settingsPackage)
-			for k := 0; k < nextDebloatListMinLines; k++ {
+			fmt.Fprintln(stdout, "package:"+guesttune.SettingsPackage)
+			for k := 0; k < nextPreinstalledPolicy.MinLines; k++ {
 				fmt.Fprintf(stdout, "package:com.modavd.filler%03d\n", k)
 			}
 		case cmd == "pm list packages -d --user 0":
@@ -813,9 +814,9 @@ type nextBootFake struct {
 // fullPackageList is what a complete `pm list packages --user 0` answers: Settings plus the fake's packages and
 // filler names, over the readiness threshold.
 func (f *nextBootFake) fullPackageList() []string {
-	list := []string{settingsPackage}
+	list := []string{guesttune.SettingsPackage}
 	list = append(list, f.packages...)
-	for len(list) <= nextDebloatListMinLines {
+	for len(list) <= nextPreinstalledPolicy.MinLines {
 		list = append(list, fmt.Sprintf("com.modavd.filler%03d", len(list)))
 	}
 	return list
@@ -995,9 +996,11 @@ func (f *nextBootFake) exec(_ context.Context, args []string, stdout, _ io.Write
 // other boot waits are shortened in its tests (bootwatch_test.go, bootready_test.go).
 func fastDebloatWait(t *testing.T) {
 	t.Helper()
-	savedInterval, savedTimeout := nextDebloatListInterval, nextDebloatListTimeout
-	nextDebloatListInterval, nextDebloatListTimeout = 5*time.Millisecond, 300*time.Millisecond
-	t.Cleanup(func() { nextDebloatListInterval, nextDebloatListTimeout = savedInterval, savedTimeout })
+	savedInterval, savedTimeout := nextPreinstalledPolicy.ListInterval, nextPreinstalledPolicy.ListTimeout
+	nextPreinstalledPolicy.ListInterval, nextPreinstalledPolicy.ListTimeout = 5*time.Millisecond, 300*time.Millisecond
+	t.Cleanup(func() {
+		nextPreinstalledPolicy.ListInterval, nextPreinstalledPolicy.ListTimeout = savedInterval, savedTimeout
+	})
 }
 
 // Model a normal Play boot with an installed module and a verified host cache.
@@ -1119,7 +1122,7 @@ func TestAfterBootNextHostIme(t *testing.T) {
 				if err := m.writeInitMeta(inst.Index, true, "pixel", "", false, "host", nil); err != nil {
 					t.Fatal(err)
 				}
-				m.recordNextDebloatVersion(inst.Index)
+				m.guestTune().RecordPreinstalledVersion(inst.Index)
 			}
 			if tc.apk != 0 {
 				writeMinimalAPK(t, r.ImeAPK(), hostImePackage, tc.apk)
@@ -1204,7 +1207,7 @@ func TestAfterBootNextAllowInstallSources(t *testing.T) {
 				if err := m.writeInitMeta(inst.Index, true, "pixel", "", false, "host", nil); err != nil {
 					t.Fatal(err)
 				}
-				m.recordNextDebloatVersion(inst.Index)
+				m.guestTune().RecordPreinstalledVersion(inst.Index)
 			}
 			fastDebloatWait(t)
 			f := &nextBootFake{}
@@ -1237,7 +1240,7 @@ func TestAfterBootNextAllowInstallSourcesFailure(t *testing.T) {
 	if err := m.writeInitMeta(inst.Index, true, "pixel", "", false, "host", nil); err != nil {
 		t.Fatal(err)
 	}
-	m.recordNextDebloatVersion(inst.Index)
+	m.guestTune().RecordPreinstalledVersion(inst.Index)
 	fastDebloatWait(t)
 	f := &nextBootFake{fail: []string{"appops write-settings"}}
 	m.ADB.Exec = f.exec
@@ -1497,7 +1500,7 @@ func TestRecheckRendererOnlyOnLaunchedBoot(t *testing.T) {
 			if err := m.writeInitMeta(i, true, lightLauncherPackage, nvidia, false, "host", nil); err != nil {
 				t.Fatal(err)
 			}
-			m.recordNextDebloatVersion(i)
+			m.guestTune().RecordPreinstalledVersion(i)
 			// config.ini now says software, while the qemu of every mode here was launched with host
 			cfgPath := filepath.Join(inst.Dir, "config.ini")
 			raw, err := os.ReadFile(cfgPath)
@@ -1779,8 +1782,8 @@ func TestAfterBootNextDebloatWaitsForFullList(t *testing.T) {
 			t.Errorf("%s was disabled %d times, want 1: %q", pkg, n, f.cmds)
 		}
 	}
-	if v, _ := meta.Get(nextDebloatVersionKey).Int(); v != nextDebloatVersion {
-		t.Errorf("%s = %d, want %d", nextDebloatVersionKey, v, nextDebloatVersion)
+	if v, _ := meta.Get(guesttune.PreinstalledVersionKey).Int(); v != guesttune.PreinstalledVersion {
+		t.Errorf("%s = %d, want %d", guesttune.PreinstalledVersionKey, v, guesttune.PreinstalledVersion)
 	}
 	// Nothing was disabled while the list was short: the short answers really happened, and the first
 	// disable-user comes only after the list reads.
@@ -1846,7 +1849,7 @@ func TestAfterBootNextDebloatListNeverReady(t *testing.T) {
 			if n := f.count("pm disable-user"); n != 0 {
 				t.Errorf("apps were disabled although the list was never ready: %q", f.cmds)
 			}
-			if v, _ := meta.Get(nextDebloatVersionKey).Int(); v == nextDebloatVersion {
+			if v, _ := meta.Get(guesttune.PreinstalledVersionKey).Int(); v == guesttune.PreinstalledVersion {
 				t.Error("the manifest version was recorded although the debloat step failed")
 			}
 		})
@@ -1895,8 +1898,8 @@ func TestAfterBootNextDebloatRetriesFailedPackages(t *testing.T) {
 				t.Errorf("%s was not disabled: %v", good, f.disabled)
 			}
 			if tc.failAll {
-				if n := f.attempts[bad]; n != nextDebloatMaxRounds {
-					t.Errorf("%s was attempted %d times, want the %d rounds: %q", bad, n, nextDebloatMaxRounds, f.cmds)
+				if n := f.attempts[bad]; n != nextPreinstalledPolicy.Rounds {
+					t.Errorf("%s was attempted %d times, want the %d rounds: %q", bad, n, nextPreinstalledPolicy.Rounds, f.cmds)
 				}
 				if jsonTruthy(meta.Get("initialized")) {
 					t.Error("initialized although a package stayed enabled")
@@ -1909,7 +1912,7 @@ func TestAfterBootNextDebloatRetriesFailedPackages(t *testing.T) {
 				if !strings.Contains(errorsText, bad) || !strings.Contains(errorsText, "Unknown package") {
 					t.Errorf("initErrors = %q, want the package and its command output", errorsText)
 				}
-				if v, _ := meta.Get(nextDebloatVersionKey).Int(); v == nextDebloatVersion {
+				if v, _ := meta.Get(guesttune.PreinstalledVersionKey).Int(); v == guesttune.PreinstalledVersion {
 					t.Error("the manifest version was recorded although the debloat step failed")
 				}
 				return
@@ -1926,8 +1929,8 @@ func TestAfterBootNextDebloatRetriesFailedPackages(t *testing.T) {
 			if items := meta.Get("initErrors").Items(); len(items) != 0 {
 				t.Errorf("initErrors = %v", items)
 			}
-			if v, _ := meta.Get(nextDebloatVersionKey).Int(); v != nextDebloatVersion {
-				t.Errorf("%s = %d, want %d", nextDebloatVersionKey, v, nextDebloatVersion)
+			if v, _ := meta.Get(guesttune.PreinstalledVersionKey).Int(); v != guesttune.PreinstalledVersion {
+				t.Errorf("%s = %d, want %d", guesttune.PreinstalledVersionKey, v, guesttune.PreinstalledVersion)
 			}
 		})
 	}
@@ -1990,7 +1993,7 @@ func TestAfterBootNextDebloatCatchUp(t *testing.T) {
 	}{
 		{"missing record", -1, false, true, true},
 		{"older record", 0, false, true, true},
-		{"already current", nextDebloatVersion, false, false, false},
+		{"already current", guesttune.PreinstalledVersion, false, false, false},
 		{"catch-up fails", -1, true, true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -2000,7 +2003,7 @@ func TestAfterBootNextDebloatCatchUp(t *testing.T) {
 			i := inst.Index
 			initial := map[string]*jsonord.Value{"initialized": jsonord.NewBool(true)}
 			if tc.recorded >= 0 {
-				initial[nextDebloatVersionKey] = jsonord.NewInt(tc.recorded)
+				initial[guesttune.PreinstalledVersionKey] = jsonord.NewInt(tc.recorded)
 			}
 			if err := m.Root.UpdateInstanceMeta(i, initial); err != nil {
 				t.Fatal(err)
@@ -2023,7 +2026,7 @@ func TestAfterBootNextDebloatCatchUp(t *testing.T) {
 			if tc.wantRun {
 				want := 1
 				if tc.failAll {
-					want = nextDebloatMaxRounds // retried on its own until the rounds run out
+					want = nextPreinstalledPolicy.Rounds // retried on its own until the rounds run out
 				}
 				if n := f.count("pm disable-user --user 0 com.google.android.apps.bard"); n != want {
 					t.Errorf("bard was disabled %d times, want %d: %q", n, want, f.cmds)
@@ -2044,26 +2047,26 @@ func TestAfterBootNextDebloatCatchUp(t *testing.T) {
 			if !jsonTruthy(meta.Get("initialized")) {
 				t.Error("the catch-up unset initialized")
 			}
-			v, ok := meta.Get(nextDebloatVersionKey).Int()
+			v, ok := meta.Get(guesttune.PreinstalledVersionKey).Int()
 			switch {
 			case tc.wantRecord:
-				if !ok || v != nextDebloatVersion {
-					t.Errorf("%s = %d (%v), want %d", nextDebloatVersionKey, v, ok, nextDebloatVersion)
+				if !ok || v != guesttune.PreinstalledVersion {
+					t.Errorf("%s = %d (%v), want %d", guesttune.PreinstalledVersionKey, v, ok, guesttune.PreinstalledVersion)
 				}
 			case tc.recorded >= 0:
 				if !ok || v != tc.recorded {
-					t.Errorf("%s = %d (%v), want it kept at %d", nextDebloatVersionKey, v, ok, tc.recorded)
+					t.Errorf("%s = %d (%v), want it kept at %d", guesttune.PreinstalledVersionKey, v, ok, tc.recorded)
 				}
 			default:
 				if ok {
-					t.Errorf("%s was recorded although the catch-up did not finish: %d", nextDebloatVersionKey, v)
+					t.Errorf("%s was recorded although the catch-up did not finish: %d", guesttune.PreinstalledVersionKey, v)
 				}
 			}
 		})
 	}
 }
 
-// TestClassicFirstBootNoNextDebloatPackages: the classic first boot disables exactly debloatPackages: the two
+// TestClassicFirstBootNoNextDebloatPackages: the classic first boot disables exactly guesttune.ClassicPreinstalled(): the two
 // packages only the new engine's manifest carries (Gemini, Personal Safety) are not among its commands.
 func TestClassicFirstBootNoNextDebloatPackages(t *testing.T) {
 	r, _ := portPlanRoot(t)

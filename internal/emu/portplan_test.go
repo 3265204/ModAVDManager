@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"modavd/internal/emu/guesttune"
 	"modavd/internal/emu/hostsched"
 	"modavd/internal/emu/provision"
 	"modavd/internal/emu/runtimeproc"
@@ -215,8 +216,8 @@ func fakeAdbClient(args []string, out io.Writer) int {
 	case strings.HasSuffix(all, "pm list packages --user 0"):
 		// A complete package list (Settings and enough packages): the next engine's debloat step waits for one and
 		// counts a short list as a failure. None of the fillers is on the debloat manifest.
-		fmt.Fprintln(out, "package:"+settingsPackage)
-		for n := 1; n <= nextDebloatListMinLines; n++ {
+		fmt.Fprintln(out, "package:"+guesttune.SettingsPackage)
+		for n := 1; n <= nextPreinstalledPolicy.MinLines; n++ {
 			fmt.Fprintf(out, "package:com.modavd.filler%03d\n", n)
 		}
 	case strings.Contains(all, "get-state"):

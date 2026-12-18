@@ -5,6 +5,7 @@ package emu
 import (
 	"context"
 	"io"
+	"modavd/internal/emu/guesttune"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -58,11 +59,11 @@ func TestAfterBootNextDebloatTimeout(t *testing.T) {
 			}
 			fakeNextQemu(t)
 			fastDebloatWait(t)
-			saved := nextDebloatTimeout
-			t.Cleanup(func() { nextDebloatTimeout = saved })
-			nextDebloatTimeout, nextDebloatListTimeout = budget, 2*time.Second
+			saved := nextPreinstalledPolicy.Timeout
+			t.Cleanup(func() { nextPreinstalledPolicy.Timeout = saved })
+			nextPreinstalledPolicy.Timeout, nextPreinstalledPolicy.ListTimeout = budget, 2*time.Second
 			if tc.block == list {
-				nextDebloatTimeout, nextDebloatListTimeout = 2*time.Second, budget
+				nextPreinstalledPolicy.Timeout, nextPreinstalledPolicy.ListTimeout = 2*time.Second, budget
 			}
 			f := &nextBootFake{packages: []string{youtube, gmail, already}, disabled: []string{already}}
 			blocked := false
@@ -102,7 +103,7 @@ func TestAfterBootNextDebloatTimeout(t *testing.T) {
 				t.Fatalf("unexpected commands around the timeout: %q", f.cmds)
 			}
 			meta := m.Root.InstanceMeta(inst.Index)
-			if meta.Has(nextDebloatVersionKey) || jsonTruthy(meta.Get("initialized")) != tc.catchUp {
+			if meta.Has(guesttune.PreinstalledVersionKey) || jsonTruthy(meta.Get("initialized")) != tc.catchUp {
 				t.Fatalf("unexpected record after timeout: %v", meta)
 			}
 			items := meta.Get("initErrors").Items()
@@ -173,13 +174,13 @@ func TestStartNextDebloatAfterGuestReboot(t *testing.T) {
 			s.owedMarker()
 		}
 		start(testBootA)
-		if f.listCalls != 0 || f.count("pm disable-user") != 0 || r.InstanceMeta(i).Has(nextDebloatVersionKey) {
+		if f.listCalls != 0 || f.count("pm disable-user") != 0 || r.InstanceMeta(i).Has(guesttune.PreinstalledVersionKey) {
 			t.Fatalf("same boot (marker=%v) ran catch-up: %q", owed, f.cmds)
 		}
 	}
 	start(testBootB)
-	v, ok := r.InstanceMeta(i).Get(nextDebloatVersionKey).Int()
-	if !ok || v != nextDebloatVersion || f.countExact("pm disable-user --user 0 "+gmail) != 1 {
+	v, ok := r.InstanceMeta(i).Get(guesttune.PreinstalledVersionKey).Int()
+	if !ok || v != guesttune.PreinstalledVersion || f.countExact("pm disable-user --user 0 "+gmail) != 1 {
 		t.Fatalf("reboot: version=%d (%v), commands=%q", v, ok, f.cmds)
 	}
 }

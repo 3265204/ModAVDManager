@@ -7,3 +7,5 @@
 **验证：** 本包测试从 [captive_portal_test.go](captive_portal_test.go) 开始。 在仓库根目录运行 `go test ./internal/emu/guesttune`；Windows 专属测试需在 Windows 运行。
 
 GLES 检测、软件渲染提示及记录何时过期，统一由 renderer.go 决定。
+
+两代引擎的预装应用清单、停用确认和版本状态由 preinstalled.go 保存；不修改原有清单或重试边界。

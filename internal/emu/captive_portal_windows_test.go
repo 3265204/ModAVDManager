@@ -35,7 +35,7 @@ func TestAfterBootCaptivePortalHTTPSURLBothEngines(t *testing.T) {
 			var inst *avd.Instance
 			if kind == engine.Next {
 				inst = nextBootInstance(t, m, req)
-				m.recordNextDebloatVersion(inst.Index)
+				m.guestTune().RecordPreinstalledVersion(inst.Index)
 			} else {
 				i := 6
 				req.Index, req.filesOnly = &i, true

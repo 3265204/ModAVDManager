@@ -43,7 +43,7 @@ func TestBootTimingNextStart(t *testing.T) {
 			if err := m.Root.UpdateInstanceMeta(i, map[string]*jsonord.Value{"initialized": jsonord.NewBool(true)}); err != nil {
 				t.Fatal(err)
 			}
-			m.recordNextDebloatVersion(i)
+			m.guestTune().RecordPreinstalledVersion(i)
 			var standins []host.Process
 			for n := 0; n < tc.rounds; n++ {
 				q, _ := startSleeper(t)

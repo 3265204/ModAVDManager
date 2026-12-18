@@ -5,7 +5,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"modavd/internal/engine"
 	"modavd/internal/jsonord"
@@ -40,33 +39,6 @@ func stockLauncherPackage(k engine.Kind) string {
 	return pixelLauncherPackage
 }
 
-// debloatPackages are disabled after the first boot (`pm disable-user --user 0`, `pm enable` undoes it): about
-// 480 MB of guest RAM. Google services, WebView, Chrome, keyboards, the file picker, the installer, network and
-// telephony stay (AUTO-MAS DEBLOAT_PACKAGES).
-var debloatPackages = []string{
-	"com.google.android.googlequicksearchbox",
-	"com.google.android.youtube",
-	"com.google.android.apps.youtube.music",
-	"com.google.android.gm",
-	"com.google.android.apps.messaging",
-	"com.google.android.dialer",
-	"com.google.android.contacts",
-	"com.google.android.apps.photos",
-	"com.google.android.apps.maps",
-	"com.google.android.apps.docs",
-	"com.google.android.calendar",
-	"com.google.android.deskclock",
-	"com.google.android.apps.wellbeing",
-	"com.google.android.as",
-	"com.google.android.as.oss",
-	"com.google.android.projection.gearhead",
-	"com.google.android.marvin.talkback",
-	"com.google.android.apps.restore",
-	"com.google.android.feedback",
-	"com.google.android.printservice.recommendation",
-	"com.google.android.markup",
-}
-
 // firstBootInit is the persistent setup after the first boot (AUTO-MAS _first_boot_init), recorded in mas-avd.json:
 // Bluetooth off, no immersive-mode hint, phone apps disabled, the light launcher, the renderer. A failed item leaves
 // initialized=false and the next boot tries again.
@@ -78,12 +50,8 @@ func (m *Manager) firstBootInit(ctx context.Context, i int) {
 	if res := m.shell(ctx, i, "svc bluetooth disable ; settings put secure immersive_mode_confirmations confirmed", 0); res.Code != 0 {
 		failures = append(failures, "基础设置: "+res.Out)
 	}
-	disable := make([]string, len(debloatPackages))
-	for k, p := range debloatPackages {
-		disable[k] = "pm disable-user --user 0 " + p
-	}
-	if res := m.shell(ctx, i, strings.Join(disable, " ; "), 120*time.Second); res.Code != 0 {
-		failures = append(failures, "禁用预装应用: "+tail(res.Out, 200))
+	if err := m.guestTune().DisableClassicPreinstalled(ctx, i); err != "" {
+		failures = append(failures, err)
 	}
 
 	launcher := m.installLauncher(ctx, i)

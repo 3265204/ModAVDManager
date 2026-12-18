@@ -313,7 +313,7 @@ func TestAppRootTakeoverKeepsPending(t *testing.T) {
 	if err := m.writeInitMeta(i, true, "pixel", "", false, "", nil); err != nil {
 		t.Fatal(err)
 	}
-	m.recordNextDebloatVersion(i)
+	m.guestTune().RecordPreinstalledVersion(i)
 	if err := markAppRoot(in, appRootPending); err != nil {
 		t.Fatal(err)
 	}
@@ -439,7 +439,7 @@ func TestAppRootUnreadableSettingsDoNotRevoke(t *testing.T) {
 			if err := m.writeInitMeta(i, true, "pixel", "", false, "", nil); err != nil {
 				t.Fatal(err)
 			}
-			m.recordNextDebloatVersion(i)
+			m.guestTune().RecordPreinstalledVersion(i)
 			if err := markAppRoot(in, appRootActive); err != nil {
 				t.Fatal(err)
 			}
