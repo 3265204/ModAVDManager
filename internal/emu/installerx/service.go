@@ -9,7 +9,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 	"time"
 
@@ -126,7 +125,7 @@ func XMLSHA() string {
 func ParseProbe(out string) (Probe, bool) {
 	var p Probe
 	seenAPK, seenXML, seenNative := false, false, false
-	for _, line := range outputLines(out) {
+	for _, line := range contract.OutputLines(out) {
 		line = strings.TrimSpace(line)
 		switch {
 		case strings.HasPrefix(line, "apk="):
@@ -149,7 +148,7 @@ func NeedsInstall(want PayloadInfo, got Probe) bool {
 }
 
 func ParseResult(out string) string {
-	for _, line := range outputLines(out) {
+	for _, line := range contract.OutputLines(out) {
 		line = strings.TrimSpace(line)
 		if after, ok := strings.CutPrefix(line, "RESULT "); ok {
 			return strings.TrimSpace(after)
@@ -197,53 +196,17 @@ func (s Service) fallbackSHA256() string {
 }
 
 func resultDetail(res adb.Result) string {
-	return orText(tail(joinNonEmptyLines(res.Out, " | "), 400), fmt.Sprintf("退出码 %d", res.Code))
+	return contract.OrText(contract.Tail(joinNonEmptyLines(res.Out, " | "), 400), fmt.Sprintf("退出码 %d", res.Code))
 }
 
 func ResultDetail(res adb.Result) string { return resultDetail(res) }
 
-func regularFile(path string) bool {
-	st, err := os.Stat(path)
-	return err == nil && st.Mode().IsRegular()
-}
-
-func outputLines(s string) []string {
-	return contract.OutputLines(s)
-}
-
-func orText(s, def string) string {
-	return contract.OrText(s, def)
-}
-
-func tail(s string, n int) string {
-	return contract.Tail(s, n)
-}
-
 func joinNonEmptyLines(out, sep string) string {
 	var lines []string
-	for _, line := range outputLines(out) {
+	for _, line := range contract.OutputLines(out) {
 		if line = strings.TrimSpace(line); line != "" {
 			lines = append(lines, line)
 		}
 	}
 	return strings.Join(lines, sep)
-}
-
-func ctxErr(ctx context.Context) error {
-	if err := ctx.Err(); err != nil {
-		return errs.Wrap(errs.Canceled, err, "已取消")
-	}
-	return nil
-}
-
-func isSHA256Hex(s string) bool {
-	if len(s) != 64 {
-		return false
-	}
-	for _, c := range s {
-		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
-			return false
-		}
-	}
-	return true
 }

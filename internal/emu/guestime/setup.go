@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"modavd/internal/emu/contract"
 	"os"
 	"strings"
 
@@ -44,11 +45,6 @@ func fileContains(path, needle string) bool {
 	return err == nil && strings.Contains(string(b), needle)
 }
 
-func regularFile(path string) bool {
-	st, err := os.Stat(path)
-	return err == nil && st.Mode().IsRegular()
-}
-
 // HostChannel verifies the modavd_ime channel. Windows accepts the 0.35.0+
 // build contract or the current boot's registration log. Other hosts require
 // that registration in the verified current emulator boot's log. why says what
@@ -78,7 +74,7 @@ func (s Service) HostChannel(launched bool, logPath string) (ok bool, why string
 // modavd_ime channel. Returns whether the default is the host IME at the end of the step (AUTO-MAS _setup_host_ime).
 func (s Service) SetupHost(ctx context.Context, i int, launched bool, logPath string) bool {
 	apkPath := s.Root.ImeAPK()
-	if !regularFile(apkPath) {
+	if !contract.RegularFile(apkPath) {
 		return false
 	}
 	if ok, why := s.HostChannel(launched, logPath); !ok {
@@ -92,7 +88,7 @@ func (s Service) SetupHost(ctx context.Context, i int, launched bool, logPath st
 // emulator build nor a connected window is needed, including on a headless boot or a take-over.
 func (s Service) SetupNextHostIme(ctx context.Context, i int) bool {
 	apkPath := s.Root.ImeAPK()
-	if !regularFile(apkPath) {
+	if !contract.RegularFile(apkPath) {
 		return false
 	}
 	return s.SetupAPK(ctx, i, apkPath, NextMinVersion)

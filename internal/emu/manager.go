@@ -15,7 +15,6 @@ import (
 	"context"
 	"modavd/internal/emu/shutdown"
 	"os"
-	"strings"
 	"time"
 
 	"modavd/internal/adb"
@@ -32,7 +31,7 @@ import (
 // Timeouts, from AUTO-MAS constants.py where they exist there.
 const (
 	DefaultBootTimeout = contract.DefaultBootTimeout
-	statusAdbTimeout   = 5 * time.Second
+	statusAdbTimeout   = contract.StatusAdbTimeout
 
 	adbServerStartOnClose = shutdown.AdbServerStartOnClose
 	homeTimeout           = shutdown.HomeTimeout
@@ -114,20 +113,7 @@ func (m *Manager) Wait(timeout time.Duration) {
 	}
 }
 
-func consolePortOfSerial(serial string) (int, bool) {
-	rest, ok := strings.CutPrefix(serial, "emulator-")
-	if !ok || rest == "" {
-		return 0, false
-	}
-	port := 0
-	for _, ch := range rest {
-		if ch < '0' || ch > '9' {
-			return 0, false
-		}
-		port = port*10 + int(ch-'0')
-	}
-	return port, true
-}
+func consolePortOfSerial(serial string) (int, bool) { return contract.ConsolePortOfSerial(serial) }
 
 // tail keeps the last n bytes of s (on a rune boundary), whitespace-trimmed.
 func tail(s string, n int) string {
@@ -187,9 +173,4 @@ func (m *Manager) RootInfo() RootInfo {
 	return info
 }
 
-func ctxErr(ctx context.Context) error {
-	if err := ctx.Err(); err != nil {
-		return errs.Wrap(errs.Canceled, err, "已取消")
-	}
-	return nil
-}
+func ctxErr(ctx context.Context) error { return contract.CtxErr(ctx) }

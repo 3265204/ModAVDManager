@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io/fs"
+	"modavd/internal/emu/contract"
 	"net"
 	"os/exec"
 	"path"
@@ -59,13 +60,13 @@ func (d importDevice) output(ctx context.Context, args ...string) (string, error
 		if ctx.Err() == context.DeadlineExceeded {
 			return "", errs.Newf(errs.Timeout, "adb %s 超时", args[0])
 		}
-		if e := ctxErr(ctx); e != nil {
+		if e := contract.CtxErr(ctx); e != nil {
 			return "", e
 		}
 		// A failed batch can print partial results on stdout; keep the actual error.
-		detail := tail(msg.String(), 400)
+		detail := contract.Tail(msg.String(), 400)
 		if detail == "" {
-			detail = tail(string(out), 400)
+			detail = contract.Tail(string(out), 400)
 		}
 		return "", fmt.Errorf("adb %s: %w (%s)", args[0], err, detail)
 	}
@@ -254,7 +255,7 @@ func (m *Service) gameSourceStarting(ctx context.Context, source gamesource.Sour
 		select {
 		case <-deadline.Done():
 			if ctx.Err() != nil {
-				return importDevice{}, ctxErr(ctx)
+				return importDevice{}, contract.CtxErr(ctx)
 			}
 			msg := errs.Newf(errs.Timeout, "等待 %s 实例 %d 的 Android 服务超时", source.Kind, source.Index)
 			if last != nil {
@@ -298,7 +299,7 @@ func appRunning(ctx context.Context, d importDevice, pkg string) (bool, error) {
 		}
 	}
 	if n := len(names); n < 2 || names[n-1] != "exit:0" {
-		return false, fmt.Errorf("ps: %q", tail(out, 200))
+		return false, fmt.Errorf("ps: %q", contract.Tail(out, 200))
 	}
 	for _, name := range names {
 		if name == pkg || strings.HasPrefix(name, pkg+":") {

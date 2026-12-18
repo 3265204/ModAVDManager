@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"modavd/internal/emu/contract"
 	"os"
 	"os/exec"
 	"strings"
@@ -154,7 +155,7 @@ func parseProbeOutput(stdout []byte, exitCode int, stderr []byte) vkProbe {
 	}
 	if last == "" || json.Unmarshal([]byte(last), &raw) != nil {
 		msg := fmt.Sprintf("探测进程退出码 %d，没有结果", exitCode)
-		if t := tail(strings.ToValidUTF8(string(stderr), "\uFFFD"), 300); t != "" {
+		if t := contract.Tail(strings.ToValidUTF8(string(stderr), "\uFFFD"), 300); t != "" {
 			msg += "：" + t
 		}
 		return vkProbe{ProbeError: msg}

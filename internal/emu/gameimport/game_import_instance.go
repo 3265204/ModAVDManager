@@ -8,6 +8,7 @@ package gameimport
 import (
 	"context"
 	"fmt"
+	"modavd/internal/emu/contract"
 	"path"
 	"slices"
 	"strconv"
@@ -345,7 +346,7 @@ func (m *Service) connectBooted(ctx context.Context, port int) (importDevice, er
 			opened.fresh = created
 			opened.disconnect()
 			if ctx.Err() != nil {
-				return importDevice{}, ctxErr(ctx)
+				return importDevice{}, contract.CtxErr(ctx)
 			}
 			msg := errs.Newf(errs.Timeout, "等待实例的 Android 服务超时（端口 %d）", port)
 			if last != nil {

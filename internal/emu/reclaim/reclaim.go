@@ -307,7 +307,7 @@ func (s *Service) Run(ctx context.Context, i int, opt Options) (*Result, error) 
 			case wait.TimedOut:
 				warn("实例 %d 的回收没确认完成：等了 %.0f 分钟，照常整理磁盘", i, WaitLimit.Minutes())
 			}
-			if err := ctxErr(ctx); err != nil {
+			if err := contract.CtxErr(ctx); err != nil {
 				return fail(err)
 			}
 		} else {
@@ -397,7 +397,7 @@ func (s *Service) Preflight(ctx context.Context, i int, willBoot bool) error {
 			disk.GiB(need), in.Dir, disk.GiB(int64(free))).
 			WithAdvice("整理会先写一份新的数据盘，空间不够会写满磁盘、拖累同一个磁盘上开着的其他实例")
 	}
-	return ctxErr(ctx)
+	return contract.CtxErr(ctx)
 }
 
 // GuestMarker reads a monotonic timestamp in logcat's clock before sending the trim request.
@@ -514,11 +514,4 @@ func (s *Service) WaitTrimDone(ctx context.Context, i int, marker float64) TrimW
 		case <-time.After(WaitEvery):
 		}
 	}
-}
-
-func ctxErr(ctx context.Context) error {
-	if err := ctx.Err(); err != nil {
-		return errs.Wrap(errs.Canceled, err, "已取消")
-	}
-	return nil
 }

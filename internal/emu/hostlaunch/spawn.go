@@ -3,6 +3,7 @@ package hostlaunch
 import (
 	"context"
 	"fmt"
+	"modavd/internal/emu/contract"
 	"os"
 	"path/filepath"
 	"slices"
@@ -49,7 +50,7 @@ func Spawn(ctx context.Context, runtime *root.Root, i int, plan SpawnPlan, fx Sp
 			return host.Process{}, err
 		}
 		defer lock.Unlock()
-		if err := ctxErr(ctx); err != nil {
+		if err := contract.CtxErr(ctx); err != nil {
 			return host.Process{}, err
 		}
 		target, err := runtime.LaunchRuntime()
@@ -77,7 +78,7 @@ func Spawn(ctx context.Context, runtime *root.Root, i int, plan SpawnPlan, fx Sp
 	if fx.Stopped != nil && fx.Stopped() {
 		return host.Process{}, emuboot.ErrStopped
 	}
-	if err := ctxErr(ctx); err != nil {
+	if err := contract.CtxErr(ctx); err != nil {
 		return host.Process{}, err
 	}
 	p, err := fx.Start(exe, plan.Args, options)
@@ -86,11 +87,4 @@ func Spawn(ctx context.Context, runtime *root.Root, i int, plan SpawnPlan, fx Sp
 			fmt.Sprintf("ModAVD 实例 %d 启动失败（%s 没能运行）: %v", i, filepath.Base(exe), err))
 	}
 	return p, nil
-}
-
-func ctxErr(ctx context.Context) error {
-	if err := ctx.Err(); err != nil {
-		return errs.Wrap(errs.Canceled, err, "已取消")
-	}
-	return nil
 }

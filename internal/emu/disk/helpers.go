@@ -3,14 +3,12 @@
 package disk
 
 import (
-	"context"
 	"fmt"
 	"os"
 	"strings"
 	"time"
 
 	"modavd/internal/emu/contract"
-	"modavd/internal/errs"
 )
 
 const (
@@ -78,50 +76,9 @@ func WatchCompact(tmp string, total int64, progress func(contract.Progress)) fun
 	})
 }
 
-func regularFile(path string) bool {
-	st, err := os.Stat(path)
-	return err == nil && st.Mode().IsRegular()
-}
-
-func ctxErr(ctx context.Context) error {
-	if err := ctx.Err(); err != nil {
-		return errs.Wrap(errs.Canceled, err, "已取消")
-	}
-	return nil
-}
-
-func outputLines(s string) []string {
-	s = strings.ReplaceAll(s, "\r\n", "\n")
-	s = strings.ReplaceAll(s, "\r", "\n")
-	s = strings.TrimSuffix(s, "\n")
-	if s == "" {
-		return nil
-	}
-	return strings.Split(s, "\n")
-}
-
-func tail(s string, n int) string {
-	s = strings.TrimSpace(s)
-	if len(s) <= n {
-		return s
-	}
-	cut := len(s) - n
-	for cut < len(s) && (s[cut]&0xC0) == 0x80 {
-		cut++
-	}
-	return s[cut:]
-}
-
-func orText(s, def string) string {
-	if s == "" {
-		return def
-	}
-	return s
-}
-
 func parseStatusLines(out string) map[string]string {
 	lines := map[string]string{}
-	for _, line := range outputLines(out) {
+	for _, line := range contract.OutputLines(out) {
 		key, value, _ := strings.Cut(line, ":")
 		lines[key] = strings.TrimSpace(value)
 	}

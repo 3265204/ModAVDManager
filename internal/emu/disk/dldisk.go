@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"modavd/internal/emu/contract"
 	"strings"
 	"time"
 
@@ -36,7 +37,7 @@ func DownloadDiskReleaseCommand() string {
 
 // SetupDownloadDisk configures or tears down the per-game download disk daemon after boot.
 func (s *Service) SetupDownloadDisk(ctx context.Context, i int, settings instsettings.Settings) error {
-	if err := ctxErr(ctx); err != nil {
+	if err := contract.CtxErr(ctx); err != nil {
 		return err
 	}
 	in, err := avd.Get(s.Root, i)
@@ -51,7 +52,7 @@ func (s *Service) SetupDownloadDisk(ctx context.Context, i int, settings instset
 	}
 	remote, ok := s.PushGuestScript(ctx, i, guest.DownloadDisk)
 	if !ok {
-		return ctxErr(ctx)
+		return contract.CtxErr(ctx)
 	}
 	if !settings.DownloadDisk {
 		res := s.Shell(ctx, i, "su 0 sh "+remote+" off", downloadDiskTimeout)
@@ -61,7 +62,7 @@ func (s *Service) SetupDownloadDisk(ctx context.Context, i int, settings instset
 		} else {
 			s.log().Infof("实例 %d 下载盘: 已按 %s 关闭%s", i, settings.Origin(instsettings.KeyDownloadDisk), notes)
 		}
-		return ctxErr(ctx)
+		return contract.CtxErr(ctx)
 	}
 	started, status := cutStatus(s.Shell(ctx, i, withStatus("su 0 sh "+remote+" daemon", remote), downloadDiskTimeout).Out)
 	if warn, msg := DownloadDiskReport(i, started, status); warn {
@@ -69,17 +70,17 @@ func (s *Service) SetupDownloadDisk(ctx context.Context, i int, settings instset
 	} else {
 		s.log().Infof("%s", msg)
 	}
-	return ctxErr(ctx)
+	return contract.CtxErr(ctx)
 }
 
 // DownloadDiskReport formats the watcher startup + status output into one log line.
 func DownloadDiskReport(i int, started, status string) (warn bool, msg string) {
 	lines := parseStatusLines(status)
 	if lines["watchers"] == "" {
-		return true, fmt.Sprintf("实例 %d 下载盘没起来: %s", i, tail(strings.TrimSpace(started)+" / "+status, 300))
+		return true, fmt.Sprintf("实例 %d 下载盘没起来: %s", i, contract.Tail(strings.TrimSpace(started)+" / "+status, 300))
 	}
 	var games []string
-	for _, line := range outputLines(status) {
+	for _, line := range contract.OutputLines(status) {
 		pkg, state, ok := strings.Cut(line, ":")
 		state = strings.TrimSpace(state)
 		if !ok || pkg == "watchers" || state == "" || state == "not installed" {
@@ -117,7 +118,7 @@ func DownloadDiskState(state string) string {
 // DownloadDiskNotes extracts modavd-dldisk notes as a parenthesized suffix.
 func DownloadDiskNotes(out string) string {
 	var notes []string
-	for _, line := range outputLines(out) {
+	for _, line := range contract.OutputLines(out) {
 		if rest, ok := strings.CutPrefix(strings.TrimSpace(line), "modavd-dldisk: "); ok {
 			notes = append(notes, rest)
 		}

@@ -7,7 +7,6 @@ import (
 	emuboot "modavd/internal/emu/boot"
 	"modavd/internal/emu/contract"
 	"modavd/internal/emu/hostlaunch"
-	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -275,10 +274,7 @@ func outputLines(s string) []string {
 	return contract.OutputLines(s)
 }
 
-func regularFile(path string) bool {
-	st, err := os.Stat(path)
-	return err == nil && st.Mode().IsRegular()
-}
+func regularFile(path string) bool { return contract.RegularFile(path) }
 
 // bootSettings binds the settings module to a Manager log and one instance.
 func (m *Manager) bootSettings(inst *avd.Instance) instsettings.Settings {

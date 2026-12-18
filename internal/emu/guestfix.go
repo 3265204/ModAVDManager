@@ -14,11 +14,11 @@ import (
 
 	"modavd/internal/adb"
 	"modavd/internal/avd"
+	"modavd/internal/emu/contract"
 	"modavd/internal/guest"
 	"modavd/internal/guestpatch"
 	"modavd/internal/host"
 	"modavd/internal/instsettings"
-	"modavd/internal/root"
 )
 
 const (
@@ -455,15 +455,7 @@ func (m *Manager) patchedGuestLibrary(ctx context.Context, i int, p guestpatch.P
 // writeFileReplace writes path through <path>.<tag>.tmp and a rename over it, retried for up to 3 s while another
 // process has the target open (an adb push reading it). The temp file is removed on failure.
 func writeFileReplace(path string, data []byte, tag string) error {
-	tmp := path + "." + tag + ".tmp"
-	err := os.WriteFile(tmp, data, 0o644)
-	if err == nil {
-		err = root.ReplaceWithRetry(tmp, path)
-	}
-	if err != nil {
-		os.Remove(tmp)
-	}
-	return err
+	return contract.WriteFileReplace(path, data, tag)
 }
 
 // waitFrameworkBack waits after the zygote restart until SystemUI runs as a new process, then 8 s more (launcher).

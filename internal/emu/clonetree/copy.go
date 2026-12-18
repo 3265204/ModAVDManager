@@ -14,13 +14,6 @@ import (
 	"modavd/internal/keymap"
 )
 
-func ctxErr(ctx context.Context) error {
-	if err := ctx.Err(); err != nil {
-		return errs.Wrap(errs.Canceled, err, "已取消")
-	}
-	return nil
-}
-
 // Copy copies files from srcDir to dstDir (which exists), reporting progress by bytes.
 func (m Copier) Copy(ctx context.Context, src int, srcDir, dstDir string, files []File, need int64,
 	progress func(contract.Progress)) (int64, error) {
@@ -41,7 +34,7 @@ func (m Copier) Copy(ctx context.Context, src int, srcDir, dstDir string, files 
 	report(true)
 	buf := make([]byte, 4<<20)
 	for _, f := range files {
-		if err := ctxErr(ctx); err != nil {
+		if err := contract.CtxErr(ctx); err != nil {
 			return done, err
 		}
 		from, to := filepath.Join(srcDir, f.rel), filepath.Join(dstDir, f.rel)

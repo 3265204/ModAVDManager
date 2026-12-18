@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"modavd/internal/emu/contract"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -337,7 +338,7 @@ func OpenLogFile(dir, prefix, suffix string) string {
 
 // LogcatAfterReregister reapplies the latest guest policy and waits for the owned helper's new server connection.
 func (s *Service) LogcatAfterReregister(serial string) {
-	port, ok := consolePortOfSerial(serial)
+	port, ok := contract.ConsolePortOfSerial(serial)
 	if !ok {
 		return
 	}

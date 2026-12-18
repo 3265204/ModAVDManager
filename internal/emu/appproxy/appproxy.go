@@ -20,6 +20,7 @@ import (
 	"modavd/internal/adb"
 	ap "modavd/internal/appproxy"
 	"modavd/internal/avd"
+	"modavd/internal/emu/contract"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/guest"
@@ -86,7 +87,7 @@ const (
 	proxyLockWait   = 60 * time.Second
 	proxyGuestWait  = 20 * time.Second
 	proxyStatusWait = 10 * time.Second
-	statusAdbWait   = 10 * time.Second
+	statusAdbWait   = contract.StatusAdbTimeout
 )
 
 // ErrOtherDaemon reports that the guest's daemon does not match this modavd's carried copy.
@@ -229,7 +230,7 @@ func GuestSummary(s ap.Setting, st *ap.Status) string {
 	}
 	rules := "规则就位"
 	if st.Rules != ap.RulesOK {
-		rules = "规则 " + orText(st.Rules, "未知")
+		rules = "规则 " + contract.OrText(st.Rules, "未知")
 	}
 	return fmt.Sprintf("%d 个应用（%d 个已装）→ %s，%s，%s", len(s.Apps), installed, s.Server, udp, rules)
 }
@@ -345,7 +346,7 @@ func settingText(s ap.Setting) string {
 	if s.Enabled {
 		state = "开"
 	}
-	return fmt.Sprintf("%s，%s，%d 个应用", state, orText(s.Server, "没有地址"), len(s.Apps))
+	return fmt.Sprintf("%s，%s，%d 个应用", state, contract.OrText(s.Server, "没有地址"), len(s.Apps))
 }
 
 func appProxyError(err, autoErr error) error {
@@ -644,16 +645,16 @@ func (s *Service) put(ctx context.Context, i int, set ap.Setting) (*ap.Status, e
 		return nil, errs.Newf(errs.Internal, "实例 %d 推送代理设置失败", i)
 	}
 	if r := s.Shell(ctx, i, "mv -f "+conf+".new "+conf, 0); r.Code != 0 {
-		return nil, errs.Newf(errs.Internal, "实例 %d 换不了代理设置：%s", i, tail(r.Out, 200))
+		return nil, errs.Newf(errs.Internal, "实例 %d 换不了代理设置：%s", i, contract.Tail(r.Out, 200))
 	}
 	st, err := s.proxyDaemon(ctx, i, ProxyExe, d.Sum, "start", proxyGuestWait)
 	if err != nil {
 		return st, err
 	}
 	if !st.Running || st.Rules != ap.RulesOK || st.Error != "" {
-		why := orText(st.Error, st.RulesError)
+		why := contract.OrText(st.Error, st.RulesError)
 		if why == "" {
-			why = "规则状态 " + orText(st.Rules, "未知")
+			why = "规则状态 " + contract.OrText(st.Rules, "未知")
 		}
 		return st, errs.Newf(errs.Unsupported, "实例 %d 的客体程序没把规则挂上：%s", i, why).
 			WithAdvice("这个系统镜像可能不支持按应用走代理；modavd collect-info 收集信息后反馈")
@@ -663,7 +664,7 @@ func (s *Service) put(ctx context.Context, i int, set ap.Setting) (*ap.Status, e
 
 func (s *Service) ensureDaemon(ctx context.Context, i int, d Carried) error {
 	if r := s.Shell(ctx, i, "mkdir -p "+ap.GuestDir, 0); r.Code != 0 {
-		return errs.Newf(errs.Internal, "实例 %d 里建不了 %s：%s", i, ap.GuestDir, tail(r.Out, 200))
+		return errs.Newf(errs.Internal, "实例 %d 里建不了 %s：%s", i, ap.GuestDir, contract.Tail(r.Out, 200))
 	}
 	if s.guestDaemonSum(ctx, i) == d.Sum {
 		return nil
@@ -745,7 +746,7 @@ func suError(i int, out string) error {
 	if strings.Contains(out, "su: not found") || strings.Contains(out, "su: inaccessible") {
 		return errs.Newf(errs.Unsupported, "实例 %d 的系统镜像没有 su，不支持按应用走代理", i)
 	}
-	return errs.Newf(errs.Internal, "实例 %d 的客体程序没有正常回答：%s", i, orText(tail(out, 300), "没有输出"))
+	return errs.Newf(errs.Internal, "实例 %d 的客体程序没有正常回答：%s", i, contract.OrText(contract.Tail(out, 300), "没有输出"))
 }
 
 // Setup runs the after-boot step for the per-app proxy (best-effort warnings only).
@@ -764,30 +765,11 @@ func (s *Service) Setup(ctx context.Context, i int) {
 		switch {
 		case st == nil:
 		case st.RulesError != "" || st.Rules != ap.RulesOff:
-			s.log().Warnf("实例 %d 按应用走代理已关，但客体里的规则没撤干净：%s", i, orText(st.RulesError, "规则状态 "+st.Rules))
+			s.log().Warnf("实例 %d 按应用走代理已关，但客体里的规则没撤干净：%s", i, contract.OrText(st.RulesError, "规则状态 "+st.Rules))
 		default:
 			s.log().Infof("实例 %d 按应用走代理：已关，客体里没有在跑的客体程序，也没有它的规则", i)
 		}
 	default:
 		s.log().Infof("实例 %d 按应用走代理：%s（%.1f 秒）", i, GuestSummary(set, st), time.Since(t).Seconds())
 	}
-}
-
-func tail(s string, n int) string {
-	s = strings.TrimSpace(s)
-	if len(s) <= n {
-		return s
-	}
-	cut := len(s) - n
-	for cut < len(s) && (s[cut]&0xC0) == 0x80 {
-		cut++
-	}
-	return s[cut:]
-}
-
-func orText(s, def string) string {
-	if s == "" {
-		return def
-	}
-	return s
 }

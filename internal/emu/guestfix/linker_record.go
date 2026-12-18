@@ -8,7 +8,6 @@ import (
 
 	"modavd/internal/emu/contract"
 	"modavd/internal/guestpatch"
-	"modavd/internal/root"
 )
 
 // LinkerRecord is the host's note of the copy in the guest: the image linker it was made from and the copy's
@@ -24,7 +23,7 @@ func ReadRecord(path string) (r LinkerRecord, ok bool) {
 	if err != nil {
 		return LinkerRecord{}, false
 	}
-	if json.Unmarshal(b, &r) != nil || !isSHA256Hex(r.OrigSHA256) || !isSHA256Hex(r.FixSHA256) {
+	if json.Unmarshal(b, &r) != nil || !contract.IsSHA256Hex(r.OrigSHA256) || !contract.IsSHA256Hex(r.FixSHA256) {
 		return LinkerRecord{}, false
 	}
 	return r, true
@@ -92,41 +91,10 @@ func PlayAliasMounted(fx AliasIO, fix string) bool {
 	return res.Code == 0 && len(fields) > 0 && fields[0] == fix
 }
 
-func isSHA256Hex(s string) bool {
-	if len(s) != 64 {
-		return false
-	}
-	for _, c := range s {
-		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
-			return false
-		}
-	}
-	return true
-}
-
-func regularFile(path string) bool {
-	st, err := os.Stat(path)
-	return err == nil && st.Mode().IsRegular()
-}
-
 func fileSHA256(path string) string {
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return ""
 	}
 	return guestpatch.SHA256Hex(b)
-}
-
-// writeFileReplace writes path through <path>.<tag>.tmp and a rename over it, retried for up to 3 s while another
-// process has the target open (an adb push reading it). The temp file is removed on failure.
-func writeFileReplace(path string, data []byte, tag string) error {
-	tmp := path + "." + tag + ".tmp"
-	err := os.WriteFile(tmp, data, 0o644)
-	if err == nil {
-		err = root.ReplaceWithRetry(tmp, path)
-	}
-	if err != nil {
-		os.Remove(tmp)
-	}
-	return err
 }

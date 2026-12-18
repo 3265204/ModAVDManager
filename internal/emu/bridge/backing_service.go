@@ -229,7 +229,7 @@ func (s BackingService) Rebase(ctx context.Context, repair Disk) error {
 	if err := emudisk.SyncFile(path); err != nil {
 		return err
 	}
-	if err := ctxErr(ctx); err != nil {
+	if err := contract.CtxErr(ctx); err != nil {
 		return err
 	}
 	source.Close() // Windows cannot replace an open file

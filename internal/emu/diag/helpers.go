@@ -2,9 +2,6 @@ package diag
 
 import (
 	"context"
-	"os"
-	"strconv"
-	"strings"
 	"time"
 
 	"modavd/internal/adb"
@@ -63,52 +60,4 @@ func (s *Service) withRuntime(r *root.Root) *Service {
 	c := *s
 	c.Root = r
 	return &c
-}
-
-func consolePortOfSerial(serial string) (int, bool) {
-	rest, ok := strings.CutPrefix(serial, "emulator-")
-	if !ok {
-		return 0, false
-	}
-	port, err := strconv.Atoi(rest)
-	return port, err == nil
-}
-
-func orText(s, fallback string) string {
-	if s == "" {
-		return fallback
-	}
-	return s
-}
-
-func tail(s string, maxBytes int) string {
-	s = strings.TrimSpace(s)
-	if len(s) <= maxBytes {
-		return s
-	}
-	return s[len(s)-maxBytes:]
-}
-
-func outputLines(s string) []string {
-	return strings.Split(strings.ReplaceAll(s, "\r\n", "\n"), "\n")
-}
-
-func pyList(items []string) string {
-	q := make([]string, len(items))
-	for i, s := range items {
-		q[i] = "'" + s + "'"
-	}
-	return "[" + strings.Join(q, ", ") + "]"
-}
-
-func writeFileReplace(path string, b []byte, suffix string) error {
-	tmp := path + "." + suffix + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o644); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		os.Remove(tmp)
-		return err
-	}
-	return nil
 }

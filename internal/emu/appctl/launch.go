@@ -5,6 +5,7 @@ package appctl
 import (
 	"context"
 	"fmt"
+	"modavd/internal/emu/contract"
 	"strings"
 	"time"
 
@@ -169,7 +170,7 @@ func appProbeScript(pkg string) string {
 // parseAppPid reads the "pid:" line of appProbeScript: running when it lists pids; ok=false when the line is missing
 // or holds something that is no pid list (adb or the shell failed).
 func parseAppPid(out string) (running, ok bool) {
-	for _, line := range outputLines(out) {
+	for _, line := range contract.OutputLines(out) {
 		v, found := strings.CutPrefix(strings.TrimSpace(line), "pid:")
 		if !found {
 			continue
@@ -214,7 +215,7 @@ func Launch(ctx context.Context, g Guest, t AppTarget) *AppLaunch {
 		return fail(errs.AppNotInstalled, fmt.Sprintf("实例里没有安装应用 %s", t.Package),
 			"先装上这个应用（modavd install <i> <apk>，或在实例里自己装），再用 --launch 打开")
 	default:
-		return fail(errs.AppLaunchFailed, fmt.Sprintf("查不出应用 %s 装没装：%s", t.Package, tail(out.Out, 200)), "")
+		return fail(errs.AppLaunchFailed, fmt.Sprintf("查不出应用 %s 装没装：%s", t.Package, contract.Tail(out.Out, 200)), "")
 	}
 
 	// One look before anything is started: is there a process, and what is in front. A process that cannot be read
@@ -242,7 +243,7 @@ func Launch(ctx context.Context, g Guest, t AppTarget) *AppLaunch {
 			t.Package, 20*time.Second)
 		c, ok := ParseLauncherComponent(t.Package, out.Out)
 		if !ok {
-			return fail(errs.AppLaunchFailed, fmt.Sprintf("应用 %s 没有桌面启动入口，或查不出来：%s", t.Package, tail(out.Out, 200)),
+			return fail(errs.AppLaunchFailed, fmt.Sprintf("应用 %s 没有桌面启动入口，或查不出来：%s", t.Package, contract.Tail(out.Out, 200)),
 				"知道 Activity 的话用 --launch 包名/Activity 直接指定")
 		}
 		component = c
@@ -296,7 +297,7 @@ func Launch(ctx context.Context, g Guest, t AppTarget) *AppLaunch {
 // that nor empty (adb or pm itself failed).
 func parsePmPath(r adb.Result) (installed, ok bool) {
 	text := strings.TrimSpace(r.Out)
-	for _, line := range outputLines(text) {
+	for _, line := range contract.OutputLines(text) {
 		if strings.HasPrefix(strings.TrimSpace(line), "package:") {
 			return true, true
 		}
@@ -308,7 +309,7 @@ func parsePmPath(r adb.Result) (installed, ok bool) {
 // printed it, so it is checked like a name from the command line before it is put in a command.
 func ParseLauncherComponent(pkg, out string) (string, bool) {
 	var last string
-	for _, line := range outputLines(out) {
+	for _, line := range contract.OutputLines(out) {
 		if l := strings.TrimSpace(line); l != "" {
 			last = l
 		}
@@ -327,11 +328,11 @@ func ParseLauncherComponent(pkg, out string) (string, bool) {
 // already is no failure.
 func amStartFailed(r adb.Result) (bool, string) {
 	text := strings.TrimSpace(r.Out)
-	for _, line := range outputLines(text) {
+	for _, line := range contract.OutputLines(text) {
 		l := strings.TrimSpace(line)
 		for _, prefix := range []string{"Error:", "Error type ", "Exception occurred", "java.lang.SecurityException", "Permission Denial"} {
 			if strings.HasPrefix(l, prefix) {
-				return true, tail(text, 300)
+				return true, contract.Tail(text, 300)
 			}
 		}
 	}
@@ -339,7 +340,7 @@ func amStartFailed(r adb.Result) (bool, string) {
 		if text == "" {
 			text = fmt.Sprintf("am start 退出码 %d", r.Code)
 		}
-		return true, tail(text, 300)
+		return true, contract.Tail(text, 300)
 	}
 	return false, ""
 }
@@ -375,7 +376,7 @@ func (s *LaunchService) OpenApp(ctx context.Context, i int, t AppTarget) *AppLau
 	s.log().Infof("实例 %d 正在打开应用 %s", i, t)
 	r := Launch(ctx, s.GuestOf(i), t)
 	if r.OK {
-		s.log().Infof("实例 %d 已打开应用 %s（%.1f 秒）", i, orText(r.Component, r.Package), r.Seconds)
+		s.log().Infof("实例 %d 已打开应用 %s（%.1f 秒）", i, contract.OrText(r.Component, r.Package), r.Seconds)
 	} else {
 		s.log().Warnf("实例 %d 没能打开应用 %s：%s", i, t, r.Message)
 	}
@@ -416,35 +417,6 @@ func (s *LaunchService) LaunchApp(ctx context.Context, i int, t AppTarget) (*Lau
 	return &LaunchResult{Instance: i, App: app}, nil
 }
 
-func outputLines(s string) []string {
-	s = strings.ReplaceAll(s, "\r\n", "\n")
-	s = strings.ReplaceAll(s, "\r", "\n")
-	s = strings.TrimSuffix(s, "\n")
-	if s == "" {
-		return nil
-	}
-	return strings.Split(s, "\n")
-}
-
-func tail(s string, n int) string {
-	s = strings.TrimSpace(s)
-	if len(s) <= n {
-		return s
-	}
-	cut := len(s) - n
-	for cut < len(s) && (s[cut]&0xC0) == 0x80 {
-		cut++
-	}
-	return s[cut:]
-}
-
-func orText(s, def string) string {
-	if s == "" {
-		return def
-	}
-	return s
-}
-
 func validPackageName(s string) bool {
 	if s == "" {
 		return false
@@ -461,7 +433,7 @@ func validPackageName(s string) bool {
 }
 
 func parseForegroundProbe(out string) (top, home string, topOK, homeOK bool) {
-	for _, line := range outputLines(out) {
+	for _, line := range contract.OutputLines(out) {
 		line = strings.TrimSpace(line)
 		if v, ok := strings.CutPrefix(line, "top:"); ok {
 			top, topOK = strings.TrimSpace(v), true

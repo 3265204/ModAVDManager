@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"modavd/internal/emu/contract"
 	"os"
 	"path/filepath"
 	"strings"
@@ -178,7 +179,7 @@ func TestParseInstallerXProbeAndNeedsInstall(t *testing.T) {
 }
 
 func TestInstallerXPayloadValidation(t *testing.T) {
-	if !isSHA256Hex(PinnedSHA256) {
+	if !contract.IsSHA256Hex(PinnedSHA256) {
 		t.Fatalf("pinned sha256 must be valid 64-char hex: %q", PinnedSHA256)
 	}
 
@@ -251,7 +252,7 @@ func TestInstallerXPayloadValidation(t *testing.T) {
 
 	s, _ = newSvc()
 	info, ok := s.Payload()
-	if !ok || info.APKPath != r.InstallerAPK() || info.APKSHA != apkSHA || !isSHA256Hex(info.XMLSHA) {
+	if !ok || info.APKPath != r.InstallerAPK() || info.APKSHA != apkSHA || !contract.IsSHA256Hex(info.XMLSHA) {
 		t.Fatalf("manifest without entry should accept APK matching pinned hash: %+v ok=%v", info, ok)
 	}
 	if info.XMLSHA != XMLSHA() {

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"modavd/internal/emu/contract"
 	"os"
 	"path/filepath"
 
@@ -101,7 +102,7 @@ func (s Service) commitKernelSURamdisk(i int, candidate, path string, proof kern
 	if err := root.ReplaceWithRetry(candidate, path); err != nil {
 		return err
 	}
-	if err = writeFileReplace(paths[1], data, "kernelsu"); err == nil {
+	if err = contract.WriteFileReplace(paths[1], data, "kernelsu"); err == nil {
 		err = s.setKernelSUWanted(i, true)
 	}
 	if err == nil {

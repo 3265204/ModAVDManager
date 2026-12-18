@@ -173,7 +173,7 @@ func RestoreBackup(ctx context.Context, i int, dir string, automatic bool,
 	}
 	// Direct emulator launches do not take Manager locks. A missing marker keeps
 	// them off writable overlays until all files are restored, even after a crash.
-	if err := ctxErr(ctx); err != nil {
+	if err := contract.CtxErr(ctx); err != nil {
 		return nil, err
 	}
 	if snap.Retry || snap.RetryBoot || snap.PreviousQemu != 0 {
@@ -209,7 +209,7 @@ func RestoreBackup(ctx context.Context, i int, dir string, automatic bool,
 		if hash, err := fileHash(ctx, tmp); err != nil || hash != snap.Files[name] {
 			return nil, invalid
 		}
-		if err := ctxErr(ctx); err != nil {
+		if err := contract.CtxErr(ctx); err != nil {
 			return nil, err
 		}
 		if err := host.MoveFileReplaceThrough(tmp, filepath.Join(dir, name)); err != nil {
@@ -225,15 +225,8 @@ type cancelReader struct {
 }
 
 func (r cancelReader) Read(p []byte) (int, error) {
-	if err := ctxErr(r.ctx); err != nil {
+	if err := contract.CtxErr(r.ctx); err != nil {
 		return 0, err
 	}
 	return r.r.Read(p)
-}
-
-func ctxErr(ctx context.Context) error {
-	if err := ctx.Err(); err != nil {
-		return errs.Wrap(errs.Canceled, err, "已取消")
-	}
-	return nil
 }

@@ -209,14 +209,14 @@ func (s *Service) Trim(ctx context.Context, i int) (*TrimResult, error) {
 		return nil, errs.Newf(errs.Unsupported, "ModAVD 实例 %d 没有在运行，请先开机再回收磁盘空间", i)
 	}
 	if !s.BootCompleted(ctx, i, statusAdbTimeout, true) {
-		if err := ctxErr(ctx); err != nil {
+		if err := contract.CtxErr(ctx); err != nil {
 			return nil, err
 		}
 		return nil, errs.Newf(errs.Unsupported, "ModAVD 实例 %d 还没开机完成，请开机后再回收磁盘空间", i)
 	}
 
 	maxBytes, ok := s.ProbeDiscardMax(ctx, i, in.Engine, 0)
-	if err := ctxErr(ctx); err != nil {
+	if err := contract.CtxErr(ctx); err != nil {
 		return nil, err
 	}
 	if !ok || maxBytes <= 0 {
@@ -228,12 +228,12 @@ func (s *Service) Trim(ctx context.Context, i int) (*TrimResult, error) {
 	}
 
 	res := s.RunIdleMaint(ctx, i, diskTrimTimeout)
-	if err := ctxErr(ctx); err != nil {
+	if err := contract.CtxErr(ctx); err != nil {
 		return nil, err
 	}
 	if res.Code != 0 {
 		return nil, errs.Newf(errs.Internal, "触发磁盘回收失败: %s",
-			orText(tail(res.Out, 300), "退出码 "+strconv.Itoa(res.Code)))
+			contract.OrText(contract.Tail(res.Out, 300), "退出码 "+strconv.Itoa(res.Code)))
 	}
 	return &TrimResult{Index: i, DiscardMaxBytes: maxBytes}, nil
 }
@@ -273,7 +273,7 @@ func ParseQemuImgCheck(out []byte) (QemuImgCheck, error) {
 	var c QemuImgCheck
 	start := bytes.IndexByte(out, '{')
 	if start < 0 {
-		return c, errs.Newf(errs.Internal, "qemu-img check 没有输出 JSON: %s", orText(tail(string(out), 200), "（空）"))
+		return c, errs.Newf(errs.Internal, "qemu-img check 没有输出 JSON: %s", contract.OrText(contract.Tail(string(out), 200), "（空）"))
 	}
 	if err := json.NewDecoder(bytes.NewReader(out[start:])).Decode(&c); err != nil {
 		return c, errs.Wrap(errs.Internal, err, "读不懂 qemu-img check 的输出: "+err.Error())
@@ -319,7 +319,7 @@ func (s *Service) checkImage(ctx context.Context, image string, requireClean boo
 		return stdout, "", nil
 	}
 	return nil, fmt.Sprintf("qemu-img check 失败（退出码 %d）: %s", code,
-		orText(tail(strings.TrimSpace(string(stderr)), 300), "没有输出")), nil
+		contract.OrText(contract.Tail(strings.TrimSpace(string(stderr)), 300), "没有输出")), nil
 }
 
 // Reclaimable returns max(onDisk - allocated, 0).
@@ -376,11 +376,11 @@ func (s *Service) Info(ctx context.Context, i int) (*InfoResult, error) {
 		return nil, err
 	}
 	overlay := filepath.Join(in.Dir, spec.DataDiskOverlay())
-	if !regularFile(overlay) {
+	if !contract.RegularFile(overlay) {
 		return nil, errs.Newf(errs.NotFound, "实例 %d 没有数据盘覆盖层: %s", i, overlay).
 			WithAdvice("实例还没开过机，或数据盘不是这种格式")
 	}
-	if err := ctxErr(ctx); err != nil {
+	if err := contract.CtxErr(ctx); err != nil {
 		return nil, err
 	}
 	res := &InfoResult{Index: i, Overlay: overlay}
@@ -462,11 +462,11 @@ func (s *Service) Details(ctx context.Context, i int) (*DetailsResult, error) {
 		return nil, err
 	}
 	overlay := filepath.Join(in.Dir, spec.DataDiskOverlay())
-	if !regularFile(overlay) {
+	if !contract.RegularFile(overlay) {
 		return nil, errs.Newf(errs.NotFound, "实例 %d 没有数据盘覆盖层: %s", i, overlay).
 			WithAdvice("实例还没开过机，或数据盘不是这种格式")
 	}
-	if err := ctxErr(ctx); err != nil {
+	if err := contract.CtxErr(ctx); err != nil {
 		return nil, err
 	}
 	res := &DetailsResult{Index: i, Overlay: overlay}
@@ -591,8 +591,8 @@ func (s *Service) runQemuImg(ctx context.Context, timeout time.Duration, args ..
 func QemuImgFail(stdout, stderr []byte) string { return qemuImgFail(stdout, stderr) }
 
 func qemuImgFail(stdout, stderr []byte) string {
-	return orText(tail(strings.TrimSpace(string(stderr)), 300),
-		orText(tail(strings.TrimSpace(string(stdout)), 300), "没有输出"))
+	return contract.OrText(contract.Tail(strings.TrimSpace(string(stderr)), 300),
+		contract.OrText(contract.Tail(strings.TrimSpace(string(stdout)), 300), "没有输出"))
 }
 
 // QemuImgInfo runs `qemu-img info --output=json` on an image.
@@ -855,7 +855,7 @@ func (s *Service) rewriteDataDisk(ctx context.Context, in *avd.Instance, spec en
 	i := in.Index
 	overlay := filepath.Join(in.Dir, spec.DataDiskOverlay())
 	growing := growTo > 0
-	if err := ctxErr(ctx); err != nil {
+	if err := contract.CtxErr(ctx); err != nil {
 		return nil, err
 	}
 
@@ -895,7 +895,7 @@ func (s *Service) rewriteDataDisk(ctx context.Context, in *avd.Instance, spec en
 	next := spec.Kind == engine.Next
 	if next {
 		backingName = spec.DataDiskBacking()
-		if info.BackingFilename != backingName || info.BackingFilenameFmt != "raw" || !regularFile(filepath.Join(in.Dir, backingName)) {
+		if info.BackingFilename != backingName || info.BackingFilenameFmt != "raw" || !contract.RegularFile(filepath.Join(in.Dir, backingName)) {
 			if growing {
 				return nil, errs.New(errs.Unsupported, "无法确认原数据盘的后备链，未动原盘")
 			}
@@ -934,7 +934,7 @@ func (s *Service) rewriteDataDisk(ctx context.Context, in *avd.Instance, spec en
 		return nil, err
 	}
 	estimate, threshold := CompactBenefit(before, allocated)
-	if err := ctxErr(ctx); err != nil {
+	if err := contract.CtxErr(ctx); err != nil {
 		return nil, err
 	}
 	if growTo == 0 {
@@ -1022,7 +1022,7 @@ func (s *Service) rewriteDataDisk(ctx context.Context, in *avd.Instance, spec en
 		_ = os.Remove(tmp)
 		return nil, err
 	}
-	if err := ctxErr(ctx); err != nil {
+	if err := contract.CtxErr(ctx); err != nil {
 		_ = os.Remove(tmp)
 		return nil, err
 	}

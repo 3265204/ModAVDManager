@@ -3,6 +3,7 @@ package watch
 import (
 	"context"
 	"fmt"
+	"modavd/internal/emu/contract"
 	"strings"
 	"time"
 
@@ -40,10 +41,10 @@ func (s *Service) SetupResWatch(ctx context.Context, i int, settings instsetting
 func ResWatchReport(i int, started, status string) (warn bool, msg string) {
 	lines := parseStatusLines(status)
 	if lines["watchers"] == "" || lines["errwatch"] == "" {
-		return true, fmt.Sprintf("实例 %d 资源文件监视没起来: %s", i, tail(strings.TrimSpace(started)+" / "+status, 300))
+		return true, fmt.Sprintf("实例 %d 资源文件监视没起来: %s", i, contract.Tail(strings.TrimSpace(started)+" / "+status, 300))
 	}
 	var games []string
-	for _, line := range outputLines(status) {
+	for _, line := range contract.OutputLines(status) {
 		pkg, state, ok := strings.Cut(line, ":")
 		state = strings.TrimSpace(state)
 		if !ok || pkg == "watchers" || pkg == "errwatch" || state == "" || state == "not installed" {

@@ -3,6 +3,7 @@ package window
 
 import (
 	"context"
+	"modavd/internal/emu/contract"
 	"slices"
 
 	"modavd/internal/avd"
@@ -78,7 +79,7 @@ func (s *ControlService) BossKeyTargets(ctx context.Context) ([]BossKeyTarget, e
 	if err := requireWindows(); err != nil {
 		return nil, err
 	}
-	if err := ctxErr(ctx); err != nil {
+	if err := contract.CtxErr(ctx); err != nil {
 		return nil, err
 	}
 	insts, err := avd.List(s.Root)
@@ -194,11 +195,4 @@ func requireWindows() error {
 		return nil
 	}
 	return errs.New(errs.Unsupported, "当前平台暂不支持此操作")
-}
-
-func ctxErr(ctx context.Context) error {
-	if err := ctx.Err(); err != nil {
-		return errs.Wrap(errs.Canceled, err, "已取消")
-	}
-	return nil
 }

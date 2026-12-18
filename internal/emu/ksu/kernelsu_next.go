@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"modavd/internal/emu/contract"
 	"modavd/internal/emu/guesttune"
 	"os"
 	"path/filepath"
@@ -209,7 +210,7 @@ func (p ServicePayload) WithBridge() (ServicePayload, error) {
 }
 
 func NextModuleZip(rec LinkerAliasRecord, alias []byte, libs []Library, services ServicePayload, bridge *NextBridgePair) ([]byte, error) {
-	if !isSHA256Hex(rec.OrigSHA256) || guestpatch.SHA256Hex(alias) != rec.FixSHA256 {
+	if !contract.IsSHA256Hex(rec.OrigSHA256) || guestpatch.SHA256Hex(alias) != rec.FixSHA256 {
 		return nil, fmt.Errorf("linker64 别名校验失败")
 	}
 	prop, script := NextModuleScripts(rec, libs, bridge)
@@ -297,7 +298,7 @@ func ReadNextModule(g GuestIO) (ModuleState, error) {
 		return s, nil
 	}
 	files := &s.ModuleFiles
-	for _, line := range outputLines(res.Out) {
+	for _, line := range contract.OutputLines(res.Out) {
 		line = strings.TrimSpace(line)
 		if line == NextPendingMarker {
 			s.Pending = &ModuleFiles{}
@@ -355,7 +356,7 @@ func ReadNextModule(g GuestIO) (ModuleState, error) {
 		}
 	}
 	if res.Code != 0 || !s.Installed {
-		return s, fmt.Errorf("无法确认 KernelSU 安装状态：%s", tail(res.Out, 200))
+		return s, fmt.Errorf("无法确认 KernelSU 安装状态：%s", contract.Tail(res.Out, 200))
 	}
 	return s, nil
 }
@@ -428,10 +429,10 @@ func (s Service) PlayAlias(i int, fx *LinkerIO, st ModuleState) (LinkerAliasReco
 	}
 	res := fx.shell(stateScript, 0)
 	visible, _ := parseLinkerState(res.Out)
-	if res.Code != 0 || !isSHA256Hex(visible) {
+	if res.Code != 0 || !contract.IsSHA256Hex(visible) {
 		return rec, nil, fmt.Errorf("读不出系统 linker64 的哈希")
 	}
-	mounted := visible == st.Alias && isSHA256Hex(st.Original)
+	mounted := visible == st.Alias && contract.IsSHA256Hex(st.Original)
 	orig := visible
 	if mounted {
 		orig = st.Original
@@ -452,7 +453,7 @@ func (s Service) PlayAlias(i int, fx *LinkerIO, st ModuleState) (LinkerAliasReco
 		defer os.RemoveAll(tmp)
 		path := filepath.Join(tmp, linkerAliasCacheName)
 		if r := fx.adb(linkerAliasTimeout, "pull", linkerImagePath, path); r.Code != 0 {
-			return rec, nil, fmt.Errorf("读取已挂载的 linker64 别名失败：%s", tail(r.Out, 200))
+			return rec, nil, fmt.Errorf("读取已挂载的 linker64 别名失败：%s", contract.Tail(r.Out, 200))
 		}
 		data, err = os.ReadFile(path)
 		if err != nil || guestpatch.SHA256Hex(data) != visible {
@@ -461,7 +462,7 @@ func (s Service) PlayAlias(i int, fx *LinkerIO, st ModuleState) (LinkerAliasReco
 		if err = os.MkdirAll(filepath.Dir(fx.Cache), 0o755); err != nil {
 			return rec, nil, err
 		}
-		if err = writeFileReplace(fx.Cache, data, fmt.Sprintf("%d-%d", os.Getpid(), i)); err != nil {
+		if err = contract.WriteFileReplace(fx.Cache, data, fmt.Sprintf("%d-%d", os.Getpid(), i)); err != nil {
 			return rec, nil, err
 		}
 	} else {
@@ -596,7 +597,7 @@ func (s Service) restoreNextModule(i int, g GuestIO, st ModuleState) error {
 		}
 		r := g.shell("su 0 /data/adb/ksud module "+step.action+" "+NextModuleID, 0)
 		if r.Code != 0 {
-			return fmt.Errorf("恢复 modavd 模块失败：%s", tail(r.Out, 200))
+			return fmt.Errorf("恢复 modavd 模块失败：%s", contract.Tail(r.Out, 200))
 		}
 	}
 	s.Log.Warnf("实例 %d 的 modavd 模块被禁用或标记为删除，已恢复", i)
@@ -615,12 +616,12 @@ func InstallNextModule(g GuestIO, daemon, module []byte, trace Trace) (started b
 	defer os.RemoveAll(dir)
 	remote := "/data/local/tmp/" + filepath.Base(dir)
 	if r := g.shell("mkdir -m 700 "+remote, 0); r.Code != 0 {
-		return false, fmt.Errorf("创建 KernelSU 临时目录失败：%s", tail(r.Out, 200))
+		return false, fmt.Errorf("创建 KernelSU 临时目录失败：%s", contract.Tail(r.Out, 200))
 	}
 	defer g.shell("rm -rf "+remote, 0)
 	push := func(path, name string) error {
 		if r := g.adb(NextInstallTimeout, "push", path, remote+"/"+name); r.Code != 0 {
-			return fmt.Errorf("推送 %s 失败：%s", name, tail(r.Out, 200))
+			return fmt.Errorf("推送 %s 失败：%s", name, contract.Tail(r.Out, 200))
 		}
 		return nil
 	}
@@ -655,7 +656,7 @@ func InstallNextModule(g GuestIO, daemon, module []byte, trace Trace) (started b
 	r := g.shell(cmd, NextInstallTimeout)
 	if r.Code != 0 || !strings.HasSuffix(strings.TrimSpace(r.Out), done) {
 		installing.End("error")
-		return true, fmt.Errorf("安装 KernelSU 模块失败：%s", tail(r.Out, 300))
+		return true, fmt.Errorf("安装 KernelSU 模块失败：%s", contract.Tail(r.Out, 300))
 	}
 	installing.End("ok")
 	return true, nil

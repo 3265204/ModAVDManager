@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"modavd/internal/emu/contract"
 	"modavd/internal/errs"
 	"os"
 )
@@ -24,7 +25,7 @@ func CopyFileSync(ctx context.Context, from, to string, buf []byte, added func(i
 		return err
 	}
 	for {
-		if err := ctxErr(ctx); err != nil {
+		if err := contract.CtxErr(ctx); err != nil {
 			return fail(err)
 		}
 		n, rerr := in.Read(buf)

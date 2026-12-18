@@ -2,7 +2,6 @@ package watch
 
 import (
 	"context"
-	"os"
 	"time"
 
 	"modavd/internal/adb"
@@ -92,35 +91,11 @@ func (s *Service) shareScriptServer(ctx context.Context, console int) (bool, err
 	return s.ADB.ShareWithScriptServer(ctx, console)
 }
 
-func orText(s, fallback string) string {
-	return contract.OrText(s, fallback)
-}
-
 func errText(err error) string {
 	if err == nil {
 		return ""
 	}
 	return err.Error()
-}
-
-func tail(s string, maxBytes int) string {
-	return contract.Tail(s, maxBytes)
-}
-
-func outputLines(s string) []string {
-	return contract.OutputLines(s)
-}
-
-func writeFileReplace(path string, b []byte, suffix string) error {
-	tmp := path + "." + suffix + ".tmp"
-	err := os.WriteFile(tmp, b, 0o644)
-	if err == nil {
-		err = root.ReplaceWithRetry(tmp, path)
-	}
-	if err != nil {
-		os.Remove(tmp)
-	}
-	return err
 }
 
 func withStatus(cmd, remote string) string {

@@ -4,6 +4,7 @@ package gameimport
 import (
 	"context"
 	"fmt"
+	"modavd/internal/emu/contract"
 	"slices"
 	"strings"
 	"time"
@@ -189,7 +190,7 @@ func (m *Service) importFromInstance(ctx context.Context, target int, source gam
 	}
 	defer lock.Unlock()
 	results = m.importInstanceEach(ctx, src, *dst, plans, progress)
-	if err := ctxErr(ctx); err != nil {
+	if err := contract.CtxErr(ctx); err != nil {
 		for _, r := range results {
 			if r.Incomplete {
 				m.Log.Warnf("导入已取消：%s 没有搬完，目标实例里可能留下了它的一部分", r.Package)
@@ -263,7 +264,7 @@ func checkInstanceDevice(ctx context.Context, d importDevice, i int, k engine.Ki
 func (m *Service) importInstanceEach(ctx context.Context, src, dst importDevice, plans []instanceGamePlan, progress func(Progress)) []GameImportResult {
 	results := make([]GameImportResult, 0, len(plans))
 	for k, plan := range plans {
-		if err := ctxErr(ctx); err != nil {
+		if err := contract.CtxErr(ctx); err != nil {
 			r := GameImportResult{Package: plan.Package, Name: plan.Name, Incomplete: true, Error: err.Error(), Retry: "safe"}
 			for _, res := range plan.Resources {
 				r.ResourcesLeft = append(r.ResourcesLeft, res.Path)
@@ -279,7 +280,7 @@ func (m *Service) importInstanceEach(ctx context.Context, src, dst importDevice,
 			r.Error = err.Error()
 		}
 		results = append(results, r)
-		if ctxErr(ctx) != nil {
+		if contract.CtxErr(ctx) != nil {
 			break
 		}
 	}
@@ -373,7 +374,7 @@ func importInstanceGame(ctx context.Context, src, dst importDevice, plan instanc
 		}
 		if err := copyAPKs(ctx, src, dst, plan.Package, plan.APKs, exists, plan.APKBytes, p); err != nil {
 			result.Incomplete = true
-			if e := ctxErr(ctx); e != nil {
+			if e := contract.CtxErr(ctx); e != nil {
 				return result, e
 			}
 			return result, err
@@ -425,7 +426,7 @@ func importInstanceGame(ctx context.Context, src, dst importDevice, plan instanc
 		}
 		if err := copyResourceSelected(ctx, src.as(plan.SourceIdentity), resDev, r.Path, r.Size, r.Unreadable, r.Example, plan.Overwrite, p, r.Excluded); err != nil {
 			result.Incomplete = true
-			if e := ctxErr(ctx); e != nil {
+			if e := contract.CtxErr(ctx); e != nil {
 				return result, e
 			}
 			return result, errs.Newf(errs.CodeOf(err), "导入 %s 失败：%v", r.Path, err)

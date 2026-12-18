@@ -2,6 +2,7 @@ package approot
 
 import (
 	"fmt"
+	"modavd/internal/emu/contract"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -25,15 +26,15 @@ const (
 func managerPresent(g GuestIO) (bool, error) {
 	r := g.Shell(ManagerList, statusAdbTimeout)
 	if r.Code != 0 {
-		return false, fmt.Errorf("查询 KernelSU 管理应用失败：%s", tail(r.Out, 200))
+		return false, fmt.Errorf("查询 KernelSU 管理应用失败：%s", contract.Tail(r.Out, 200))
 	}
-	for _, line := range outputLines(r.Out) {
+	for _, line := range contract.OutputLines(r.Out) {
 		line = strings.TrimSpace(line)
 		if line == "package:"+ManagerPackage {
 			return true, nil
 		}
 		if line != "" && !strings.HasPrefix(line, "package:") {
-			return false, fmt.Errorf("查询 KernelSU 管理应用失败：%s", tail(r.Out, 200))
+			return false, fmt.Errorf("查询 KernelSU 管理应用失败：%s", contract.Tail(r.Out, 200))
 		}
 	}
 	return false, nil
@@ -46,7 +47,7 @@ func newerManagerInstalled(g GuestIO) bool {
 	if r.Code != 0 {
 		return false
 	}
-	for _, line := range outputLines(r.Out) {
+	for _, line := range contract.OutputLines(r.Out) {
 		v, ok := strings.CutPrefix(strings.TrimSpace(line), "package:"+ManagerPackage+" versionCode:")
 		if ok {
 			code, err := strconv.ParseUint(v, 10, 64)
@@ -70,8 +71,8 @@ func (s *Service) installAppRoot(i int, g GuestIO) error {
 		if present {
 			r := g.Shell(ManagerHash, 0)
 			fields := strings.Fields(r.Out)
-			if r.Code != 0 || len(fields) == 0 || !isSHA256Hex(fields[0]) {
-				return fmt.Errorf("查询 KernelSU 管理应用失败：%s", tail(r.Out, 200))
+			if r.Code != 0 || len(fields) == 0 || !contract.IsSHA256Hex(fields[0]) {
+				return fmt.Errorf("查询 KernelSU 管理应用失败：%s", contract.Tail(r.Out, 200))
 			}
 			if fields[0] == f.SHA256 {
 				s.log().Infof("实例 %d 已安装同一份 KernelSU 管理应用，跳过安装", i)
@@ -109,11 +110,11 @@ func installManagerAPK(g GuestIO, data []byte) error {
 	remote := "/data/local/tmp/" + filepath.Base(dir) + ".apk"
 	defer g.Shell("rm -f "+remote, 0)
 	if r := g.ADB(nextInstallTimeout, "push", local, remote); r.Code != 0 {
-		return fmt.Errorf("推送 %s 失败：%s", "manager.apk", tail(r.Out, 200))
+		return fmt.Errorf("推送 %s 失败：%s", "manager.apk", contract.Tail(r.Out, 200))
 	}
 	r := g.Shell("pm install -r "+remote, nextInstallTimeout)
 	if r.Code != 0 || installResultLine(r.Out) != "Success" {
-		return fmt.Errorf("安装 KernelSU 管理应用失败：%s", tail(r.Out, 200))
+		return fmt.Errorf("安装 KernelSU 管理应用失败：%s", contract.Tail(r.Out, 200))
 	}
 	return nil
 }
@@ -126,49 +127,15 @@ func (s *Service) removeAppRoot(i int, g GuestIO) error {
 	if present {
 		r := g.Shell(ManagerUninstall, nextInstallTimeout)
 		if r.Code != 0 || installResultLine(r.Out) != "Success" {
-			return fmt.Errorf("卸载 KernelSU 管理应用失败：%s", tail(r.Out, 200))
+			return fmt.Errorf("卸载 KernelSU 管理应用失败：%s", contract.Tail(r.Out, 200))
 		}
 		s.log().Infof("实例 %d 已卸载 KernelSU 管理应用", i)
 	}
 	if r := g.Shell(ClearAppGrants, 0); r.Code != 0 {
-		return fmt.Errorf("清除 KernelSU 授权记录失败：%s", tail(r.Out, 200))
+		return fmt.Errorf("清除 KernelSU 授权记录失败：%s", contract.Tail(r.Out, 200))
 	}
 	s.log().Infof("实例 %d 已清除 KernelSU 授权记录，将重启以撤销应用 root", i)
 	return nil
-}
-
-func outputLines(s string) []string {
-	s = strings.ReplaceAll(s, "\r\n", "\n")
-	s = strings.ReplaceAll(s, "\r", "\n")
-	s = strings.TrimSuffix(s, "\n")
-	if s == "" {
-		return nil
-	}
-	return strings.Split(s, "\n")
-}
-
-func tail(s string, n int) string {
-	s = strings.TrimSpace(s)
-	if len(s) <= n {
-		return s
-	}
-	cut := len(s) - n
-	for cut < len(s) && (s[cut]&0xC0) == 0x80 {
-		cut++
-	}
-	return s[cut:]
-}
-
-func isSHA256Hex(s string) bool {
-	if len(s) != 64 {
-		return false
-	}
-	for _, c := range s {
-		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
-			return false
-		}
-	}
-	return true
 }
 
 func installResultLine(s string) string {

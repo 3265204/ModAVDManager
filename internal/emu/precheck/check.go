@@ -126,7 +126,7 @@ func (c *Checker) Check(ctx context.Context, opt CheckOptions) (*CheckResult, er
 	}
 	wg.Go(func() { vulkan = c.graphicsItem(ctx, !opt.Refresh) })
 	wg.Wait()
-	if err := ctxErr(ctx); err != nil {
+	if err := contract.CtxErr(ctx); err != nil {
 		return nil, err
 	}
 
@@ -380,12 +380,12 @@ func (c *Checker) BeforeLaunch(ctx context.Context, k engine.Kind, launchDisk fu
 		platformEmulatorItem(c.EmulatorFactsFor(k)),
 		c.accelerationItem(ctx, true, k),
 	}
-	if err := ctxErr(ctx); err != nil {
+	if err := contract.CtxErr(ctx); err != nil {
 		return err
 	}
 	items = append(items, launchDisk())
 	items = append(items, c.platformCheckItems()...)
-	if err := ctxErr(ctx); err != nil {
+	if err := contract.CtxErr(ctx); err != nil {
 		return err
 	}
 	// Components that are not installed (ok == nil) are stopped by the components item first; only clear failures
@@ -400,7 +400,7 @@ func (c *Checker) BeforeLaunch(ctx context.Context, k engine.Kind, launchDisk fu
 		})
 	}
 	vulkan := c.graphicsItem(ctx, true)
-	if err := ctxErr(ctx); err != nil {
+	if err := contract.CtxErr(ctx); err != nil {
 		return err
 	}
 	if vulkan.OK != nil && !*vulkan.OK {
@@ -1124,23 +1124,4 @@ func cutRunes(s string, n int) string {
 		return s
 	}
 	return string(r[:n]) + "…"
-}
-
-func tail(s string, n int) string {
-	s = strings.TrimSpace(s)
-	if len(s) <= n {
-		return s
-	}
-	cut := len(s) - n
-	for cut < len(s) && (s[cut]&0xC0) == 0x80 {
-		cut++
-	}
-	return s[cut:]
-}
-
-func ctxErr(ctx context.Context) error {
-	if err := ctx.Err(); err != nil {
-		return errs.Wrap(errs.Canceled, err, "已取消")
-	}
-	return nil
 }

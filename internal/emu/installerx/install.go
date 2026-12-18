@@ -29,7 +29,7 @@ func (s Service) Install(ctx context.Context, i int) (_ bool, retErr error) {
 	}
 	serial := s.Root.Ports().Serial(i)
 	if res := s.Shell(ctx, i, "su 0 rm -rf "+GuestDir+" && mkdir -p "+GuestDir, 0); res.Code != 0 {
-		return false, fmt.Errorf("建不了 %s: %s", GuestDir, orText(tail(res.Out, 200), fmt.Sprintf("退出码 %d", res.Code)))
+		return false, fmt.Errorf("建不了 %s: %s", GuestDir, contract.OrText(contract.Tail(res.Out, 200), fmt.Sprintf("退出码 %d", res.Code)))
 	}
 	defer func() {
 		// A disconnected shell can still be using the staged files. Recovery uses a separate script path.
@@ -68,7 +68,7 @@ func (s Service) Install(ctx context.Context, i int) (_ bool, retErr error) {
 		res := s.ADB.Run(ctx, adb.RunOptions{Serial: serial, Timeout: PushTimeout, Reregister: true},
 			"push", p.local, p.remote)
 		if res.Code != 0 {
-			return false, fmt.Errorf("推送 %s 失败: %s", filepath.Base(p.remote), orText(tail(res.Out, 200), fmt.Sprintf("退出码 %d", res.Code)))
+			return false, fmt.Errorf("推送 %s 失败: %s", filepath.Base(p.remote), contract.OrText(contract.Tail(res.Out, 200), fmt.Sprintf("退出码 %d", res.Code)))
 		}
 	}
 
@@ -109,7 +109,7 @@ func (s Service) FinishAttempt(i int, res adb.Result, check func() adb.Result) (
 	case res.Code == 0 && got == "unchanged":
 		return false, nil
 	default:
-		return false, fmt.Errorf("%s（%s）", orText(got, "failed"), resultDetail(res))
+		return false, fmt.Errorf("%s（%s）", contract.OrText(got, "failed"), resultDetail(res))
 	}
 }
 
@@ -118,7 +118,7 @@ func (s Service) FinishAttempt(i int, res adb.Result, check func() adb.Result) (
 // instance it grants POST_NOTIFICATIONS while leaving launcher icon visibility to the user. Best effort: never fails
 // boot.
 func (s Service) Setup(ctx context.Context, i int) {
-	if !regularFile(s.bridgeMarker(i)) {
+	if !contract.RegularFile(s.bridgeMarker(i)) {
 		return
 	}
 	remote, ok := s.PushGuestScript(ctx, i, guest.InstallerX)
@@ -126,14 +126,14 @@ func (s Service) Setup(ctx context.Context, i int) {
 		return
 	}
 	res := s.Su(ctx, i, "sh "+remote+" postboot", 0)
-	for _, line := range outputLines(res.Out) {
+	for _, line := range contract.OutputLines(res.Out) {
 		if strings.TrimSpace(line) == "PROTECTION failed" {
 			s.Log.Warnf("实例 %d 未能保护应用安装器免于被停用: %s", i, resultDetail(res))
 			break
 		}
 	}
 	if res.Code != 0 {
-		s.Log.Debugf("实例 %d 应用安装器开机收尾未完成: %s", i, orText(tail(res.Out, 200), fmt.Sprintf("退出码 %d", res.Code)))
+		s.Log.Debugf("实例 %d 应用安装器开机收尾未完成: %s", i, contract.OrText(contract.Tail(res.Out, 200), fmt.Sprintf("退出码 %d", res.Code)))
 		return
 	}
 	if ParseResult(res.Out) == "ok" {

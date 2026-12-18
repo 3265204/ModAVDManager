@@ -3,7 +3,6 @@ package boot
 import (
 	"context"
 	"fmt"
-	"strings"
 
 	"modavd/internal/adb"
 	"modavd/internal/emu/contract"
@@ -70,7 +69,7 @@ func InitializeClassic(ctx context.Context, r *root.Root, i int, log *logx.Logge
 		log.Warnf("ModAVD 实例 %d 初始化结果没写进 mas-avd.json，下次开机重做: %v", i, err)
 	}
 	if len(failures) > 0 {
-		log.Warnf("ModAVD 实例 %d 初始化有失败项，下次开机重试: %s", i, pyList(failures))
+		log.Warnf("ModAVD 实例 %d 初始化有失败项，下次开机重试: %s", i, contract.PyList(failures))
 	} else {
 		log.Infof("ModAVD 实例 %d 初始化完成（桌面: %s）", i, launcher)
 	}
@@ -168,7 +167,7 @@ func InitializeNext(rootDir *root.Root, i int, log *logx.Logger, trace *diag.Boo
 		ops.RecordPreinstalled()
 	}
 	if len(failures) > 0 {
-		log.Warnf("ModAVD 实例 %d 初始化有失败项，下次开机重试: %s", i, pyList(failures))
+		log.Warnf("ModAVD 实例 %d 初始化有失败项，下次开机重试: %s", i, contract.PyList(failures))
 	} else {
 		log.Infof("ModAVD 实例 %d 初始化完成（新引擎，日志 %s）", i, input.LogPath)
 	}
@@ -203,44 +202,4 @@ func RecordInitialization(r *root.Root, i int, ok bool, launcher, renderer strin
 		}
 		return nil
 	})
-}
-
-// pyList renders a list of strings the way AUTO-MAS's messages show one (Python repr): ['a', 'b'], so multi-line
-// adb output stays on one line.
-func pyList(items []string) string {
-	quoted := make([]string, len(items))
-	for k, s := range items {
-		quoted[k] = pyRepr(s)
-	}
-	return "[" + strings.Join(quoted, ", ") + "]"
-}
-
-// pyRepr is Python's repr of a str: single quotes unless the text has a single and no double quote; backslash, the
-// quote, \n \r \t and other control characters escaped; printable non-ASCII kept.
-func pyRepr(s string) string {
-	quote := byte('\'')
-	if strings.Contains(s, "'") && !strings.Contains(s, `"`) {
-		quote = '"'
-	}
-	var b strings.Builder
-	b.WriteByte(quote)
-	for _, r := range s {
-		switch {
-		case r == '\\' || r == rune(quote):
-			b.WriteByte('\\')
-			b.WriteRune(r)
-		case r == '\n':
-			b.WriteString(`\n`)
-		case r == '\r':
-			b.WriteString(`\r`)
-		case r == '\t':
-			b.WriteString(`\t`)
-		case r < 0x20 || r == 0x7f:
-			fmt.Fprintf(&b, `\x%02x`, r)
-		default:
-			b.WriteRune(r)
-		}
-	}
-	b.WriteByte(quote)
-	return b.String()
 }

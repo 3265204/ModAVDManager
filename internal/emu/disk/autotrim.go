@@ -3,6 +3,7 @@ package disk
 import (
 	"context"
 	"fmt"
+	"modavd/internal/emu/contract"
 	"time"
 
 	"modavd/internal/avd"
@@ -120,7 +121,7 @@ func (s *Service) TryAutoTrim(ctx context.Context, i int, afterBridge bool) {
 		s.log().Infof("实例 %d 开机后自动回收磁盘空间完成：命令往返 %.1f 秒，客体回收在后台继续", i, time.Since(started).Seconds())
 	} else {
 		s.log().Warnf("实例 %d 开机后自动回收磁盘空间失败：%.0f 小时后再试；%s", i, AutoTrimInterval.Hours(),
-			orText(tail(res.Out, 200), fmt.Sprintf("退出码 %d", res.Code)))
+			contract.OrText(contract.Tail(res.Out, 200), fmt.Sprintf("退出码 %d", res.Code)))
 	}
 	writeCtx := context.Background()
 	if afterBridge {

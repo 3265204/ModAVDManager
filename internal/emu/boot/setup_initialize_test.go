@@ -3,6 +3,7 @@ package boot
 import (
 	"errors"
 	"modavd/internal/adb"
+	"modavd/internal/emu/contract"
 	"modavd/internal/logx"
 	"os"
 	"reflect"
@@ -16,10 +17,10 @@ import (
 )
 
 func TestPyList(t *testing.T) {
-	if got := pyList([]string{"基础设置: x", "禁用预装应用: y"}); got != "['基础设置: x', '禁用预装应用: y']" {
+	if got := contract.PyList([]string{"基础设置: x", "禁用预装应用: y"}); got != "['基础设置: x', '禁用预装应用: y']" {
 		t.Errorf("pyList = %q", got)
 	}
-	if got := pyList(nil); got != "[]" {
+	if got := contract.PyList(nil); got != "[]" {
 		t.Errorf("empty pyList = %q", got)
 	}
 	// what Python prints for these strings
@@ -33,8 +34,8 @@ func TestPyList(t *testing.T) {
 		"bell\x07 del\x7f":  `'bell\x07 del\x7f'`,
 		"失败: Failure [X]":   `'失败: Failure [X]'`,
 	} {
-		if got := pyRepr(in); got != want {
-			t.Errorf("pyRepr(%q) = %s, want %s", in, got, want)
+		if got := contract.PyRepr(in); got != want {
+			t.Errorf("contract.PyRepr(%q) = %s, want %s", in, got, want)
 		}
 	}
 }

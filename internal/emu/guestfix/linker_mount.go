@@ -39,7 +39,7 @@ func (s LinkerService) Mount(ctx context.Context, i int, fx AliasIO) LinkerState
 
 	state := fx.Shell(LinkerStateScript, 0)
 	orig, alias := ParseState(state.Out)
-	if !isSHA256Hex(orig) {
+	if !contract.IsSHA256Hex(orig) {
 		s.Log.Warnf("实例 %d linker64 符号名补丁没挂: 读不出 %s 的哈希: %s", i, ImagePath,
 			contract.OrText(contract.Tail(state.Out, 200), "无输出"))
 		return NotMounted
@@ -123,7 +123,7 @@ func (s LinkerService) Build(i int, fx AliasIO, orig string) (fix string, ok boo
 	local := filepath.Join(filepath.Dir(fx.Cache), fmt.Sprintf("%s-%d-%d.orig", CacheName, os.Getpid(), i))
 	defer os.Remove(local)
 	res := fx.ADB(Timeout, "pull", ImagePath, local)
-	if res.Code != 0 || !regularFile(local) {
+	if res.Code != 0 || !contract.RegularFile(local) {
 		s.Log.Warnf("实例 %d linker64 符号名补丁没挂: 从客体拉 %s 失败: %s", i, ImagePath, contract.Tail(res.Out, 200))
 		return "", false
 	}
@@ -151,7 +151,7 @@ func (s LinkerService) Build(i int, fx AliasIO, orig string) (fix string, ok boo
 		return "", false
 	}
 	fix = guestpatch.SHA256Hex(out)
-	if err := writeFileReplace(fx.Cache, out, fmt.Sprintf("%d-%d", os.Getpid(), i)); err != nil {
+	if err := contract.WriteFileReplace(fx.Cache, out, fmt.Sprintf("%d-%d", os.Getpid(), i)); err != nil {
 		s.Log.Warnf("实例 %d linker64 符号名补丁没挂: 本机写副本失败: %v", i, err)
 		return "", false
 	}

@@ -5,10 +5,8 @@ package gameimport
 import (
 	"context"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"time"
 
 	"modavd/internal/adb"
@@ -216,35 +214,17 @@ func (s *Service) requireBootableEngine(in *avd.Instance) error {
 }
 
 func (s *Service) readDataSpace(i int) (DataSpaceRecord, bool) {
-	if s.ReadDataSpace != nil {
-		return s.ReadDataSpace(i)
+	if s.ReadDataSpace == nil {
+		panic("gameimport.Service.ReadDataSpace is required")
 	}
-	meta := s.Root.InstanceMeta(i)
-	if meta == nil {
-		return DataSpaceRecord{}, false
-	}
-	o := meta.Get("dataSpace").Obj()
-	sizeGB, ok1 := o.Get("sizeGB").Int()
-	freeBytes, ok2 := o.Get("freeBytes").Int()
-	if !ok1 || !ok2 || sizeGB <= 0 || freeBytes < 0 {
-		return DataSpaceRecord{}, false
-	}
-	at, _ := o.Get("at").Int()
-	return DataSpaceRecord{SizeGB: int(sizeGB), FreeBytes: freeBytes, At: at}, true
+	return s.ReadDataSpace(i)
 }
 
 func (s *Service) hostDataBytes(dir string, k engine.Kind) int64 {
-	if s.HostDataBytes != nil {
-		return s.HostDataBytes(dir, k)
+	if s.HostDataBytes == nil {
+		panic("gameimport.Service.HostDataBytes is required")
 	}
-	spec, _ := engine.For(k)
-	var total int64
-	for _, name := range spec.DataDisk {
-		if fi, err := os.Stat(filepath.Join(dir, name)); err == nil {
-			total += fi.Size()
-		}
-	}
-	return total
+	return s.HostDataBytes(dir, k)
 }
 
 func (s *Service) diskFree(path string) (uint64, error) {
@@ -252,25 +232,6 @@ func (s *Service) diskFree(path string) (uint64, error) {
 		return s.HostDiskFree(path)
 	}
 	return hostDiskFree(path)
-}
-
-func ctxErr(ctx context.Context) error {
-	if err := ctx.Err(); err != nil {
-		return errs.Wrap(errs.Canceled, err, "已取消")
-	}
-	return nil
-}
-
-func tail(s string, n int) string {
-	s = strings.TrimSpace(s)
-	if len(s) <= n {
-		return s
-	}
-	cut := len(s) - n
-	for cut < len(s) && (s[cut]&0xC0) == 0x80 {
-		cut++
-	}
-	return s[cut:]
 }
 
 func gib(b int64) string { return fmt.Sprintf("%.1f GB", float64(b)/(1<<30)) }

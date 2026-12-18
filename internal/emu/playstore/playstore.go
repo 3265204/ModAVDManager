@@ -5,6 +5,7 @@ package playstore
 import (
 	"context"
 	"fmt"
+	"modavd/internal/emu/contract"
 	"os"
 	"path/filepath"
 	"slices"
@@ -103,7 +104,7 @@ func Record(meta *jsonord.Obj) string {
 // ParseRun splits the script's output into its lines and the RESULT word (the last one wins).
 func ParseRun(out string) ScriptRun {
 	run := ScriptRun{Lines: []string{}}
-	for _, line := range outputLines(out) {
+	for _, line := range contract.OutputLines(out) {
 		line = strings.TrimSpace(line)
 		switch {
 		case line == "":
@@ -256,7 +257,7 @@ func (s *Service) RunScript(ctx context.Context, i int, action string) (ScriptRu
 	serial := s.Root.Ports().Serial(i)
 	sh := func(cmd string, timeout time.Duration) adb.Result { return s.Shell(ctx, i, cmd, timeout) }
 	if res := sh("su 0 rm -rf "+guestDir+" && mkdir -p "+guestDir, 0); res.Code != 0 {
-		return ScriptRun{}, errs.Newf(errs.LaunchFailed, "实例 %d 里建不了 %s：%s", i, guestDir, tail(res.Out, 300))
+		return ScriptRun{}, errs.Newf(errs.LaunchFailed, "实例 %d 里建不了 %s：%s", i, guestDir, contract.Tail(res.Out, 300))
 	}
 	defer sh("su 0 rm -rf "+guestDir, 0)
 
@@ -284,14 +285,14 @@ func (s *Service) RunScript(ctx context.Context, i int, action string) (ScriptRu
 		res := s.ADB.Run(ctx, adb.RunOptions{Serial: serial, Timeout: pushTimeout, Reregister: true},
 			"push", local, guestDir+"/"+filepath.Base(local))
 		if res.Code != 0 {
-			return ScriptRun{}, errs.Newf(errs.LaunchFailed, "实例 %d 推送 %s 失败：%s", i, filepath.Base(local), tail(res.Out, 300))
+			return ScriptRun{}, errs.Newf(errs.LaunchFailed, "实例 %d 推送 %s 失败：%s", i, filepath.Base(local), contract.Tail(res.Out, 300))
 		}
 	}
 	res := sh(fmt.Sprintf("su 0 sh %s/%s %s %s", guestDir, name, action, guestDir), scriptTimeout)
 	run := ParseRun(res.Out)
 	run.Ran = true
 	if run.Result == "" {
-		return run, errs.Newf(errs.LaunchFailed, "实例 %d 的 Google Play 商店脚本（%s）没有跑完：%s", i, action, tail(res.Out, 300))
+		return run, errs.Newf(errs.LaunchFailed, "实例 %d 的 Google Play 商店脚本（%s）没有跑完：%s", i, action, contract.Tail(res.Out, 300))
 	}
 	return run, nil
 }
@@ -538,26 +539,4 @@ func (s *Service) status(ctx context.Context, i int, res *Result) error {
 	}
 	res.State, res.Installed, res.Files = run.Result, run.Result == ResultInstalled, FileLines(run.Lines)
 	return nil
-}
-
-func outputLines(s string) []string {
-	s = strings.ReplaceAll(s, "\r\n", "\n")
-	s = strings.ReplaceAll(s, "\r", "\n")
-	s = strings.TrimSuffix(s, "\n")
-	if s == "" {
-		return nil
-	}
-	return strings.Split(s, "\n")
-}
-
-func tail(s string, n int) string {
-	s = strings.TrimSpace(s)
-	if len(s) <= n {
-		return s
-	}
-	cut := len(s) - n
-	for cut < len(s) && (s[cut]&0xC0) == 0x80 {
-		cut++
-	}
-	return s[cut:]
 }

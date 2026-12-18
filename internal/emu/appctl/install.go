@@ -12,6 +12,7 @@ import (
 
 	"modavd/internal/adb"
 	"modavd/internal/apk"
+	"modavd/internal/emu/contract"
 	"modavd/internal/errs"
 	"modavd/internal/host"
 	"modavd/internal/logx"
@@ -21,7 +22,7 @@ import (
 const (
 	// apkInstallTimeout bounds `adb install -r` for 1-3 GB game APKs.
 	apkInstallTimeout = 900 * time.Second
-	statusAdbTimeout  = 10 * time.Second
+	statusAdbTimeout  = contract.StatusAdbTimeout
 )
 
 // InstallResult is returned by `modavd install`.
@@ -72,7 +73,7 @@ func (s *InstallService) Install(ctx context.Context, i int, apkPath string) (*I
 		return nil, err
 	}
 	if !running || !s.BootCompleted(ctx, i, statusAdbTimeout, true) {
-		if err := ctxErr(ctx); err != nil {
+		if err := contract.CtxErr(ctx); err != nil {
 			return nil, err
 		}
 		return nil, errs.Newf(errs.Unsupported, "ModAVD 实例 %d 没有开机，请先开机再安装 APK", i)
@@ -82,7 +83,7 @@ func (s *InstallService) Install(ctx context.Context, i int, apkPath string) (*I
 	res := s.ADB.Run(ctx, adb.RunOptions{Serial: s.Root.Ports().Serial(i), Timeout: apkInstallTimeout, Reregister: true},
 		"install", "-r", path)
 	guestLock.Unlock()
-	if err := ctxErr(ctx); err != nil {
+	if err := contract.CtxErr(ctx); err != nil {
 		return nil, err
 	}
 	last := resultLine(res.Out)
@@ -135,7 +136,7 @@ func (s *InstallService) LockGuest(ctx context.Context, i int) (*host.FileLock, 
 		}
 		select {
 		case <-ctx.Done():
-			return nil, ctxErr(ctx)
+			return nil, contract.CtxErr(ctx)
 		case <-time.After(min(poll, left)):
 		}
 	}
@@ -169,11 +170,4 @@ func resultLine(s string) string {
 		}
 	}
 	return ""
-}
-
-func ctxErr(ctx context.Context) error {
-	if err := ctx.Err(); err != nil {
-		return errs.Wrap(errs.Canceled, err, "已取消")
-	}
-	return nil
 }

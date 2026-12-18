@@ -60,7 +60,7 @@ func (s *Service) GuestBoot(ctx context.Context, i int, reregister bool) (booted
 
 // ParseGuestBoot parses GuestBootScript output into (booted, bootID).
 func ParseGuestBoot(out string) (booted bool, bootID string) {
-	lines := outputLines(out)
+	lines := contract.OutputLines(out)
 	for k, line := range lines {
 		line = strings.TrimSpace(line)
 		if k == 0 && line == "1" {
@@ -92,7 +92,7 @@ func (s *Service) ReadBootRecord(i int) (contract.BootRecord, bool) {
 func (s *Service) WriteBootRecord(i int, r contract.BootRecord) {
 	b, err := json.Marshal(r)
 	if err == nil {
-		err = writeFileReplace(s.BootRecordPath(i), b, strconv.Itoa(os.Getpid()))
+		err = contract.WriteFileReplace(s.BootRecordPath(i), b, strconv.Itoa(os.Getpid()))
 	}
 	if err != nil {
 		s.log().Warnf("实例 %d 记不下这次开机的客体 boot_id（%v）：客体自己重启后不会自动补做开机调优", i, err)
@@ -111,7 +111,7 @@ func ShortBootID(id string) string {
 	if k := strings.IndexByte(id, '-'); k > 0 {
 		return id[:k]
 	}
-	return orText(id, "?")
+	return contract.OrText(id, "?")
 }
 
 // Argv builds the command line for launching the detached boot watch helper; tests replace it.
@@ -419,7 +419,7 @@ func (s *Service) WatchInfoPath(i int) string {
 func (s *Service) WriteWatchInfo(i int, w WatchInfo) {
 	b, err := json.Marshal(w)
 	if err == nil {
-		err = writeFileReplace(s.WatchInfoPath(i), b, strconv.Itoa(os.Getpid()))
+		err = contract.WriteFileReplace(s.WatchInfoPath(i), b, strconv.Itoa(os.Getpid()))
 	}
 	if err != nil {
 		s.log().Warnf("实例 %d 开机守护记不下自己是谁（%v）：开机遮罩会因此不禁用模拟器窗口", i, err)
@@ -556,7 +556,7 @@ func (w *BootWatch) ScriptServerOnce(ctx context.Context) {
 	port := s.Root.ScriptAdbServerPort()
 	s.log().Warnf("实例 %d：脚本专用 adb server（端口 %d）刚才还在，现在没了（可能被别的程序结束），重新起来", i, port)
 	if up, err := s.ensureScriptServer(ctx); err != nil || !up {
-		s.log().Warnf("实例 %d：脚本专用 adb server（端口 %d）没能重新起来: %s", i, port, orText(errText(err), "没监听上"))
+		s.log().Warnf("实例 %d：脚本专用 adb server（端口 %d）没能重新起来: %s", i, port, contract.OrText(errText(err), "没监听上"))
 		return
 	}
 	w.scriptSeen = true

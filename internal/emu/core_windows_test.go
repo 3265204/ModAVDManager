@@ -9851,10 +9851,13 @@ func TestMain(m *testing.M) {
 	if wintest.IsChild() {
 		os.Exit(wintest.ChildMain()) // the stand-in for the emulator's windows (overlay_test.go)
 	}
-	// no test starts a real boot screen process
+	// no test starts a real boot screen process or real Vulkan probe child
 	spawnBootOverlay = func(*Manager, int, string) (host.Process, error) {
 		return host.Process{}, errors.New("no boot overlay in tests")
 	}
+	precheck.SetVulkanProbeArgvForTest(func() ([]string, error) {
+		return nil, errors.New("no vulkan probe child in tests")
+	})
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
 		case LogcatCaptureArg:

@@ -14,7 +14,6 @@ import (
 	"modavd/internal/avd"
 	"modavd/internal/emu/contract"
 	"modavd/internal/guest"
-	"modavd/internal/root"
 )
 
 const DefaultBootTimeout = contract.DefaultBootTimeout
@@ -46,7 +45,7 @@ func ReadLinkerAliasRecord(path string) (r LinkerAliasRecord, ok bool) {
 	if err != nil {
 		return LinkerAliasRecord{}, false
 	}
-	if json.Unmarshal(b, &r) != nil || !isSHA256Hex(r.OrigSHA256) || !isSHA256Hex(r.FixSHA256) {
+	if json.Unmarshal(b, &r) != nil || !contract.IsSHA256Hex(r.OrigSHA256) || !contract.IsSHA256Hex(r.FixSHA256) {
 		return LinkerAliasRecord{}, false
 	}
 	return r, true
@@ -63,7 +62,7 @@ func WriteLinkerAliasRecord(path string, r LinkerAliasRecord) error {
 
 // ParseLinkerState reads linkerStateScript's two hashes ("" for a missing copy).
 func ParseLinkerState(out string) (orig, alias string) {
-	for _, line := range outputLines(out) {
+	for _, line := range contract.OutputLines(out) {
 		line = strings.TrimSpace(line)
 		if v, ok := strings.CutPrefix(line, "orig="); ok {
 			orig = strings.TrimSpace(v)
@@ -83,11 +82,6 @@ func (s Service) linkerIO(ctx context.Context, inst *avd.Instance) *LinkerIO {
 	return s.LinkerIO(ctx, inst)
 }
 
-func regularFile(path string) bool {
-	st, err := os.Stat(path)
-	return err == nil && st.Mode().IsRegular()
-}
-
 func fileSHA256(path string) string {
 	b, err := os.ReadFile(path)
 	if err != nil {
@@ -103,38 +97,4 @@ func copyFileBytes(src, dst string) error {
 		return err
 	}
 	return os.WriteFile(dst, data, 0o644)
-}
-
-// writeFileReplace writes path through <path>.<tag>.tmp and a rename over it, retried for up to 3 s while another
-// process has the target open (an adb push reading it). The temp file is removed on failure.
-func writeFileReplace(path string, data []byte, tag string) error {
-	tmp := path + "." + tag + ".tmp"
-	err := os.WriteFile(tmp, data, 0o644)
-	if err == nil {
-		err = root.ReplaceWithRetry(tmp, path)
-	}
-	if err != nil {
-		os.Remove(tmp)
-	}
-	return err
-}
-
-func tail(s string, n int) string {
-	return contract.Tail(s, n)
-}
-
-func outputLines(s string) []string {
-	return contract.OutputLines(s)
-}
-
-func isSHA256Hex(s string) bool {
-	if len(s) != 64 {
-		return false
-	}
-	for _, c := range s {
-		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
-			return false
-		}
-	}
-	return true
 }

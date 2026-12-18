@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"modavd/internal/emu/contract"
 	"os"
 	"unsafe"
 
@@ -98,7 +99,7 @@ func CopySparse(ctx context.Context, from, to string, logical int64, buf []byte,
 		return fail(errs.Wrap(errs.Internal, err, fmt.Sprintf("设不了 %s 的稀疏属性：%v", to, err)))
 	}
 	for _, r := range ranges {
-		if err := ctxErr(ctx); err != nil {
+		if err := contract.CtxErr(ctx); err != nil {
 			return fail(err)
 		}
 		if _, err := in.Seek(r.offset, io.SeekStart); err != nil {
@@ -109,7 +110,7 @@ func CopySparse(ctx context.Context, from, to string, logical int64, buf []byte,
 		}
 		for left := r.length; left > 0; {
 			// Every block, not only every range: a long range must stop soon after a cancel.
-			if err := ctxErr(ctx); err != nil {
+			if err := contract.CtxErr(ctx); err != nil {
 				return fail(err)
 			}
 			n := int64(len(buf))

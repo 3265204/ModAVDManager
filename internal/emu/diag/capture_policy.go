@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"modavd/internal/emu/contract"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -164,7 +165,7 @@ func (s *Service) PendingOwnedCapture(i int, client host.Process) bool {
 
 // FindOwnedLogcatProcesses returns the currently owned adb logcat process for serial, if any.
 func (s *Service) FindOwnedLogcatProcesses(serial string) ([]host.Process, error) {
-	port, ok := consolePortOfSerial(serial)
+	port, ok := contract.ConsolePortOfSerial(serial)
 	if !ok {
 		return nil, nil
 	}

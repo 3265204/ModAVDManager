@@ -59,7 +59,7 @@ func (s *Service) ClocksourcePath(i int) string {
 func ParseClocksource(out string) (current, available, arch string, ok bool) {
 	var parts [3][]string
 	k := 0
-	for _, line := range outputLines(out) {
+	for _, line := range contract.OutputLines(out) {
 		line = strings.TrimSpace(line)
 		if line == "---" {
 			if k < 2 {
@@ -112,16 +112,16 @@ func (s *Service) CheckClocksource(i int, cfg *avd.Ini, run func(command string,
 	switch {
 	case !ok:
 		rec.Available = ""
-		rec.Error = orText(tail(strings.Join(strings.Fields(res.Out), " "), 200), fmt.Sprintf("退出码 %d", res.Code))
+		rec.Error = contract.OrText(contract.Tail(strings.Join(strings.Fields(res.Out), " "), 200), fmt.Sprintf("退出码 %d", res.Code))
 		s.log().Warnf("实例 %d 读不到客体时钟源（%s），这次开机不判断", i, rec.Error)
 	case !rec.X86 || current == "tsc":
 		rec.Clocksource = current
-		s.log().Infof("实例 %d 客体时钟源: %s（可选 %s，客体 %s）", i, current, orText(available, "?"), orText(arch, "?"))
+		s.log().Infof("实例 %d 客体时钟源: %s（可选 %s，客体 %s）", i, current, contract.OrText(available, "?"), contract.OrText(arch, "?"))
 	default:
 		rec.Clocksource = current
 		path, reasons, err := s.SaveClocksourceKernelLog(i, rec, run, now)
 		msg := fmt.Sprintf("实例 %d 客体时钟源是 %s，不是 tsc（可选 %s，客体 %s）：这次开机读时钟都要退出到模拟器，"+
-			"整体会慢，关机再开才恢复", i, current, orText(available, "?"), orText(arch, "?"))
+			"整体会慢，关机再开才恢复", i, current, contract.OrText(available, "?"), contract.OrText(arch, "?"))
 		if err != nil {
 			rec.Error = err.Error()
 			msg += fmt.Sprintf("；客体内核日志没存下: %v", err)
@@ -129,7 +129,7 @@ func (s *Service) CheckClocksource(i int, cfg *avd.Ini, run func(command string,
 			rec.KernelLog = filepath.Base(path)
 			msg += "；客体内核日志已存到 " + path
 			if len(reasons) > 0 {
-				msg += "；原因行: " + pyList(reasons)
+				msg += "；原因行: " + contract.PyList(reasons)
 			} else {
 				msg += "；内核日志里没找到停用 tsc 的原因行"
 			}
@@ -147,7 +147,7 @@ func (s *Service) WriteClocksourceRecord(i int, rec ClocksourceRecord) {
 		err = os.MkdirAll(s.Root.AvdHome(), 0o755)
 	}
 	if err == nil {
-		err = writeFileReplace(s.ClocksourcePath(i), b, strconv.Itoa(os.Getpid()))
+		err = contract.WriteFileReplace(s.ClocksourcePath(i), b, strconv.Itoa(os.Getpid()))
 	}
 	if err != nil {
 		s.log().Debugf("实例 %d 记不下这次开机的时钟源: %v", i, err)
@@ -159,21 +159,21 @@ func (s *Service) SaveClocksourceKernelLog(i int, rec ClocksourceRecord, run fun
 	now time.Time) (path string, reasons []string, err error) {
 	res := run(ClocksourceKernelCommand, ClocksourceKernelTimeout)
 	if res.Code != 0 || strings.TrimSpace(res.Out) == "" {
-		return "", nil, fmt.Errorf("logcat -b kernel -d: %s", orText(tail(res.Out, 200), fmt.Sprintf("退出码 %d", res.Code)))
+		return "", nil, fmt.Errorf("logcat -b kernel -d: %s", contract.OrText(contract.Tail(res.Out, 200), fmt.Sprintf("退出码 %d", res.Code)))
 	}
 	var matched []string
-	for _, line := range outputLines(res.Out) {
+	for _, line := range contract.OutputLines(res.Out) {
 		if !clocksourceLine.MatchString(line) {
 			continue
 		}
 		matched = append(matched, line)
 		if len(reasons) < 3 && clocksourceReason.MatchString(line) {
-			reasons = append(reasons, tail(line, 300))
+			reasons = append(reasons, contract.Tail(line, 300))
 		}
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "# 实例 %d 客体时钟源 %s（可选 %s，客体 %s），读于 %s\n", i, rec.Clocksource, orText(rec.Available, "?"),
-		orText(rec.Arch, "?"), rec.At)
+	fmt.Fprintf(&b, "# 实例 %d 客体时钟源 %s（可选 %s，客体 %s），读于 %s\n", i, rec.Clocksource, contract.OrText(rec.Available, "?"),
+		contract.OrText(rec.Arch, "?"), rec.At)
 	fmt.Fprintf(&b, "# 来源: adb shell %s；见 ModAVD/ModAVD#110\n\n", ClocksourceKernelCommand)
 	fmt.Fprintf(&b, "=== 和时钟有关的行（clocksource|tsc|watchdog|hpet，不分大小写），共 %d 行 ===\n", len(matched))
 	written := 0

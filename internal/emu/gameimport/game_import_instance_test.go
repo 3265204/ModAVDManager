@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"modavd/internal/avd"
+	emudisk "modavd/internal/emu/disk"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
@@ -139,7 +140,15 @@ func TestPrecheckImportDisk(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := &Service{Root: r, Log: logx.Nop()}
+	m := &Service{
+		Root: r,
+		Log:  logx.Nop(),
+		ReadDataSpace: func(i int) (DataSpaceRecord, bool) {
+			rec, ok := emudisk.ReadDataSpace(r.InstanceMeta(i))
+			return DataSpaceRecord{SizeGB: rec.SizeGB, FreeBytes: rec.FreeBytes, At: rec.At}, ok
+		},
+		HostDataBytes: emudisk.HostDataBytes,
+	}
 	saved := hostDiskFree
 	t.Cleanup(func() { hostDiskFree = saved })
 	hostDiskFree = func(string) (uint64, error) { return 10 << 30, nil }

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"modavd/internal/emu/contract"
 	"os"
 	"strings"
 
@@ -47,7 +48,7 @@ func (s Service) VerifyManifest(apkSize int64, apkSHA string) error {
 		return fmt.Errorf("%s 缺少 %s 条目，且 SHA-256（%s）与内置固定哈希（%s）不符", root.ManifestFile, rel, apkSHA, fallback)
 	}
 	wantSHA := strings.ToLower(strings.TrimSpace(want.SHA256))
-	if !isSHA256Hex(wantSHA) || want.Size <= 0 {
+	if !contract.IsSHA256Hex(wantSHA) || want.Size <= 0 {
 		return fmt.Errorf("%s 里 %s 的校验条目无效", root.ManifestFile, rel)
 	}
 	if apkSize != want.Size || !strings.EqualFold(apkSHA, wantSHA) {
@@ -98,7 +99,7 @@ func (s Service) Payload() (PayloadInfo, bool) {
 // Outdated: the booted guest runs on a writable bridged system, components/installerx-revived.apk is present, and
 // the guest is missing it, has an older copy, or still has a stock PackageInstaller in /system/priv-app.
 func (s Service) Outdated(ctx context.Context, i int) bool {
-	if s.KeepsStock(i) || !regularFile(s.bridgeMarker(i)) {
+	if s.KeepsStock(i) || !contract.RegularFile(s.bridgeMarker(i)) {
 		return false
 	}
 	want, ok := s.Payload()

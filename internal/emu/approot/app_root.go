@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"modavd/internal/emu/contract"
 	"os"
 	"path/filepath"
 	"strings"
@@ -95,7 +96,7 @@ func Read(in *avd.Instance) (string, error) {
 
 // Mark writes the persisted app-root state atomically.
 func Mark(in *avd.Instance, state string) error {
-	return writeFileReplace(Path(in), []byte(state), fmt.Sprint(os.Getpid()))
+	return contract.WriteFileReplace(Path(in), []byte(state), fmt.Sprint(os.Getpid()))
 }
 
 func (s *Service) blocked(cfg instsettings.Settings, i int, p *host.Process) bool {
@@ -262,7 +263,7 @@ func (s *Service) Run(ctx context.Context, i int, action string) (*Status, error
 	if err != nil {
 		return nil, err
 	}
-	if err = writeFileReplace(path, updated, fmt.Sprint(os.Getpid())); err != nil {
+	if err = contract.WriteFileReplace(path, updated, fmt.Sprint(os.Getpid())); err != nil {
 		return nil, err
 	}
 	if !on && (cfg.NextAppRoot || state == StateActive) {
@@ -292,16 +293,4 @@ func (s *Service) Run(ctx context.Context, i int, action string) (*Status, error
 		}
 	}
 	return s.StatusOf(ctx, in, &p, true), nil
-}
-
-func writeFileReplace(path string, data []byte, tag string) error {
-	tmp := path + "." + tag + ".tmp"
-	err := os.WriteFile(tmp, data, 0o644)
-	if err == nil {
-		err = root.ReplaceWithRetry(tmp, path)
-	}
-	if err != nil {
-		os.Remove(tmp)
-	}
-	return err
 }

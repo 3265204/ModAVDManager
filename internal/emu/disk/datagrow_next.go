@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/binary"
 	"fmt"
+	"modavd/internal/emu/contract"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -98,7 +99,7 @@ func (s *Service) UpdateNextGrowth(ctx context.Context, i int, spec engine.Spec,
 			return nil, err
 		}
 	}
-	if err := ctxErr(ctx); err != nil {
+	if err := contract.CtxErr(ctx); err != nil {
 		return nil, err
 	}
 	applied, err := avd.Update(s.Root, i, opt)
@@ -396,7 +397,7 @@ func (s *Service) PrepareNextDataDisk(ctx context.Context, i int, spec engine.Sp
 	s.recordNextGrowth(i, gb, hdr.VirtualSize, "growing", "")
 	s.log().Infof("实例 %d 正在扩容数据盘：从 %s 到 %d GB", i, GiB(hdr.VirtualSize), gb)
 	if err := s.checkNextGrow(ctx, in, spec, st, want, false); err != nil {
-		if stop := ctxErr(ctx); stop != nil {
+		if stop := contract.CtxErr(ctx); stop != nil {
 			return stop
 		}
 		if errs.DetailsOf(err)[NextGrowthUnsafe] == "true" {

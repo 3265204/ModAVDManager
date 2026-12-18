@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"modavd/internal/emu/contract"
 	"os"
 	"path/filepath"
 	"slices"
@@ -274,7 +275,7 @@ func (s Service) KernelSU(ctx context.Context, i int, action string, purge bool)
 	res := &KernelSUResult{
 		Index:          i,
 		Action:         action,
-		RamdiskPatched: regularFile(ramdisk),
+		RamdiskPatched: contract.RegularFile(ramdisk),
 		Modules:        []KernelSUModule{},
 		Warnings:       []string{},
 	}
@@ -778,7 +779,7 @@ func (s Service) RunKernelSUGuestDataCheck(ctx context.Context, i int) error {
 	command := "su 0 sh -c 'if [ -e /data/adb/ksu ] || [ -L /data/adb/ksu ] || [ -e /data/adb/ksud ] || [ -L /data/adb/ksud ]; then echo existing; else pm list packages " + kernelSUAppPackage + "; fi'"
 	res := s.Shell(ctx, i, command, kernelSUCmdTimeout)
 	if res.Code != 0 {
-		return errs.Newf(errs.NotReady, "无法核对实例 %d 的 KernelSU 客体数据：%s", i, tail(res.Out, 200))
+		return errs.Newf(errs.NotReady, "无法核对实例 %d 的 KernelSU 客体数据：%s", i, contract.Tail(res.Out, 200))
 	}
 	for _, line := range strings.Split(res.Out, "\n") {
 		if line = strings.TrimSpace(line); line == "existing" || line == "package:"+kernelSUAppPackage {
@@ -792,7 +793,7 @@ func (s Service) RunKernelSUGuestInstall(ctx context.Context, i int, ksuDir stri
 	serial := s.Root.Ports().Serial(i)
 	sh := func(cmd string, timeout time.Duration) adb.Result { return s.Shell(ctx, i, cmd, timeout) }
 	if res := sh("su 0 rm -rf "+kernelSUGuestTmpDir+" && mkdir -p "+kernelSUGuestTmpDir, 0); res.Code != 0 {
-		return errs.Newf(errs.LaunchFailed, "实例 %d 里建不了 %s：%s", i, kernelSUGuestTmpDir, tail(res.Out, 300))
+		return errs.Newf(errs.LaunchFailed, "实例 %d 里建不了 %s：%s", i, kernelSUGuestTmpDir, contract.Tail(res.Out, 300))
 	}
 	defer sh("su 0 rm -rf "+kernelSUGuestTmpDir, 0)
 
@@ -801,14 +802,14 @@ func (s Service) RunKernelSUGuestInstall(ctx context.Context, i int, ksuDir stri
 		res := s.ADB.Run(ctx, adb.RunOptions{Serial: serial, Timeout: kernelSUPushTimeout, Reregister: true},
 			"push", local, kernelSUGuestTmpDir+"/"+name)
 		if res.Code != 0 {
-			return errs.Newf(errs.LaunchFailed, "实例 %d 推送 %s 失败：%s", i, name, tail(res.Out, 300))
+			return errs.Newf(errs.LaunchFailed, "实例 %d 推送 %s 失败：%s", i, name, contract.Tail(res.Out, 300))
 		}
 	}
 
 	// Install ksud and initialize /data/adb/ksu/bin/{ksud,resetprop,busybox}.
 	initCmd := fmt.Sprintf("su 0 sh -c 'mkdir -p /data/adb && cp %s/ksud /data/adb/ksud && chmod 0755 /data/adb/ksud && /data/adb/ksud install'", kernelSUGuestTmpDir)
 	if res := sh(initCmd, kernelSUCmdTimeout); res.Code != 0 {
-		return errs.Newf(errs.LaunchFailed, "实例 %d 初始化 ksud 失败：%s", i, tail(res.Out, 300))
+		return errs.Newf(errs.LaunchFailed, "实例 %d 初始化 ksud 失败：%s", i, contract.Tail(res.Out, 300))
 	}
 
 	if _, err := s.runKernelSUKernelProbe(ctx, i); err != nil {
@@ -817,12 +818,12 @@ func (s Service) RunKernelSUGuestInstall(ctx context.Context, i int, ksuDir stri
 
 	// Install KernelSU Manager APK.
 	if res := sh(fmt.Sprintf("su 0 pm install -r %s/KernelSU.apk", kernelSUGuestTmpDir), kernelSUCmdTimeout); res.Code != 0 || !strings.Contains(res.Out, "Success") {
-		return errs.Newf(errs.LaunchFailed, "实例 %d 安装 KernelSU Manager 失败：%s", i, tail(res.Out, 300))
+		return errs.Newf(errs.LaunchFailed, "实例 %d 安装 KernelSU Manager 失败：%s", i, contract.Tail(res.Out, 300))
 	}
 
 	// Install meta-overlayfs metamodule (takes effect after cold reboot).
 	if res := sh(fmt.Sprintf("su 0 /data/adb/ksud module install %s/meta-overlayfs.zip", kernelSUGuestTmpDir), kernelSUCmdTimeout); res.Code != 0 {
-		return errs.Newf(errs.LaunchFailed, "实例 %d 安装 meta-overlayfs 失败：%s", i, tail(res.Out, 300))
+		return errs.Newf(errs.LaunchFailed, "实例 %d 安装 meta-overlayfs 失败：%s", i, contract.Tail(res.Out, 300))
 	}
 
 	_ = sh("su 0 sync", 0)
@@ -838,7 +839,7 @@ func (s Service) RunKernelSUGuestStatus(ctx context.Context, i int) (string, []K
 
 	lRes := sh("su 0 /data/adb/ksud module list", kernelSUCmdTimeout)
 	if lRes.Code != 0 {
-		return version, nil, errs.Newf(errs.LaunchFailed, "实例 %d 读取 KernelSU 模块列表失败：%s", i, tail(lRes.Out, 300))
+		return version, nil, errs.Newf(errs.LaunchFailed, "实例 %d 读取 KernelSU 模块列表失败：%s", i, contract.Tail(lRes.Out, 300))
 	}
 	mods, err := ParseModuleList(lRes.Out)
 	if err != nil {
@@ -870,7 +871,7 @@ func (s Service) runKernelSUKernelProbe(ctx context.Context, i int) (string, err
 	res := s.Shell(ctx, i, "su 0 /data/adb/ksud debug info", kernelSUCmdTimeout)
 	ver, ok := ProbeVersion(res.Out)
 	if res.Code != 0 || !ok {
-		return "", errs.Newf(errs.NotReady, "实例 %d 未检测到兼容的 KernelSU 内核模块：%s", i, tail(res.Out, 300))
+		return "", errs.Newf(errs.NotReady, "实例 %d 未检测到兼容的 KernelSU 内核模块：%s", i, contract.Tail(res.Out, 300))
 	}
 	return ver, nil
 }
@@ -883,7 +884,7 @@ func (s Service) RunKernelSUGuestPurge(ctx context.Context, i int, metaOnly bool
 	}
 	res := s.Su(ctx, i, script+"sync\n", kernelSUCmdTimeout)
 	if res.Code != 0 {
-		return false, errs.Newf(errs.LaunchFailed, "清理 KernelSU 客体数据失败：%s", tail(res.Out, 200))
+		return false, errs.Newf(errs.LaunchFailed, "清理 KernelSU 客体数据失败：%s", contract.Tail(res.Out, 200))
 	}
 	retained := slices.Contains(strings.Fields(res.Out), "meta-overlayfs-retained")
 	if metaOnly {
@@ -893,7 +894,7 @@ func (s Service) RunKernelSUGuestPurge(ctx context.Context, i int, metaOnly bool
 	if apk.Code != 0 {
 		left := s.Shell(ctx, i, "su 0 pm path "+kernelSUAppPackage, kernelSUCmdTimeout)
 		if left.Code == 0 || strings.Contains(left.Out, "package:") {
-			return retained, errs.Newf(errs.LaunchFailed, "卸载 KernelSU Manager 失败：%s", tail(apk.Out, 200))
+			return retained, errs.Newf(errs.LaunchFailed, "卸载 KernelSU Manager 失败：%s", contract.Tail(apk.Out, 200))
 		}
 	}
 	return retained, nil
@@ -1136,17 +1137,17 @@ func (s Service) RunKernelSUGuestModuleInstall(ctx context.Context, i int, local
 	serial := s.Root.Ports().Serial(i)
 	sh := func(cmd string, timeout time.Duration) adb.Result { return s.Shell(ctx, i, cmd, timeout) }
 	if res := sh("su 0 mkdir -p "+kernelSUGuestTmpDir, 0); res.Code != 0 {
-		return errs.Newf(errs.LaunchFailed, "实例 %d 里建不了 %s：%s", i, kernelSUGuestTmpDir, tail(res.Out, 300))
+		return errs.Newf(errs.LaunchFailed, "实例 %d 里建不了 %s：%s", i, kernelSUGuestTmpDir, contract.Tail(res.Out, 300))
 	}
 	remote := kernelSUGuestTmpDir + "/module.zip"
 	defer sh("su 0 rm -f "+remote, 0)
 
 	if res := s.ADB.Run(ctx, adb.RunOptions{Serial: serial, Timeout: kernelSUPushTimeout, Reregister: true},
 		"push", localZip, remote); res.Code != 0 {
-		return errs.Newf(errs.LaunchFailed, "实例 %d 推送模块 %s 失败：%s", i, filepath.Base(localZip), tail(res.Out, 300))
+		return errs.Newf(errs.LaunchFailed, "实例 %d 推送模块 %s 失败：%s", i, filepath.Base(localZip), contract.Tail(res.Out, 300))
 	}
 	if res := sh("su 0 /data/adb/ksud module install "+remote, kernelSUCmdTimeout); res.Code != 0 {
-		return errs.Newf(errs.LaunchFailed, "实例 %d 安装模块 %s 失败：%s", i, filepath.Base(localZip), tail(res.Out, 300))
+		return errs.Newf(errs.LaunchFailed, "实例 %d 安装模块 %s 失败：%s", i, filepath.Base(localZip), contract.Tail(res.Out, 300))
 	}
 	_ = sh("su 0 sync", 0)
 	return nil
@@ -1155,7 +1156,7 @@ func (s Service) RunKernelSUGuestModuleInstall(ctx context.Context, i int, local
 func (s Service) RunKernelSUGuestModuleRemove(ctx context.Context, i int, id string) error {
 	sh := func(cmd string, timeout time.Duration) adb.Result { return s.Shell(ctx, i, cmd, timeout) }
 	if res := sh("su 0 /data/adb/ksud module uninstall "+id, kernelSUCmdTimeout); res.Code != 0 {
-		return errs.Newf(errs.LaunchFailed, "实例 %d 卸载模块 %s 失败：%s", i, id, tail(res.Out, 300))
+		return errs.Newf(errs.LaunchFailed, "实例 %d 卸载模块 %s 失败：%s", i, id, contract.Tail(res.Out, 300))
 	}
 	_ = sh("su 0 sync", 0)
 	return nil
@@ -1170,7 +1171,7 @@ func ParseModuleList(raw string) ([]KernelSUModule, error) {
 	start := strings.IndexByte(s, '[')
 	end := strings.LastIndexByte(s, ']')
 	if start < 0 || end < start {
-		return nil, fmt.Errorf("未找到 JSON 模块列表: %s", tail(s, 200))
+		return nil, fmt.Errorf("未找到 JSON 模块列表: %s", contract.Tail(s, 200))
 	}
 	var items []rawKSUModule
 	if err := json.Unmarshal([]byte(s[start:end+1]), &items); err != nil {

@@ -107,13 +107,13 @@ func (s *Service) LogHGDownloads(i int, res adb.Result) {
 	switch {
 	case res.Code != 0 || !known:
 		s.log().Debugf("ModAVD 实例 %d 关机前查不了游戏是不是在下载: %s", i,
-			orText(tail(strings.Join(strings.Fields(res.Out), " "), 200), fmt.Sprintf("退出码 %d", res.Code)))
+			contract.OrText(contract.Tail(strings.Join(strings.Fields(res.Out), " "), 200), fmt.Sprintf("退出码 %d", res.Code)))
 	case len(running) == 0:
 		s.log().Debugf("ModAVD 实例 %d 关机时没有游戏在下载（没有 %s 在跑）", i, HGDownloadService)
 	default:
 		for _, d := range running {
 			s.log().Infof("ModAVD 实例 %d 关机时 %s 在跑：已启动 %v，前台服务 %v，绑定 %d 个；%s", i, d.Component,
-				d.StartRequested, d.Foreground, d.Bindings, orText(strings.Join(d.Details, " | "), "记录里没有别的字段"))
+				d.StartRequested, d.Foreground, d.Bindings, contract.OrText(strings.Join(d.Details, " | "), "记录里没有别的字段"))
 			if d.StartRequested || d.Foreground {
 				s.log().Warnf("ModAVD 实例 %d 关机时 %s 正在下载（%s 在跑），这次下载会被打断", i, d.Package, HGDownloadService)
 			}
@@ -127,7 +127,7 @@ var serviceRecordLine = regexp.MustCompile(`^\s*\*\s*(?:(Pending|Restarting|Dest
 func ParseHGDownloads(out string) (running []HGDownload, known bool) {
 	section := ""
 	current := -1
-	for _, line := range outputLines(out) {
+	for _, line := range contract.OutputLines(out) {
 		trimmed := strings.TrimSpace(line)
 		lower := strings.ToLower(trimmed)
 		switch {
@@ -196,7 +196,7 @@ func CutRunes(s string, n int) string {
 // SaveShutdownKernelLog writes the bounded guest kernel log to logs/mas_<i>-<now>-kernel.txt.
 func (s *Service) SaveShutdownKernelLog(i int, res adb.Result, now time.Time) (string, error) {
 	if res.Code != 0 || strings.TrimSpace(res.Out) == "" {
-		return "", fmt.Errorf("logcat -b kernel -d: %s", orText(tail(res.Out, 200), fmt.Sprintf("退出码 %d", res.Code)))
+		return "", fmt.Errorf("logcat -b kernel -d: %s", contract.OrText(contract.Tail(res.Out, 200), fmt.Sprintf("退出码 %d", res.Code)))
 	}
 	b := ShutdownKernelLogContent(i, res.Out, now, ShutdownKernelLogMax)
 	dir := s.Root.LogsDir()

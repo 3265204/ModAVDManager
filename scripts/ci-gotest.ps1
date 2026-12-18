@@ -1,4 +1,4 @@
-﻿#Requires -Version 7
+#Requires -Version 7
 <#
 .SYNOPSIS
   Runs `go test -json` for CI, reruns failed tests once, and writes a timing summary.

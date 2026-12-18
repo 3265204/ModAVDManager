@@ -37,7 +37,7 @@ func (s Service) BackupRefPath(i int) string {
 func (s Service) ParkMarker(i int) error {
 	active, parked := s.bridgeMarker(i), s.ParkedPath(i)
 	if _, err := os.Lstat(active); err != nil {
-		if errors.Is(err, fs.ErrNotExist) && regularFile(parked) {
+		if errors.Is(err, fs.ErrNotExist) && contract.RegularFile(parked) {
 			return nil
 		}
 		return err
@@ -86,7 +86,7 @@ func (s Service) ArchiveOverlays(ctx context.Context, i int) (string, error) {
 		}
 		defer unlock()
 	}
-	if err := ctxErr(ctx); err != nil {
+	if err := contract.CtxErr(ctx); err != nil {
 		return "", err
 	}
 	if running, err := s.BridgeFindQemu(i); err != nil {

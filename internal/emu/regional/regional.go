@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"modavd/internal/adb"
+	"modavd/internal/emu/contract"
 	"modavd/internal/errs"
 	"modavd/internal/guest"
 	"modavd/internal/jsonord"
@@ -26,7 +27,7 @@ import (
 // KeepGuestTimeZoneEnv tells the emulator not to overwrite Android's time zone at boot.
 const KeepGuestTimeZoneEnv = "MODAVD_KEEP_GUEST_TIMEZONE"
 
-const statusAdbTimeout = 10 * time.Second
+const statusAdbTimeout = contract.StatusAdbTimeout
 
 // Config contains choices and the last language request, never live guest observations.
 type Config struct {
@@ -89,7 +90,7 @@ func PropertyValue(v string) string {
 // ParseGuest reads the labeled language=/time_zone= property output from a guest.
 func ParseGuest(out string) (*Guest, string) {
 	values := map[string]string{}
-	for _, line := range outputLines(out) {
+	for _, line := range contract.OutputLines(out) {
 		if key, value, ok := strings.Cut(strings.TrimSpace(line), "="); ok {
 			values[key] = PropertyValue(value)
 		}
@@ -341,10 +342,10 @@ func (s *Service) RunCommand(ctx context.Context, i int, request *reg.LocaleRequ
 	}
 	result := s.Su(ctx, i, command, 0)
 	if result.Code != 0 {
-		return nil, fmt.Errorf("客体语言接口失败: %s", tail(result.Out, 400))
+		return nil, fmt.Errorf("客体语言接口失败: %s", contract.Tail(result.Out, 400))
 	}
 	values := map[string]string{}
-	for _, line := range outputLines(result.Out) {
+	for _, line := range contract.OutputLines(result.Out) {
 		if key, value, ok := strings.Cut(strings.TrimSpace(line), "="); ok {
 			values[key] = PropertyValue(value)
 		}
@@ -414,32 +415,10 @@ func (s *Service) Read(ctx context.Context, i int) (*Result, error) {
 		res := s.Shell(ctx, i, `echo "language=$(getprop persist.sys.locale "$(getprop ro.product.locale)")"; `+
 			`echo "time_zone=$(getprop persist.sys.timezone)"`, statusAdbTimeout)
 		if res.Code != 0 {
-			result.GuestError = "客体语言/时区读取失败: " + tail(res.Out, 400)
+			result.GuestError = "客体语言/时区读取失败: " + contract.Tail(res.Out, 400)
 		} else {
 			result.Guest, result.GuestError = ParseGuest(res.Out)
 		}
 	}
 	return result, nil
-}
-
-func outputLines(s string) []string {
-	s = strings.ReplaceAll(s, "\r\n", "\n")
-	s = strings.ReplaceAll(s, "\r", "\n")
-	s = strings.TrimSuffix(s, "\n")
-	if s == "" {
-		return nil
-	}
-	return strings.Split(s, "\n")
-}
-
-func tail(s string, n int) string {
-	s = strings.TrimSpace(s)
-	if len(s) <= n {
-		return s
-	}
-	cut := len(s) - n
-	for cut < len(s) && (s[cut]&0xC0) == 0x80 {
-		cut++
-	}
-	return s[cut:]
 }

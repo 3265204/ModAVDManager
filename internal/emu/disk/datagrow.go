@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"modavd/internal/emu/contract"
 	"regexp"
 	"strconv"
 	"strings"
@@ -80,7 +81,7 @@ func (s *Service) GrowData(ctx context.Context, i int) (DataSize, bool, bool) {
 	res := s.Su(ctx, i, probe, 0)
 	before, ok := ParseDataSize(res.Out)
 	if !ok || (next && res.Code != 0) {
-		s.log().Warnf("实例 %d 读不到数据盘大小，没检查要不要扩: %s", i, orText(tail(res.Out, 200), fmt.Sprintf("退出码 %d", res.Code)))
+		s.log().Warnf("实例 %d 读不到数据盘大小，没检查要不要扩: %s", i, contract.OrText(contract.Tail(res.Out, 200), fmt.Sprintf("退出码 %d", res.Code)))
 		return DataSize{}, false, false
 	}
 	var previous *DataGrowth
@@ -126,7 +127,7 @@ func (s *Service) GrowData(ctx context.Context, i int) (DataSize, bool, bool) {
 	after, ok := ParseDataSize(check.Out)
 	if !ok || (next && (check.Code != 0 || after.Dev != before.Dev || after.Device != before.Device || after.FSSize < before.FSSize)) {
 		record(GuestPending, DataSize{})
-		s.log().Warnf("实例 %d 扩完读不到数据盘大小（resize2fs 退出码 %d）: %s", i, grow.Code, tail(grow.Out, 300))
+		s.log().Warnf("实例 %d 扩完读不到数据盘大小（resize2fs 退出码 %d）: %s", i, grow.Code, contract.Tail(grow.Out, 300))
 		return DataSize{}, false, false
 	}
 	if next {
@@ -143,7 +144,7 @@ func (s *Service) GrowData(ctx context.Context, i int) (DataSize, bool, bool) {
 		return after, true, true
 	}
 	s.log().Warnf("实例 %d 数据盘没扩满（磁盘 %s，文件系统 %s，原来 %s；resize2fs 退出码 %d）: %s", i, GiB(after.Device),
-		GiB(after.FSSize), GiB(before.FSSize), grow.Code, tail(grow.Out, 300))
+		GiB(after.FSSize), GiB(before.FSSize), grow.Code, contract.Tail(grow.Out, 300))
 	return after, true, true
 }
 

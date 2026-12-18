@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"modavd/internal/emu/contract"
 	"path"
 	"slices"
 	"sort"
@@ -134,7 +135,7 @@ func copyAPKs(ctx context.Context, src, dst importDevice, pkg string, files []st
 		return err
 	}
 	if strings.TrimSpace(out) != "Success" {
-		return fmt.Errorf("pm install: %s", tail(out, 400))
+		return fmt.Errorf("pm install: %s", contract.Tail(out, 400))
 	}
 	return nil
 }
@@ -549,7 +550,7 @@ func (m *Service) importEach(ctx context.Context, src, dst importDevice, games [
 			}
 		}
 		r, err := importGameFunc(ctx, src, dst, g, progress)
-		if e := ctxErr(ctx); e != nil {
+		if e := contract.CtxErr(ctx); e != nil {
 			return results, e
 		}
 		if err != nil {

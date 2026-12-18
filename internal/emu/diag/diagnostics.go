@@ -4,6 +4,7 @@ package diag
 import (
 	"context"
 	"fmt"
+	"modavd/internal/emu/contract"
 	"sync"
 	"time"
 
@@ -217,7 +218,7 @@ func (s *Service) ApplyDiagnosticGuestRuntime(ctx context.Context, i int) (bool,
 	}
 	res := s.Su(ctx, i, script, 10*time.Second)
 	if res.Code != 0 {
-		return true, fmt.Errorf("调整客体日志缓冲区失败，退出码 %d: %s", res.Code, tail(res.Out, 400))
+		return true, fmt.Errorf("调整客体日志缓冲区失败，退出码 %d: %s", res.Code, contract.Tail(res.Out, 400))
 	}
 	return true, nil
 }

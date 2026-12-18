@@ -84,17 +84,7 @@ func ParseHashes(targets []string, out string) map[string]string {
 }
 
 // IsDigest: s is 64 lowercase hex digits.
-func IsDigest(s string) bool {
-	if len(s) != 64 {
-		return false
-	}
-	for _, c := range s {
-		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
-			return false
-		}
-	}
-	return true
-}
+func IsDigest(s string) bool { return contract.IsSHA256Hex(s) }
 
 func PayloadID(hashes map[string]string) string {
 	h := sha256.New()

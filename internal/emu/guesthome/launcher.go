@@ -12,7 +12,6 @@ import (
 	"modavd/internal/jsonord"
 	"modavd/internal/logx"
 	"modavd/internal/root"
-	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -44,11 +43,6 @@ func (s Service) logReport(r report) {
 	} else {
 		s.Log.Infof("%s", r.msg)
 	}
-}
-
-func regularFile(path string) bool {
-	st, err := os.Stat(path)
-	return err == nil && st.Mode().IsRegular()
 }
 
 // The list-only HOME launcher shipped in <root>\components is a small MIT-licensed Android app. It shows every
@@ -118,7 +112,7 @@ func (m Service) showListHome(i int, g IO) {
 func (m Service) Install(ctx context.Context, i int, k engine.Kind, rooted bool) string {
 	stock := stockPackage(k)
 	g := m.GuestAt(ctx, i)
-	if !regularFile(m.Root.LauncherAPK()) || !m.installListAPK(i, g) || !m.setListHome(i, g) {
+	if !contract.RegularFile(m.Root.LauncherAPK()) || !m.installListAPK(i, g) || !m.setListHome(i, g) {
 		return "pixel"
 	}
 
@@ -215,7 +209,7 @@ func (m Service) migrateListHome(i int, g IO, previous, pending string) bool {
 // ensureListLauncher only migrates an initialized instance on a fresh launch. The previous start may have
 // been interrupted while the emulator kept running, so even setupOwed can have a user app in front.
 func (m Service) EnsureClassic(i int, launched bool, g IO) {
-	if !launched || !regularFile(m.Root.LauncherAPK()) {
+	if !launched || !contract.RegularFile(m.Root.LauncherAPK()) {
 		return
 	}
 	meta := m.Root.InstanceMeta(i)
@@ -274,7 +268,7 @@ func (m Service) EnsureNext(ctx context.Context, inst *avd.Instance, launched, r
 	previous, _ := meta.Get("launcher").Str()
 	switch previous {
 	case Package:
-		if code, _ := meta.Get("launcherVersionCode").Int(); regularFile(m.Root.LauncherAPK()) && code < root.LauncherVersionCode {
+		if code, _ := meta.Get("launcherVersionCode").Int(); contract.RegularFile(m.Root.LauncherAPK()) && code < root.LauncherVersionCode {
 			if m.updateListLauncher(i, g) {
 				m.recordNextLauncher(i)
 			}
@@ -289,7 +283,7 @@ func (m Service) EnsureNext(ctx context.Context, inst *avd.Instance, launched, r
 		if (previous == "" || previous == "pixel") && !isDefaultHome(g, stockPackage(inst.Engine)) {
 			return
 		}
-		if !regularFile(m.Root.LauncherAPK()) || !m.installListAPK(i, g) || !m.setListHome(i, g) {
+		if !contract.RegularFile(m.Root.LauncherAPK()) || !m.installListAPK(i, g) || !m.setListHome(i, g) {
 			return
 		}
 		if rooted {

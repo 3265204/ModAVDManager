@@ -220,6 +220,8 @@ func (s *Service) MarkLock(i int) (l *host.FileLock, ok bool) {
 	}
 }
 
+var spawnOverlayOrphan = host.StartOrphan
+
 // DefaultSpawn starts `<exe> __bootoverlay <root> <i> <start pid> <start created> <round>`, detached.
 func (s *Service) DefaultSpawn(i int, round string) (host.Process, error) {
 	exe, err := os.Executable()
@@ -234,7 +236,7 @@ func (s *Service) DefaultSpawn(i int, round string) (host.Process, error) {
 	if s.RotateLog != nil {
 		s.RotateLog(logPath, LogMaxBytes)
 	}
-	return host.StartOrphan(exe, []string{BootOverlayArg, s.Root.Dir, strconv.Itoa(i), strconv.FormatUint(uint64(me.PID), 10),
+	return spawnOverlayOrphan(exe, []string{BootOverlayArg, s.Root.Dir, strconv.Itoa(i), strconv.FormatUint(uint64(me.PID), 10),
 		strconv.FormatUint(me.Created, 10), round}, host.StartOptions{OutputPath: logPath})
 }
 
@@ -1040,7 +1042,7 @@ func (om *Machine) Next(in In) Out {
 		om.releasedAt, om.releasedStep = in.Now, in.Setup.Unfinished
 		out.Release, out.Note, out.Percent, out.Stage = true, in.Setup.Unfinished, 1, in.Setup.Unfinished
 	case !(in.Booted && in.Setup.Ready) && in.Now.Sub(om.started) >= HardCap():
-		step := orText(om.lastStage, contract.ReadyStepBoot)
+		step := contract.OrText(om.lastStage, contract.ReadyStepBoot)
 		om.releasedAt, om.releasedStep = in.Now, step
 		out.Release, out.Note, out.Percent, out.Stage = true, step, 1, step
 	case in.Booted && in.Setup.Ready:
@@ -1119,11 +1121,4 @@ func Title(stage string) string {
 // Note is the translated cap-expiry notice naming step.
 func Note(step string) string {
 	return i18n.T(fmt.Sprintf("「%s」还没做完，先放你进去，它会接着做", contract.ReadyStepText(step)))
-}
-
-func orText(s, def string) string {
-	if s == "" {
-		return def
-	}
-	return s
 }

@@ -53,7 +53,7 @@ func (s Service) RecoverGuest(ctx context.Context, i int, res RecoveryResult, ru
 		}
 		return s.RecoverFromStock(ctx, i, &res)
 	}
-	if !pending && !regularFile(s.bridgeMarker(i)) {
+	if !pending && !contract.RegularFile(s.bridgeMarker(i)) {
 		res.ExitCode = 0
 		res.Message = "没有待恢复的应用安装器部署"
 		return &res, nil
@@ -156,7 +156,7 @@ func (s Service) RunRecovery(ctx context.Context, i int, action, bootID string) 
 		s.Log.Warnf("实例 %d 恢复应用安装器失败: %s", i, resultDetail(reply))
 		return ErrUnsafe
 	}
-	for _, line := range outputLines(reply.Out) {
+	for _, line := range contract.OutputLines(reply.Out) {
 		if strings.TrimSpace(line) == "PROTECTION cleanup-unverified" {
 			s.Log.Warnf("实例 %d 无法确认 InstallerX 的防停用覆盖已移除", i)
 			break

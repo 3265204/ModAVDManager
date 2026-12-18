@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"modavd/internal/emu/contract"
 	"os"
 	"path/filepath"
 	"strings"
@@ -167,7 +168,7 @@ func (s *Service) ensurePrefetchTool(ctx context.Context, i int, local string, b
 		return false
 	}
 	if r := s.Shell(ctx, i, "chmod 755 "+guestPrefetchTool+".new && mv -f "+guestPrefetchTool+".new "+guestPrefetchTool, 0); r.Code != 0 {
-		s.log().Warnf("实例 %d 启动预读: 换不了客体程序: %s", i, orText(tail(r.Out, 200), fmt.Sprintf("退出码 %d", r.Code)))
+		s.log().Warnf("实例 %d 启动预读: 换不了客体程序: %s", i, contract.OrText(contract.Tail(r.Out, 200), fmt.Sprintf("退出码 %d", r.Code)))
 		return false
 	}
 	return true
@@ -178,10 +179,10 @@ func (s *Service) ensurePrefetchTool(ctx context.Context, i int, local string, b
 func launchPrefetchReport(i int, started, status string) (warn bool, msg string) {
 	lines := parseStatusLines(status)
 	if lines["watchers"] == "" {
-		return true, fmt.Sprintf("实例 %d 启动预读没起来: %s", i, tail(strings.TrimSpace(started)+" / "+status, 300))
+		return true, fmt.Sprintf("实例 %d 启动预读没起来: %s", i, contract.Tail(strings.TrimSpace(started)+" / "+status, 300))
 	}
 	var manifests []string
-	for _, line := range outputLines(status) {
+	for _, line := range contract.OutputLines(status) {
 		pkg, state, ok := strings.Cut(line, ":")
 		state = strings.TrimSpace(state)
 		if !ok || pkg == "watchers" || pkg == "boot" || state == "" {
@@ -250,46 +251,17 @@ func sumOf(out string) string {
 	return f[0]
 }
 
-func outputLines(s string) []string {
-	s = strings.ReplaceAll(s, "\r\n", "\n")
-	s = strings.ReplaceAll(s, "\r", "\n")
-	s = strings.TrimSuffix(s, "\n")
-	if s == "" {
-		return nil
-	}
-	return strings.Split(s, "\n")
-}
-
 func parseStatusLines(out string) map[string]string {
 	lines := map[string]string{}
-	for _, line := range outputLines(out) {
+	for _, line := range contract.OutputLines(out) {
 		key, value, _ := strings.Cut(line, ":")
 		lines[key] = strings.TrimSpace(value)
 	}
 	return lines
 }
 
-func tail(s string, n int) string {
-	s = strings.TrimSpace(s)
-	if len(s) <= n {
-		return s
-	}
-	cut := len(s) - n
-	for cut < len(s) && (s[cut]&0xC0) == 0x80 {
-		cut++
-	}
-	return s[cut:]
-}
-
-func orText(s, def string) string {
-	if s == "" {
-		return def
-	}
-	return s
-}
-
 func validAppPackage(s string) bool {
-	if s == "" || len(s) > 256 {
+	if s == "" || len(s) > 255 {
 		return false
 	}
 	segs := strings.Split(s, ".")

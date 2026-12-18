@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"modavd/internal/emu/contract"
 	"os/exec"
 	"path"
 	"slices"
@@ -175,7 +176,7 @@ func (d importDevice) prepareImportDir(ctx context.Context, cmd string) (string,
 		}
 		select {
 		case <-ctx.Done():
-			return "", ctxErr(ctx)
+			return "", contract.CtxErr(ctx)
 		case <-time.After(250 * time.Millisecond):
 		}
 	}
@@ -267,7 +268,7 @@ func removeStaleImportDirs(ctx context.Context, d importDevice, parents []string
 	for _, parent := range parents {
 		p := importQuote(parent)
 		_, err := d.shell(ctx, importUnstage+"\nst=0\nif [ -d "+p+" ] && [ ! -L "+p+" ]; then\n for s in "+p+"/.modavd-import.????????; do\n  if [ -d \"$s\" ] && [ ! -L \"$s\" ]; then unstage \"$s\" "+p+" || st=1; fi\n done\nfi\nexit $st")
-		if e := ctxErr(ctx); e != nil {
+		if e := contract.CtxErr(ctx); e != nil {
 			return e
 		}
 		if err != nil {
