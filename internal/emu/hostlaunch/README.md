@@ -5,3 +5,6 @@
 **边界：** 不决定启动轮次；CPU 调度策略独立在 hostsched。
 
 **验证：** 本包测试从 [cst_test.go](cst_test.go) 开始。 在仓库根目录运行 `go test ./internal/emu/hostlaunch`；Windows 专属测试需在 Windows 运行。
+
+
+进程环境见 environment.go：由私有 ADB 环境、引擎自身数据目录、宿主图形设置和每次启动的额外选项组合。KeymapEnv 负责把窗口回调绑定到实例，不决定是否应该启用按键映射。

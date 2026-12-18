@@ -4,6 +4,7 @@ package emu
 
 import (
 	"context"
+	"modavd/internal/emu/hostlaunch"
 	"modavd/internal/emu/windowproc"
 	"os"
 	"path/filepath"
@@ -254,7 +255,7 @@ func TestWindowedBootStartsWindowProgram(t *testing.T) {
 	if !gotOpts.NoErrorDialogs {
 		t.Error("the window program was started without NoErrorDialogs")
 	}
-	local, tmp := nextEngineEnvDirs(m.Root)
+	local, tmp := hostlaunch.NextRuntimeDirs(m.Root)
 	for key, want := range map[string]string{
 		"LOCALAPPDATA": local, "ANDROID_TMP": tmp, "ANDROID_ADB_SERVER_PORT": "20391",
 	} {

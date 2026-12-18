@@ -1,22 +1,21 @@
-package emu
+package hostlaunch
 
 import (
 	"fmt"
-
-	"modavd/internal/emu/hostlaunch"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 
+	"modavd/internal/emu/regional"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/root"
 	"modavd/internal/theme"
 )
 
-// emulatorEnv is the private adb environment plus the emulator-only variables (AUTO-MAS launch_emulator):
+// Environment is the private adb environment plus the emulator-only variables (AUTO-MAS launch_emulator):
 //   - the host GPU driver's shader cache in <root>\shader-cache, apart from the user's other programs, so it can be
 //     wiped by us (launcher -ShaderCache);
 //   - ANDROID_EMU_VK_HIDE_REBAR=1: the host's "device local + host visible" memory type (NVIDIA ReBAR) is reported to
@@ -32,19 +31,19 @@ import (
 //
 // The new engine also gets its per-root LOCALAPPDATA and ANDROID_TMP (see the branch below); the classic engine gets
 // neither, so its environment is exactly what it was.
-func (m *Manager) emulatorEnv(k engine.Kind, i int, shaderCache string, extra ...string) ([]string, error) {
-	env := slices.DeleteFunc(m.ADB.Env(), func(kv string) bool {
+func Environment(r *root.Root, base []string, k engine.Kind, i int, shaderCache string, extra ...string) ([]string, error) {
+	env := slices.DeleteFunc(slices.Clone(base), func(kv string) bool {
 		key, _, _ := strings.Cut(kv, "=")
-		return strings.EqualFold(key, KeepGuestTimeZoneEnv) || strings.HasPrefix(strings.ToUpper(key), "MODAVD_KEYMAP_")
+		return strings.EqualFold(key, regional.KeepGuestTimeZoneEnv) || strings.HasPrefix(strings.ToUpper(key), "MODAVD_KEYMAP_")
 	})
-	env = append(env, hostlaunch.GPUEnv(shaderCache)...)
+	env = append(env, GPUEnv(shaderCache)...)
 	// Both the GUI and CLI handle the callback, even when --root points at
 	// another installation which has an older CLI or no CLI of its own.
 	exe, _ := os.Executable()
 	// The title bar's theme is the manager's saved one, the same whoever starts the instance (the manager, the CLI,
 	// AUTO-MAS through the CLI); it is read when the emulator starts (ModAVD/ModAVD#386).
 	env = append(env, "MODAVD_CLI="+exe,
-		root.EnvRoot+"="+m.Root.Dir, "MODAVD_INSTANCE_INDEX="+strconv.Itoa(i), theme.Env())
+		root.EnvRoot+"="+r.Dir, "MODAVD_INSTANCE_INDEX="+strconv.Itoa(i), theme.Env())
 	if k != engine.Next {
 		// The classic engine's environment is unchanged.
 		return append(env, extra...), nil
@@ -52,7 +51,7 @@ func (m *Manager) emulatorEnv(k engine.Kind, i int, shaderCache string, extra ..
 	// The new engine wipes the shared discovery directory of other instances when
 	// it exits, so each root gets its own LOCALAPPDATA; its launcher also checks
 	// that ANDROID_TMP belongs to the current user. TEMP and TMP stay as they are.
-	local, tmp := nextEngineEnvDirs(m.Root)
+	local, tmp := NextRuntimeDirs(r)
 	for _, dir := range []string{local, tmp} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return nil, errs.Wrap(errs.Internal, err, fmt.Sprintf("建新引擎的进程目录 %s 失败: %v", dir, err))
@@ -74,11 +73,11 @@ func (m *Manager) emulatorEnv(k engine.Kind, i int, shaderCache string, extra ..
 // nextKeyLabel is the ASCII user and host name the new engine puts after the adb public key (see emulatorEnv).
 const nextKeyLabel = "modavd"
 
-// nextEngineEnvDirs are the per-root process directories of the new engine
+// NextRuntimeDirs are the per-root process directories of the new engine
 // (ENGINE-DESIGN §2.6, names for the maintainer to confirm): LOCALAPPDATA is
 // private to the root, ANDROID_TMP is a directory the current user owns. All
 // new-engine instances of one root share them.
-func nextEngineEnvDirs(r *root.Root) (localAppData, androidTmp string) {
+func NextRuntimeDirs(r *root.Root) (localAppData, androidTmp string) {
 	spec, _ := engine.For(engine.Next)
 	return filepath.Join(r.Dir, spec.LocalAppDataRel), filepath.Join(r.Dir, spec.AndroidTmpRel)
 }

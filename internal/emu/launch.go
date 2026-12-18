@@ -527,3 +527,7 @@ func (m *Manager) otherRootInstance(plan root.PortPlan, i int) (host.Process, st
 		return discoveryDirFor(m.Root, kind)
 	})
 }
+
+func (m *Manager) emulatorEnv(k engine.Kind, i int, shaderCache string, extra ...string) ([]string, error) {
+	return hostlaunch.Environment(m.Root, m.ADB.Env(), k, i, shaderCache, extra...)
+}
