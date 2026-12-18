@@ -119,36 +119,6 @@ func TestSetupMarkerFile(t *testing.T) {
 	}
 }
 
-// TestQemuAfterSetup: a process the scan no longer finds is gone only when its own PID + creation time check says so
-// (a failed snapshot is no exit).
-func TestQemuAfterSetup(t *testing.T) {
-	self, ok := win.FindProcess(uint32(os.Getpid()))
-	if !ok || self.Created == 0 {
-		t.Fatal("cannot read our own process")
-	}
-	other := win.Process{PID: 99, Created: 1}
-	if p, gone := qemuAfterSetup(other, self, true); !gone || p != other {
-		t.Errorf("different process: %+v %v", p, gone)
-	}
-	if p, gone := qemuAfterSetup(win.Process{}, self, true); gone || p != self {
-		t.Errorf("first identified by the later scan: %+v %v", p, gone)
-	}
-	if p, gone := qemuAfterSetup(self, win.Process{}, false); gone || p != self {
-		t.Errorf("snapshot missed a live one: %+v %v", p, gone)
-	}
-	reused := self
-	reused.Created++ // our PID with another creation time: that process has exited
-	if p, gone := qemuAfterSetup(reused, self, true); !gone || p != reused {
-		t.Errorf("reused PID: %+v %v", p, gone)
-	}
-	if p, gone := qemuAfterSetup(reused, win.Process{}, false); !gone || p != reused {
-		t.Errorf("exited: %+v %v", p, gone)
-	}
-	if _, gone := qemuAfterSetup(win.Process{}, win.Process{}, false); !gone {
-		t.Error("no process at all is not gone")
-	}
-}
-
 func TestStartStopsWhenQemuExitsDuringSetup(t *testing.T) {
 	testStartInterrupted(t, false)
 }

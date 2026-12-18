@@ -108,22 +108,6 @@ func (m *Manager) watchBootProcess(ctx context.Context, i int, q host.Process, c
 
 func differentBootProcess(old, now host.Process) bool { return bootwait.DifferentProcess(old, now) }
 
-// A scan can supply a missing identity, but a replacement process cannot
-// finish setup on behalf of the one that booted.
-func qemuAfterSetup(old, now host.Process, found bool) (host.Process, bool) {
-	if found {
-		if differentBootProcess(old, now) {
-			return old, true
-		}
-		if old.Created == 0 {
-			return now, false
-		}
-	}
-	return old, !old.Alive()
-}
-
-// errAdoptedGone is the cause of waitBoot's error when the qemu it adopted exited before Android was up.
-
 // qemuScan, when a test sets it, replaces the process scan behind List, Info, StopTargets and qemuOf (not findQemu), so
 // a test sees exactly the qemu processes it wants. nil: the real scan of the Manager's root. The real scan does not
 // take another root's mas_<i> for the test root's (adb.QemuBelongsTo: the runtime file in

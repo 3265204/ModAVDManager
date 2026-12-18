@@ -778,77 +778,74 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	res.LogcatFile = ab.LogcatFile
 	res.HostIME = ab.HostIME
 
-	// The setup ran on adb alone, whose failures are only warnings: qemu may have gone meanwhile (a stop, which does
-	// not wait for a start; a host GPU driver reset). Reporting online with the old PID would send the caller on to a
-	// device that is not there; modavd has no watchdog that would correct it later (AUTO-MAS has).
-	now, found, err := m.findQemu(i)
+	// Revalidate this boot before any readiness is published.
+	err = bootsetup.Complete(waitedQemu, bootsetup.Completion{
+		Pending:            ab.SetupPending || ab.LanguagePending,
+		StorageNotRequired: inst.Engine == engine.Next, StorageChecked: ab.SDCardChecked, StorageReady: ab.SDCardReady,
+	}, bootsetup.CompletionEffects{
+		Find: func() (host.Process, bool, error) {
+			now, found, failure := m.findQemu(i)
+			if failure != nil {
+				failure = owed(failure)
+			}
+			return now, found, failure
+		},
+		Gone: func(q host.Process) error {
+			if newStop() {
+				return errBootStopped
+			}
+			if opt.bridgeRecovery && (context.Cause(ctx) == errBootClosing || m.bootWindowClosingFor(i, q)) {
+				return errBootClosing
+			}
+			return exited()
+		},
+		Pinned: func(q host.Process, identifiedNow bool) {
+			qemu = q
+			if identifiedNow {
+				if opt.bridgeRecovery {
+					opt.bridgeBoot.keepCloseEvent(q)
+				}
+				m.watchBootProcess(ctx, i, q, cancelSetup, true)
+			}
+		},
+		RemoveMarker: func() { m.removeSetupMarker(i) },
+		WaitStorage: func() bool {
+			prog.readySDCard()
+			return m.waitSDCard(ctx, i)
+		},
+		CheckStillRunning: setupStopped,
+		StorageUnavailable: func() error {
+			if err := ctxErr(ctx); err != nil {
+				return m.startFailure(ctx, i, owed(err), unknownState)
+			}
+			m.Log.Warnf("实例 %d 开机后 /sdcard 在 %.0f 秒内一直写不进文件；先返回，稍后再写", i, sdcardMountWait.Seconds())
+			return nil
+		},
+		VerifyServices: func() error {
+			if trackedServices != nil && trackedServices.Expect.Proxy {
+				trackedServices.Verified = true
+				if err := m.writeNextServiceBoot(i, *trackedServices); err != nil {
+					return m.startFailure(ctx, i, owed(err), unknownState)
+				}
+			}
+			return nil
+		},
+		PublishReady: func(qemu host.Process) {
+			// A bridge task reports starting between its own boots, never online.
+			opt.bridgeBoot.setUp()
+			prog.ready.Finish()
+			res.SetupPending = ab.SetupPending
+			res.LanguagePending = ab.LanguagePending
+			if bootID != "" {
+				m.writeBootRecord(i, bootRecord{QemuPID: qemu.PID, QemuCreated: qemu.Created, BootID: bootID, NextRootOff: inst.NextPlay() && settings.NextKernelSU == "off"})
+			}
+			if opt.watchQemu == nil && inst.Engine != engine.Next {
+				m.startBootWatch(i, qemu, inst.Engine)
+			}
+		},
+	})
 	if err != nil {
-		return launchedResult(res), owed(err)
-	}
-	qemu, gone := qemuAfterSetup(qemu, now, found)
-	if gone {
-		if newStop() {
-			return launchedResult(res), errBootStopped
-		}
-		if opt.bridgeRecovery && (context.Cause(ctx) == errBootClosing || m.bootWindowClosingFor(i, qemu)) {
-			return launchedResult(res), errBootClosing
-		}
-		return launchedResult(res), exited()
-	}
-	if waitedQemu.PID == 0 || waitedQemu.Created == 0 {
-		if opt.bridgeRecovery {
-			opt.bridgeBoot.keepCloseEvent(qemu)
-		}
-		m.watchBootProcess(ctx, i, qemu, cancelSetup, true)
-	}
-	if !ab.SetupPending && !ab.LanguagePending {
-		m.removeSetupMarker(i)
-	}
-	// Callers write to /sdcard right after start (10-31 measurements): it is not there yet at sys.boot_completed,
-	// takes another 1–3 s to accept a new file after it is mounted, and the zygote restart of the guest library fixes
-	// takes it
-	// away again for about 7 s. The setup's lanes wait for it alongside, after those restarts (afterBoot); a serial
-	// setup leaves it to here.
-	sdcardReady := ab.SDCardReady
-	if inst.Engine == engine.Next {
-		// Not part of the new engine's first setup (ENGINE-DESIGN §3.3b): its
-		// after-boot path does not touch /sdcard, so do not wait for it here.
-		sdcardReady = true
-	} else if !ab.SDCardChecked {
-		prog.readySDCard()
-		sdcardReady = m.waitSDCard(ctx, i)
-	}
-	if stopped := setupStopped(); stopped != nil {
-		return launchedResult(res), stopped
-	}
-	if !sdcardReady {
-		if err := ctxErr(ctx); err != nil {
-			// cancelled in the middle of it: the setup is not done (no record of that, no boot record) and nobody does it now
-			return launchedResult(res), m.startFailure(ctx, i, owed(err), unknownState)
-		}
-		m.Log.Warnf("实例 %d 开机后 /sdcard 在 %.0f 秒内一直写不进文件；先返回，稍后再写", i, sdcardMountWait.Seconds())
-	}
-	if trackedServices != nil && trackedServices.Expect.Proxy {
-		trackedServices.Verified = true
-		if err := m.writeNextServiceBoot(i, *trackedServices); err != nil {
-			return launchedResult(res), m.startFailure(ctx, i, owed(err), unknownState)
-		}
-	}
-	// The setup is done: status reports online from here, and the boot record below lets the boot watch register the
-	// instance with the default adb server. A bridge task says starting first (bridgeboot.go): no online in between.
-	opt.bridgeBoot.setUp()
-	prog.ready.Finish()
-	res.SetupPending = ab.SetupPending
-	res.LanguagePending = ab.LanguagePending
-	// The boot read before the setup, so a guest that rebooted during it is set up again by the watch. Unknown (adb
-	// failed): the old record stays, which at worst makes the watch set this boot up once more.
-	if bootID != "" {
-		m.writeBootRecord(i, bootRecord{QemuPID: qemu.PID, QemuCreated: qemu.Created, BootID: bootID, NextRootOff: inst.NextPlay() && settings.NextKernelSU == "off"})
-	}
-	// The boot watch re-runs a start after a guest-only reboot; the new engine's
-	// first version does not use it (ENGINE-DESIGN §3.3b, to be verified on a device).
-	if opt.watchQemu == nil && inst.Engine != engine.Next {
-		m.startBootWatch(i, qemu, inst.Engine)
+		return launchedResult(res), err
 	}
 	// the setup is recorded as done: the boot screen gives the windows back within a look; not left to chance when this
 	// start is about to return
