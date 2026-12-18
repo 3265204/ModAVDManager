@@ -468,7 +468,7 @@ func (m *Manager) startEmulator(ctx context.Context, i int, plan *launchPlan, ne
 		if err != nil {
 			return host.Process{}, err
 		}
-		env = append(env, keymapLaunchEnv(m.Root, i, attach)...)
+		env = append(env, hostlaunch.KeymapEnv(m.Root, i, attach)...)
 	}
 	exe := launcherExe(m.Root, plan.engine)
 	env, err := m.emulatorEnv(plan.engine, i, cache, env...)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"modavd/internal/emu/windowproc"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -85,7 +86,7 @@ func (m *Manager) saveUserOrientation(i int, qemu host.Process, orientation stri
 // the running engine's boot. An unavailable parent never reaches the older-caller save.
 func (m *Manager) saveNextUserOrientationLocked(ctx context.Context, i int, parent host.Process, orientation, angle string,
 	marker setupMarker, pending bool) error {
-	if parent.PID == 0 || !isWindowProgramName(parent.Name) {
+	if parent.PID == 0 || !windowproc.IsProgramName(parent.Name) {
 		return errs.New(errs.NotReady, "发出旋转请求的进程不是这个实例的窗口程序")
 	}
 	current, running, err := startFindQemu(m, i)
@@ -102,7 +103,7 @@ func (m *Manager) saveNextUserOrientationLocked(ctx context.Context, i int, pare
 	if p.PID != parent.PID || p.Created != parent.Created {
 		return errs.Newf(errs.NotReady, "窗口程序的记录（PID %d）不是发出旋转请求的进程（PID %d）", p.PID, parent.PID)
 	}
-	if !windowRecordNamesBoot(rec, current) {
+	if !windowproc.NamesBoot(rec, current) {
 		return errs.New(errs.NotReady, "窗口程序的记录不属于这次开机")
 	}
 	// A record that names only the launcher: the launcher's PID must still be that

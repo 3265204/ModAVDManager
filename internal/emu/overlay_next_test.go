@@ -5,6 +5,7 @@ package emu
 import (
 	"context"
 	"io"
+	"modavd/internal/emu/windowproc"
 	"os"
 	"path/filepath"
 	"slices"
@@ -51,8 +52,8 @@ func nextOverlayFixture(t *testing.T) (f *overlayFixture, wpProc host.Process, w
 	if err := f.m.writeWindowRecord(f.i, rec); err != nil {
 		t.Fatal(err)
 	}
-	console := f.m.windowConsole(f.i, &f.q)
-	withVar(t, &windowProgramImagePath, func(host.Process) (string, error) { return windowProgramExe(f.m.Root), nil })
+	console := f.m.windowProcess().Console(f.i, &f.q)
+	withVar(t, &windowProgramImagePath, func(host.Process) (string, error) { return windowproc.Exe(f.m.Root), nil })
 	withVar(t, &windowProgramCommandLine, func(host.Process) ([]string, error) {
 		return []string{"@" + root.AvdName(f.i), "-fishtank", strconv.Itoa(console)}, nil
 	})

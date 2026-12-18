@@ -5,6 +5,7 @@ package emu
 import (
 	"context"
 	"encoding/json"
+	"modavd/internal/emu/hostlaunch"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -372,7 +373,7 @@ func TestKeymapWindowEnv(t *testing.T) {
 	m := &Manager{Root: r, ADB: adb.New(r, logx.Nop())}
 	t.Setenv("modavd_keymap_document", "unrelated")
 	t.Setenv("modavd_keymap_managed_context", "unrelated")
-	if got := keymapLaunchEnv(r, 3, false); len(got) != 0 {
+	if got := hostlaunch.KeymapEnv(r, 3, false); len(got) != 0 {
 		t.Fatalf("headless launch has keymap environment: %v", got)
 	}
 	if env := mustEmulatorEnv(t, m, engine.Classic, 3, r.ShaderCacheDir()); slices.ContainsFunc(env, func(kv string) bool {
@@ -380,7 +381,7 @@ func TestKeymapWindowEnv(t *testing.T) {
 	}) {
 		t.Fatalf("emulator inherited a stale keymap")
 	}
-	window := keymapLaunchEnv(r, 3, true)
+	window := hostlaunch.KeymapEnv(r, 3, true)
 	if !root.CurrentPlatform().Windows() {
 		if len(window) != 0 {
 			t.Fatalf("non-Windows launch has keymap environment: %v", window)

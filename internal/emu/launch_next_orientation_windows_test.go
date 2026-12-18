@@ -4,6 +4,7 @@ package emu
 
 import (
 	"context"
+	"modavd/internal/emu/windowproc"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -157,7 +158,7 @@ func TestWindowProgramRotationRejected(t *testing.T) {
 			name: "another instance",
 			edit: func(m *Manager, i int, _ *host.Process, _ *host.Process, _ *windowRecord, f *windowFakes) {
 				f.cmdline = func(host.Process) ([]string, error) {
-					return windowProgramArgs(root.AvdName(i+1), m.Root.Ports().Console(i), 20391), nil
+					return windowproc.Args(root.AvdName(i+1), m.Root.Ports().Console(i), 20391), nil
 				}
 			},
 			want: "命令行",
@@ -166,7 +167,7 @@ func TestWindowProgramRotationRejected(t *testing.T) {
 			name: "another console",
 			edit: func(m *Manager, i int, _ *host.Process, _ *host.Process, _ *windowRecord, f *windowFakes) {
 				f.cmdline = func(host.Process) ([]string, error) {
-					return windowProgramArgs(root.AvdName(i), m.Root.Ports().Console(i)+1, 20391), nil
+					return windowproc.Args(root.AvdName(i), m.Root.Ports().Console(i)+1, 20391), nil
 				}
 			},
 			want: "命令行",

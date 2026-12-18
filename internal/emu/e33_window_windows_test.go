@@ -5,6 +5,7 @@ package emu
 import (
 	"context"
 	"encoding/json"
+	"modavd/internal/emu/windowproc"
 	"os"
 	"path/filepath"
 	"strings"
@@ -81,8 +82,8 @@ func TestE33RootCheckWindowLayouts(t *testing.T) {
 		if it := c.byID["emulator"]; it.OK == nil || !*it.OK {
 			t.Fatalf("classic engine check: %+v", it)
 		}
-		if w := windowrec.Exe(r); w != filepath.Join(legacy, root.WindowProgramName) || windowProgramProblem(r) != nil {
-			t.Fatalf("legacy window selection: %q, %v", w, windowProgramProblem(r))
+		if w := windowrec.Exe(r); w != filepath.Join(legacy, root.WindowProgramName) || windowproc.Problem(r) != nil {
+			t.Fatalf("legacy window selection: %q, %v", w, windowproc.Problem(r))
 		}
 	})
 	t.Run("Next only with standalone window", func(t *testing.T) {
@@ -121,10 +122,10 @@ func TestE33RootCheckWindowLayouts(t *testing.T) {
 			c.res.NextBuildID != "0.50.1" || l.NextBuildID != c.res.NextBuildID {
 			t.Fatalf("pure Next root metadata: check=%+v list=%+v", c.res.RootInfo, l.RootInfo)
 		}
-		if w := windowrec.Exe(r); w != filepath.Join(dir, root.WindowProgramName) || windowProgramProblem(r) != nil {
-			t.Fatalf("standalone window selection: %q, %v", w, windowProgramProblem(r))
+		if w := windowrec.Exe(r); w != filepath.Join(dir, root.WindowProgramName) || windowproc.Problem(r) != nil {
+			t.Fatalf("standalone window selection: %q, %v", w, windowproc.Problem(r))
 		}
-		env := strings.Join(windowProgramRuntimeEnv(r, []string{"PATH=C:\\Windows"}), "\n")
+		env := strings.Join(windowproc.RuntimeEnv(r, []string{"PATH=C:\\Windows"}), "\n")
 		if !strings.Contains(env, "PATH="+dir+";") || !strings.Contains(env, "QT_PLUGIN_PATH="+filepath.Join(dir, "lib64", "qt", "plugins")) {
 			t.Fatalf("window environment does not use its runtime: %s", env)
 		}
@@ -134,7 +135,7 @@ func TestE33RootCheckWindowLayouts(t *testing.T) {
 		}
 		c = runImageCheck(t, m)
 		it := c.byID["components"]
-		if err := windowProgramProblem(r); it.OK == nil || !*it.OK || err == nil || !strings.Contains(err.Error(), "qwindowsAndroidEmu.dll") {
+		if err := windowproc.Problem(r); it.OK == nil || !*it.OK || err == nil || !strings.Contains(err.Error(), "qwindowsAndroidEmu.dll") {
 			t.Fatalf("missing window must not block headless but must be diagnosed: %+v", c.res)
 		}
 		for _, item := range c.res.Components {
@@ -174,7 +175,7 @@ func TestE33RootCheckWindowLayouts(t *testing.T) {
 		e33FakeWindow(t, legacy, false)
 		e33LayoutDeclaration(t, r, true)
 		want := filepath.Join(legacy, root.StandaloneWindowDir, root.WindowProgramName)
-		if got, err := windowrec.Exe(r), windowProgramProblem(r); got != want || err == nil || !strings.Contains(err.Error(), want) {
+		if got, err := windowrec.Exe(r), windowproc.Problem(r); got != want || err == nil || !strings.Contains(err.Error(), want) {
 			t.Fatalf("missing new layout must not fall through: %q, %v", got, err)
 		}
 		c := runImageCheck(t, m)

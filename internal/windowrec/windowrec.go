@@ -207,3 +207,14 @@ func CheckResult(r *root.Root, i int, rec Record, ok bool, p host.Process, q Que
 	}
 	return Result{Verdict: Match, Step: StepMatch}
 }
+
+// NamesBoot compares a recorded engine or launcher identity without accepting a reused PID.
+func NamesBoot(qpid uint32, qcreated uint64, lpid uint32, lcreated uint64, q host.Process) bool {
+	if q.PID == 0 || q.Created == 0 {
+		return false
+	}
+	if qpid != 0 {
+		return qpid == q.PID && qcreated == q.Created
+	}
+	return lpid != 0 && lcreated != 0 && q.PPID == lpid && q.Created >= lcreated
+}

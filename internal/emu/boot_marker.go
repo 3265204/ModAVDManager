@@ -11,6 +11,7 @@ import (
 
 	"modavd/internal/errs"
 	"modavd/internal/host"
+	"modavd/internal/windowrec"
 )
 
 // setupAdvice is added to the error of a start that ended after launching qemu (or adopting an unfinished boot). It
@@ -106,13 +107,7 @@ func (s setupMarker) deadline(q host.Process) time.Time {
 // matches: q is the qemu process of the boot this marker names. Recorded qemu: same PID and creation time. Only the
 // emulator.exe recorded: q is its child (emulator.exe waits for the qemu it starts) and not older than it.
 func (s setupMarker) matches(q host.Process) bool {
-	if q.PID == 0 || q.Created == 0 {
-		return false
-	}
-	if s.QemuPID != 0 {
-		return s.QemuPID == q.PID && s.QemuCreated == q.Created
-	}
-	return s.EmulatorPID != 0 && s.EmulatorCreated != 0 && q.PPID == s.EmulatorPID && q.Created >= s.EmulatorCreated
+	return windowrec.NamesBoot(s.QemuPID, s.QemuCreated, s.EmulatorPID, s.EmulatorCreated, q)
 }
 
 // SetupMarkerGrace is what a marker's deadline gives on top of the boot timeout of the start that wrote it: the
