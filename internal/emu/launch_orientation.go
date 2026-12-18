@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"modavd/internal/emu/guesttune"
+	"modavd/internal/emu/runtimeproc"
 	"modavd/internal/emu/windowproc"
 	"os"
 	"path/filepath"
@@ -68,7 +69,7 @@ func (m *Manager) saveUserOrientation(i int, qemu host.Process, orientation stri
 	if kind == engine.Next {
 		return m.saveNextUserOrientationLocked(ctx, i, qemu, orientation, angle, marker, pending)
 	}
-	if angle == "" && !pending && !recorded && !isQemuName(qemu.Name) {
+	if angle == "" && !pending && !recorded && !runtimeproc.IsQemu(qemu.Name) {
 		// Older callers only asked to persist the setting.
 		return avd.SaveUserOrientationLocked(m.Root, i, orientation)
 	}

@@ -7,6 +7,7 @@ import (
 
 	"modavd/internal/emu/contract"
 	"modavd/internal/emu/hostlaunch"
+	"modavd/internal/emu/runtimeproc"
 	"os"
 	"path/filepath"
 	"slices"
@@ -177,7 +178,7 @@ func (m *Manager) prepareLaunch(ctx context.Context, inst *avd.Instance, setting
 	// root that sets no portBase) runs on exactly our ports. Said before the host checks, which would otherwise fail
 	// first with a message that does not name the real cause.
 	if p, where, found := m.otherRootInstance(ports, i); found {
-		return nil, otherRootBusy(i, p, where)
+		return nil, runtimeproc.OtherRootBusy(i, p, where)
 	}
 	nextGrow := k == engine.Next && inst.NextPlay() && settings.NextKernelSU != "off" && spec.Disk.Grow
 	if err := m.precheckBeforeLaunch(ctx, k, func() CheckItem {
@@ -517,4 +518,12 @@ func regularFile(path string) bool {
 // bootSettings binds the settings module to a Manager log and one instance.
 func (m *Manager) bootSettings(inst *avd.Instance) instsettings.Settings {
 	return instsettings.BootSettings(inst.Index, inst.Dir, inst.Engine, m.Log)
+}
+
+// Supply the selected root's existing ownership check and discovery layout.
+func (m *Manager) otherRootInstance(plan root.PortPlan, i int) (host.Process, string, bool) {
+	return runtimeproc.OtherRootInstance(plan, i, func(q host.Process) bool { return claimProcess(m.Root, i, q) }, func() string {
+		kind, _ := instanceEngine(m.Root, i)
+		return discoveryDirFor(m.Root, kind)
+	})
 }

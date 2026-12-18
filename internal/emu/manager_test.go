@@ -4,6 +4,7 @@ package emu
 
 import (
 	"context"
+	"modavd/internal/emu/runtimeproc"
 	"os"
 	"path/filepath"
 	"slices"
@@ -259,7 +260,7 @@ func TestScanQemuRealInstances(t *testing.T) {
 	discovery := adb.EmulatorDiscoveryDir()
 	checked := 0
 	for _, p := range procs {
-		if !isQemuName(p.Name) {
+		if !runtimeproc.IsQemu(p.Name) {
 			continue
 		}
 		cmdline, err := p.CommandLine()
@@ -280,7 +281,7 @@ func TestScanQemuRealInstances(t *testing.T) {
 		i, err := strconv.Atoi(strings.TrimSuffix(strings.TrimPrefix(base, root.AvdNamePrefix), ".avd"))
 		owner := &root.Root{Dir: filepath.Dir(filepath.Dir(avdDir))} // <root>\avd\mas_<i>.avd
 		if err != nil || !strings.HasPrefix(base, root.AvdNamePrefix) ||
-			!cmdlineMatches(cmdline, root.AvdName(i), owner.Ports().Console(i)) {
+			!runtimeproc.CommandNamesInstance(cmdline, root.AvdName(i), owner.Ports().Console(i)) {
 			continue
 		}
 		if !adb.QemuBelongsTo(owner, p, i) {

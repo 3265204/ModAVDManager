@@ -24,6 +24,7 @@ import (
 	"modavd/internal/avd"
 	"modavd/internal/emu/contract"
 	"modavd/internal/emu/precheck"
+	"modavd/internal/emu/runtimeproc"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/guest"
@@ -149,111 +150,9 @@ func shmName(plan root.PortPlan, i int) string {
 	return emulatorShmNamePrefix + strconv.Itoa(plan.Console(i))
 }
 
-// ---- qemu processes ----------------------------------------------------------------------------------------------
-
-// cmdlineMatches: "-avd <name>" and "-ports <console>,..." both present (AUTO-MAS _cmdline_matches). Neither alone
-// is enough (an emulator started by another tool may use our ports under another name, or a mas_<i> name on other
-// ports), and both together still do not tell roots apart: every root has the same names, and roots without portBase
-// the same port plan. adb.QemuBelongsTo does that.
-func cmdlineMatches(cmdline []string, avdName string, console int) bool {
-	hasAvd, hasPort := false, false
-	want := strconv.Itoa(console)
-	for k := 0; k+1 < len(cmdline); k++ {
-		next := cmdline[k+1]
-		switch cmdline[k] {
-		case "-avd":
-			if next == avdName {
-				hasAvd = true
-			}
-		case "-ports":
-			if first, _, _ := strings.Cut(next, ","); first == want {
-				hasPort = true
-			}
-		}
-	}
-	return hasAvd && hasPort
-}
-
-func isQemuName(name string) bool {
-	n := strings.ToLower(name)
-	q := strings.TrimSuffix(strings.ToLower(root.CurrentPlatform().QEMU), ".exe")
-	return strings.HasPrefix(n, q) || strings.HasPrefix(n, "qemu-system")
-}
-
-// scanQemuOf finds, with one process snapshot, the qemu process (qemu-system-x86_64[-headless].exe) of each of the
-// indexes whose command line matches (in the port plan of the root it belongs to) and that adb.QemuBelongsTo one of
-// roots. The same-numbered instance of another root is not found: it is not ours to stop, re-register or adopt (a
-// start then fails on its busy ports).
-// Ordinary snapshot/command-line failures remain best effort; unsupported must reach the caller.
-//
-// The engine of each instance decides how it is claimed: the classic engine by its command line and then
-// adb.QemuBelongsTo, the new engine by its runtime file alone (adb.QemuBelongsToNext, ENGINE-DESIGN §7.5). The
-// command line is only read for instances whose engine needs it.
+// Keep the scan hook local for Manager integration tests.
 func scanQemuOf(roots []*root.Root, indexes []int) (map[int]host.Process, error) {
-	found := map[int]host.Process{}
-	if len(indexes) == 0 || len(roots) == 0 {
-		return found, nil
-	}
-	procs, err := listQemuProcesses()
-	if err != nil {
-		if errs.CodeOf(err) == errs.Unsupported {
-			return nil, err
-		}
-		return found, nil
-	}
-	if !adb.OwnershipSupported || !root.CurrentPlatform().Supported() {
-		return nil, errs.New(errs.Unsupported, "当前平台尚不支持模拟器进程归属核验")
-	}
-	plans := make([]root.PortPlan, len(roots))
-	engines := make([]map[int]engine.Kind, len(roots))
-	known := make([]map[int]bool, len(roots))
-	for k, r := range roots {
-		plans[k] = r.Ports()
-		engines[k], known[k] = map[int]engine.Kind{}, map[int]bool{}
-		for _, i := range indexes {
-			engines[k][i], known[k][i] = engine.Of(r.InstanceMeta(i))
-		}
-	}
-	for _, p := range procs {
-		if !isQemuName(p.Name) {
-			continue
-		}
-		var cmdline []string
-		var cmdlineErr error
-		cmdlineRead := false
-		cmdlineOK := func() bool {
-			if !cmdlineRead {
-				cmdline, cmdlineErr = p.CommandLine()
-				cmdlineRead = true
-			}
-			return cmdlineErr == nil
-		}
-		for _, i := range indexes {
-			for k, r := range roots {
-				if !known[k][i] {
-					continue // unknown engine: never claimed
-				}
-				if engines[k][i] == engine.Next {
-					if adb.QemuBelongsToNext(r, p, i) {
-						found[i] = p
-						break
-					}
-					continue
-				}
-				if !cmdlineOK() {
-					if errs.CodeOf(cmdlineErr) == errs.Unsupported {
-						return nil, cmdlineErr
-					}
-					continue
-				}
-				if cmdlineMatches(cmdline, root.AvdName(i), plans[k].Console(i)) && adb.QemuBelongsTo(r, p, i) {
-					found[i] = p
-					break
-				}
-			}
-		}
-	}
-	return found, nil
+	return runtimeproc.Scan(roots, indexes, listQemuProcesses)
 }
 
 // listQemuProcesses is the host snapshot API; tests inject platform failures here.

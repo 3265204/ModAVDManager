@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"modavd/internal/emu/hostlaunch"
+	"modavd/internal/emu/runtimeproc"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -213,129 +214,6 @@ func TestEmulatorEnvNextKeyLabel(t *testing.T) {
 	}
 }
 
-// TestOtherRootQemu: only a qemu that is instance i by name and ports and that the root check gives to another root.
-func TestOtherRootQemu(t *testing.T) {
-	c := root.PortPlan{Base: root.DefaultPortBase}.Console(3)
-	ports := strconv.Itoa(c) + "," + strconv.Itoa(c+1)
-	qemu := win.Process{PID: 4242, Name: "qemu-system-x86_64-headless.exe", Created: 1}
-	exe := `D:\ModAVD\sdk\emulator\qemu\windows-x86_64\qemu-system-x86_64-headless.exe`
-	args := []string{exe, "-avd", "mas_3", "-ports", ports, "-grpc", strconv.Itoa(c + 2)}
-	notOurs := func(win.Process) bool { return false }
-	ours := func(win.Process) bool { return true }
-	cases := []struct {
-		name    string
-		q       win.Process
-		cmdline []string
-		ours    func(win.Process) bool
-		want    bool
-	}{
-		{"another root's mas_3", qemu, args, notOurs, true},
-		{"our own mas_3", qemu, args, ours, false},
-		{"windowed qemu", win.Process{PID: 1, Name: "qemu-system-x86_64.exe"}, args, notOurs, true},
-		{"not a qemu", win.Process{PID: 1, Name: "adb.exe"}, args, notOurs, false},
-		{"another name", qemu, []string{exe, "-avd", "mas_4", "-ports", ports}, notOurs, false},
-		{"other ports", qemu, []string{exe, "-avd", "mas_3", "-ports", "5554,5555"}, notOurs, false},
-		{"no arguments", qemu, nil, notOurs, false},
-	}
-	for _, k := range cases {
-		if got := otherRootQemu(k.q, k.cmdline, 3, c, k.ours); got != k.want {
-			t.Errorf("%s: otherRootQemu = %v, want %v", k.name, got, k.want)
-		}
-	}
-	// a root with a plan of its own: the default root's mas_3 is not on its ports
-	if otherRootQemu(qemu, args, 3, root.PortPlan{Base: 21000}.Console(3), notOurs) {
-		t.Error("plan 21000: the default root's mas_3 counted as on our ports")
-	}
-}
-
-func TestOtherRootBusy(t *testing.T) {
-	err := otherRootBusy(3, win.Process{PID: 4242}, `D:\ModAVD\avd\mas_3.avd`)
-	if errs.DetailsOf(err)[errs.Reason] != "port_other_root" {
-		t.Errorf("details: %v", errs.DetailsOf(err))
-	}
-	if err.Code != errs.Busy || err.Message != `ModAVD 实例 3 的端口被另一个根目录的同编号实例占用（pid 4242，D:\ModAVD\avd\mas_3.avd）` ||
-		err.Advice == "" {
-		t.Errorf("otherRootBusy = %+v", err)
-	}
-	exe := `D:\ModAVD\sdk\emulator\qemu\windows-x86_64\qemu-system-x86_64-headless.exe`
-	if got := qemuWhere(`D:\ModAVD\avd\mas_3.avd`, []string{exe}); got != `D:\ModAVD\avd\mas_3.avd` {
-		t.Errorf("qemuWhere with avd.dir = %q", got)
-	}
-	if got := qemuWhere("", []string{exe, "-avd", "mas_3"}); got != exe {
-		t.Errorf("qemuWhere with argv[0] = %q", got)
-	}
-	if got := qemuWhere("", nil); got != "路径读不到" {
-		t.Errorf("qemuWhere with nothing = %q", got)
-	}
-}
-
-// TestRuntimeAvdDir: the avd.dir of the qemu's own runtime file; a file older than the process (a leftover of an
-// earlier process with that PID) does not count.
-func TestRuntimeAvdDir(t *testing.T) {
-	self, ok := win.FindProcess(uint32(os.Getpid()))
-	if !ok || self.Created == 0 {
-		t.Fatal("cannot read our own process")
-	}
-	dir := testutil.TempDir(t)
-	path := filepath.Join(dir, "pid_"+strconv.Itoa(os.Getpid())+".ini")
-	if got := runtimeAvdDir(dir, self); got != "" {
-		t.Errorf("no file: %q", got)
-	}
-	write := func(text string) {
-		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	write("avd.name=mas_3\r\n avd.dir = D:\\ModAVD\\avd\\mas_3.avd \r\nport.serial=20030\r\n")
-	if got := runtimeAvdDir(dir, self); got != `D:\ModAVD\avd\mas_3.avd` {
-		t.Errorf("current file: %q", got)
-	}
-	old := self.StartedAt().Add(-time.Hour)
-	if err := os.Chtimes(path, old, old); err != nil {
-		t.Fatal(err)
-	}
-	if got := runtimeAvdDir(dir, self); got != "" {
-		t.Errorf("file older than the process: %q", got)
-	}
-	write("avd.name=mas_3\nport.serial=20030\n")
-	if got := runtimeAvdDir(dir, self); got != "" {
-		t.Errorf("file without avd.dir: %q", got)
-	}
-	// another process's file in the same directory is not ours
-	other := win.Process{PID: self.PID + 4, Created: self.Created}
-	write("avd.dir=D:\\ModAVD\\avd\\mas_3.avd\n")
-	if got := runtimeAvdDir(dir, other); got != "" {
-		t.Errorf("another PID: %q", got)
-	}
-}
-
-// TestRuntimeAvdDirDiscoveryDir: otherRootInstance reads the directory adb.QemuBelongsTo reads
-// (adb.EmulatorDiscoveryDir: under LOCALAPPDATA, TEMP never matters), so both see the same runtime file.
-func TestRuntimeAvdDirDiscoveryDir(t *testing.T) {
-	local := testutil.TempDir(t)
-	t.Setenv("LOCALAPPDATA", local)
-	t.Setenv("TEMP", testutil.TempDir(t))
-	t.Setenv("TMP", testutil.TempDir(t))
-	want := filepath.Join(local, "Temp", "avd", "running")
-	if got := adb.EmulatorDiscoveryDir(); got != want {
-		t.Fatalf("EmulatorDiscoveryDir = %q, want %q", got, want)
-	}
-	self, ok := win.FindProcess(uint32(os.Getpid()))
-	if !ok {
-		t.Fatal("cannot read our own process")
-	}
-	if err := os.MkdirAll(want, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	ini := filepath.Join(want, "pid_"+strconv.Itoa(os.Getpid())+".ini")
-	if err := os.WriteFile(ini, []byte("avd.dir=D:\\ModAVD\\avd\\mas_3.avd\r\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if got := runtimeAvdDir(adb.EmulatorDiscoveryDir(), self); got != `D:\ModAVD\avd\mas_3.avd` {
-		t.Errorf("runtimeAvdDir in the discovery dir = %q", got)
-	}
-}
-
 // TestOtherRootInstanceFreshRoot runs the real listener / process scan for a root nothing on this machine belongs to:
 // whatever it reports has to be a qemu on that instance's ports by name and ports (production instances, if any, are
 // exactly that), and it never fails.
@@ -352,7 +230,7 @@ func TestOtherRootInstanceFreshRoot(t *testing.T) {
 			continue
 		}
 		cmdline, err := p.CommandLine()
-		if !isQemuName(p.Name) || where == "" || (err == nil && !cmdlineMatches(cmdline, root.AvdName(i), plan.Console(i))) {
+		if !runtimeproc.IsQemu(p.Name) || where == "" || (err == nil && !runtimeproc.CommandNamesInstance(cmdline, root.AvdName(i), plan.Console(i))) {
 			t.Errorf("instance %d: reported %+v (%s)", i, p, where)
 		}
 		t.Logf("instance %d: another root's qemu pid %d at %s", i, p.PID, where)
