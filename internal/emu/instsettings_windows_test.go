@@ -120,13 +120,13 @@ func TestInstanceSettingsFileFollowsInstance(t *testing.T) {
 	edited := "[guest]\ndownload_disk = false\n"
 	writeTestFile(t, instsettings.Path(src.Dir), edited)
 	spec, _ := engine.For(engine.Next)
-	files, _, err := m.clonePlan(context.Background(), src.Dir, spec, "")
+	files, _, err := m.cloneFiles().Plan(context.Background(), src.Dir, spec, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	planned := false
 	for _, f := range files {
-		planned = planned || strings.EqualFold(f.rel, instsettings.FileName)
+		planned = planned || strings.EqualFold(f.RelativePath(), instsettings.FileName)
 	}
 	if !planned {
 		t.Fatalf("%s not in the clone plan: %+v", instsettings.FileName, files)

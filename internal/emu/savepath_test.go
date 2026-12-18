@@ -49,14 +49,3 @@ func TestScreenshotSavePath(t *testing.T) {
 		t.Errorf("ModAVD is a file: %q", got)
 	}
 }
-
-// TestHostPicturesDir: the real lookup answers with an existing folder (or says why not); it is only read.
-func TestHostPicturesDir(t *testing.T) {
-	dir, why := hostPicturesDir()
-	if dir == "" {
-		t.Skipf("no Pictures folder here: %s", why)
-	}
-	if st, err := os.Stat(dir); err != nil || !st.IsDir() || !filepath.IsAbs(dir) {
-		t.Errorf("hostPicturesDir = %q: %v", dir, err)
-	}
-}

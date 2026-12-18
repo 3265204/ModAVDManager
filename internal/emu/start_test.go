@@ -434,7 +434,7 @@ func testStartInterrupted(t *testing.T, closing bool) {
 			if step == "sdcard" {
 				go func() {
 					for sleepOrDone(ctx, 20*time.Millisecond) {
-						rec, ok := s.m.readReady(s.i)
+						rec, ok := s.m.readiness().Read(s.i)
 						if ok && rec.Step == step {
 							stop()
 							return
@@ -461,7 +461,7 @@ func testStartInterrupted(t *testing.T, closing bool) {
 			default:
 				t.Fatal("start failed before the test ended QEMU")
 			}
-			if rec, ok := s.m.readReady(s.i); ok && rec.Done {
+			if rec, ok := s.m.readiness().Read(s.i); ok && rec.Done {
 				t.Error("marked the exited boot as ready")
 			}
 			if _, ok := s.m.readBootRecord(s.i); ok {

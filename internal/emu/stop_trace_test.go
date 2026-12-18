@@ -12,14 +12,15 @@ import (
 )
 
 func TestShutdownTimingPhasesAndPrivacy(t *testing.T) {
-	trace := &shutdownTrace{started: time.Now(), origin: "create-final"}
+	started := time.Now()
+	trace := newShutdownTrace(started, "create-final")
 	calls := 0
 	ops := stopOps{
-		trace:   trace,
-		prepare: func() (string, string) { return "", "" },
-		home:    func(time.Duration) (bool, string) { return false, "" },
-		sync: func(time.Duration) (bool, string) {
-			r := trace.runSync(func() adb.Result {
+		Trace:   trace,
+		Prepare: func() (string, string) { return "", "" },
+		Home:    func(time.Duration) (bool, string) { return false, "" },
+		Sync: func(time.Duration) (bool, string) {
+			r := trace.RunSync(func() adb.Result {
 				calls++
 				if calls == 1 {
 					return adb.Result{Code: 17, Out: "private sync"}
@@ -28,27 +29,27 @@ func TestShutdownTimingPhasesAndPrivacy(t *testing.T) {
 			})
 			return r.Code == 0, r.Out
 		},
-		graceful: func(d time.Duration) string {
+		Graceful: func(d time.Duration) string {
 			return gracefulShutdown(logx.Nop(), 3, d, gracefulSteps{
-				trace:    trace,
-				shutdown: func(time.Duration) adb.Result { return adb.Result{Code: 255, Out: "private svc"} },
-				probe: func(time.Duration) adb.Result {
+				Trace:    trace,
+				Shutdown: func(time.Duration) adb.Result { return adb.Result{Code: 255, Out: "private svc"} },
+				Probe: func(time.Duration) adb.Result {
 					return adb.Result{Out: "req=\nctl=private property\n" + shutdownProbeEnd + "\n"}
 				},
-				alive:    func() bool { return true },
-				waitExit: func(time.Duration) {},
+				Alive:    func() bool { return true },
+				WaitExit: func(time.Duration) {},
 			})
 		},
-		consoleKill: func(time.Duration) error { trace.observeExit(); return nil },
-		alive:       func() bool { return false },
+		ConsoleKill: func(time.Duration) error { trace.ObserveExit(); return nil },
+		Alive:       func() bool { return false },
 	}
-	method, ok, err := runStop(t.Context(), logx.Nop(), 3, false, trace.started, ops)
+	method, ok, err := runStop(t.Context(), logx.Nop(), 3, false, started, ops)
 	if err != nil || !ok || method != "sync_kill" || calls != 2 {
 		t.Fatalf("unexpected stop %q %v %v %d", method, ok, err, calls)
 	}
-	trace.finish(method, err)
+	trace.Finish(method, err)
 	dir := t.TempDir()
-	trace.save(dir, 3)
+	trace.Save(dir, 3)
 	data, err := os.ReadFile(filepath.Join(dir, "mas_3-shutdown-timing.log"))
 	if err != nil {
 		t.Fatal(err)
@@ -90,17 +91,5 @@ func TestShutdownTimingOriginsAndUnknown(t *testing.T) {
 		if got := shutdownOrigin(c.opt, c.interrupted); got != c.want {
 			t.Fatalf("got %q want %q", got, c.want)
 		}
-	}
-	trace := &shutdownTrace{started: time.Now(), origin: "ordinary"}
-	trace.probe("private diagnostic", 255)
-	trace.finish("force", nil)
-	s := trace.lines.String()
-	for _, want := range []string{"probe-inconclusive rc=255", "phase=shutdown-property not-observed", "phase=qemu-exit not-observed"} {
-		if !strings.Contains(s, want) {
-			t.Fatalf("missing %s in %s", want, s)
-		}
-	}
-	if strings.Contains(s, "private diagnostic") {
-		t.Fatal("probe output was recorded")
 	}
 }

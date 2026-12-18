@@ -97,7 +97,7 @@ func (m *Manager) playStoreBaseService() *emuplaystore.Service {
 		StrictEngineAt:        func(i int, action string) (engine.Spec, error) { return strictEngineAt(m, i, action) },
 		RequireBootableEngine: requireBootableEngine,
 		RequireEngineFeature:  requireEngineFeature,
-		NotCreated:            m.notCreated,
+		NotCreated:            m.creationAttempt().RequireReady,
 		BridgeError:           m.playStoreBridgeError,
 		FilesReady:            func(dir string) bool { return playStoreFilesReady(dir) },
 		LockBridgeOperation:   m.lockBridgeOperation,

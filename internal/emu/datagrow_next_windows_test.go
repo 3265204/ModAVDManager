@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"modavd/internal/emu/clonetree"
 	"os"
 	"path/filepath"
 	"strings"
@@ -189,7 +190,7 @@ func TestE12HostGrowth(t *testing.T) {
 					t.Fatal(err)
 				}
 				h, err = readQcow2Header(path)
-				if err != nil || h.VirtualSize != 32<<30 || !cloneSkipped("userdata.cmp", false) || cloneSkipped(spec.DataDiskOverlay(), false) {
+				if err != nil || h.VirtualSize != 32<<30 || !(clonetree.Copier{}).Skips("userdata.cmp", false) || (clonetree.Copier{}).Skips(spec.DataDiskOverlay(), false) {
 					t.Fatalf("compact/clone after growth: %+v %v", h, err)
 				}
 			} else {

@@ -367,14 +367,14 @@ func TestAfterBootNextAutoTrimSkipsFirstSetupAndCreate(t *testing.T) {
 	if err := m.writeDiskTrimAt(t.Context(), i, time.Now().Add(-autoTrimInterval).Unix()); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.setCreation(i, creationCreating, "", ""); err != nil {
+	if err := m.creationAttempt().Set(i, creationCreating, "", ""); err != nil {
 		t.Fatal(err)
 	}
 	run(t.Context())
 	if f.count(nextDiscardProbe) != 1 || f.count("sm idle-maint run") != 1 {
 		t.Fatalf("create attempted another trim: %q", f.cmds)
 	}
-	if err := m.setCreation(i, "", "", ""); err != nil {
+	if err := m.creationAttempt().Set(i, "", "", ""); err != nil {
 		t.Fatal(err)
 	}
 	run(t.Context())
@@ -421,7 +421,7 @@ func TestAfterBootNextDownloadDisk(t *testing.T) {
 				s.NextKernelSU = "off"
 			}
 			if tc.creating {
-				if err := m.setCreation(i, creationCreating, "", ""); err != nil {
+				if err := m.creationAttempt().Set(i, creationCreating, "", ""); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -525,7 +525,7 @@ func TestAfterBootNextResWatch(t *testing.T) {
 				s.NextKernelSU = "off"
 			}
 			if tc.creating {
-				if err := m.setCreation(i, creationCreating, "", ""); err != nil {
+				if err := m.creationAttempt().Set(i, creationCreating, "", ""); err != nil {
 					t.Fatal(err)
 				}
 			}

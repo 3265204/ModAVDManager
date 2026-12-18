@@ -49,7 +49,7 @@ func (m *Manager) appRootService() *approot.Service {
 		},
 		LockBridgeOperation: m.lockBridgeOperation,
 		WatchStartLock:      m.watchStartLock,
-		NotCreated:          m.notCreated,
+		NotCreated:          m.creationAttempt().RequireReady,
 		QemuOf:              m.qemuOf,
 		BootCompleted:       m.bootCompleted,
 		BootRecordRootOff: func(i int, p *host.Process) bool {
@@ -57,7 +57,7 @@ func (m *Manager) appRootService() *approot.Service {
 				return false
 			}
 			rec, _ := m.readBootRecord(i)
-			return rec.names(*p) && rec.NextRootOff
+			return rec.Names(*p) && rec.NextRootOff
 		},
 		GuestIOOf: func(ctx context.Context, i int) approot.GuestIO {
 			g := m.guestIO(ctx, i)

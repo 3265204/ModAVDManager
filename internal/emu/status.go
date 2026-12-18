@@ -95,7 +95,7 @@ func (m *Manager) StopTargets(ctx context.Context) ([]int, error) {
 	targets := make([]int, 0, len(indexes))
 	for _, i := range indexes {
 		if _, ok := procs[i]; !ok {
-			if state, _, _ := m.creation(i); state != creationCreating && !m.lockHeld(i, bridgeBootLock) {
+			if state, _, _ := m.creationAttempt().State(i); state != creationCreating && !m.lockHeld(i, bridgeBootLock) {
 				// Same judgement as Stop's unregisteredLauncher: a launcher that is still alive may register its
 				// qemu yet, so the instance is a target and Stop reports the real (uncertain) result.
 				_, alive := m.unregisteredLauncherOf(i)
@@ -229,7 +229,7 @@ func (m *Manager) instanceInfoSnapshot(ctx context.Context, in *avd.Instance, p 
 	// create's setup (createinit.go) is read before the getprop, which may wait up to statusAdbTimeout: its shutdown
 	// is what makes the getprop wait, and a setup that ends meanwhile would leave the qemu of the snapshot with no
 	// creation state, read as "starting"
-	info.Creation, info.CreationError, info.CreationLog = m.creation(i)
+	info.Creation, info.CreationError, info.CreationLog = m.creationAttempt().State(i)
 	if info.Creation == creationCreating {
 		info.CreationProgress, info.CreateETA = m.createPercent(i)
 	}
@@ -283,7 +283,7 @@ func (m *Manager) instanceInfoSnapshot(ctx context.Context, in *avd.Instance, p 
 	// (bootready.go). Not for the result of Start itself (booted known): it is built right after the setup.
 	if info.Status == StatusOnline && booted == nil {
 		guestBootID := sync.OnceValue(m.guestBootIDOf(ctx, i))
-		setup := m.bootSetupOf(i, *p, startHeld, time.Now(), guestBootID, "")
+		setup := m.readiness().State(i, *p, startHeld, time.Now(), guestBootID, "")
 		if !setup.Ready {
 			info.Status, info.SetupStep, info.SetupProgress = StatusStarting, setup.Step, setup.Progress
 		}

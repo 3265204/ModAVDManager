@@ -230,8 +230,8 @@ func TestStopNext(t *testing.T) {
 			if strings.HasPrefix(tc.method, "sync_kill") {
 				stopOpsOf = func(mm *Manager, ctx context.Context, i int, q host.Process) stopOps {
 					ops := savedOps(mm, ctx, i, q)
-					graceful, kill := ops.graceful, ops.consoleKill
-					ops.graceful = func(d time.Duration) string {
+					graceful, kill := ops.Graceful, ops.ConsoleKill
+					ops.Graceful = func(d time.Duration) string {
 						started := time.Now()
 						why := graceful(min(d, time.Second))
 						if time.Since(started) < time.Second {
@@ -240,7 +240,7 @@ func TestStopNext(t *testing.T) {
 						return why
 					}
 					if terminate {
-						ops.consoleKill = func(d time.Duration) error { return kill(min(d, time.Second)) }
+						ops.ConsoleKill = func(d time.Duration) error { return kill(min(d, time.Second)) }
 					}
 					return ops
 				}

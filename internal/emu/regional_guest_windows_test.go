@@ -151,7 +151,7 @@ func TestRegionalGuest(t *testing.T) {
 		if v["language"] != language || v["time_zone"] != zone {
 			t.Fatalf("guest %d: %v, want %s / %s", i, v, language, zone)
 		}
-		if m.creationRecorded(i) != creationCreating {
+		if m.creationAttempt().Recorded(i) != creationCreating {
 			live, err := m.Regional(ctx, i)
 			if err != nil {
 				t.Fatal(err)

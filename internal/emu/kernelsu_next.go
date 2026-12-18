@@ -493,16 +493,16 @@ func (m *Manager) ensureNextKernelSU(ctx context.Context, inst *avd.Instance, mo
 	var boot nextModuleBoot
 	trace := bootTiming(ctx)
 	fx := m.linkerIO(ctx, inst)
-	check := trace.begin("kernel-su-module-check")
+	check := trace.Begin("kernel-su-module-check")
 	state, err := readNextModule(fx.guestIO)
-	check.finish(err)
+	check.Finish(err)
 	if err != nil {
 		return boot, err
 	}
 	if state.removed || state.disabled {
-		restore := trace.begin("kernel-su-module-restore")
+		restore := trace.Begin("kernel-su-module-restore")
 		err := m.restoreNextModule(inst.Index, fx.guestIO, state)
-		restore.finish(err)
+		restore.Finish(err)
 		if err != nil {
 			return boot, err
 		}
@@ -569,9 +569,9 @@ func (m *Manager) ensureNextKernelSU(ctx context.Context, inst *avd.Instance, mo
 	}
 	prog.needReady()
 	prog.emit("ksu-install", fmt.Sprintf("实例 %d：安装 KernelSU 和 ModAVD 模块", inst.Index), progressTune)
-	payload := trace.begin("kernel-su-module-package")
+	payload := trace.Begin("kernel-su-module-package")
 	module, err := nextModuleZip(rec, alias, libs, services, bridge)
-	payload.finish(err)
+	payload.Finish(err)
 	if err != nil {
 		return boot, err
 	}
@@ -620,8 +620,8 @@ func (m *Manager) restoreNextModule(i int, g guestIO, s nextModuleState) error {
 // started is true once the install command has been sent: even on a lost
 // reply, ksud may already have modified the module. Never mask that error.
 func installNextModule(g guestIO, daemon, module []byte, trace *bootTrace) (started bool, err error) {
-	staging := trace.begin("kernel-su-module-stage")
-	defer func() { staging.finish(err) }()
+	staging := trace.Begin("kernel-su-module-stage")
+	defer func() { staging.Finish(err) }()
 	dir, err := os.MkdirTemp("", "modavd-ksu-")
 	if err != nil {
 		return false, err
@@ -654,7 +654,7 @@ func installNextModule(g guestIO, daemon, module []byte, trace *bootTrace) (star
 	if err = push(path, "modavd.zip"); err != nil {
 		return false, err
 	}
-	staging.end("ok")
+	staging.End("ok")
 	const done = "MODAVD_MODULE_INSTALLED"
 	install := "/data/adb/ksud module install " + remote + "/modavd.zip && echo " + done
 	cmd := "su 0 sh -c '" + install + "'"
@@ -665,12 +665,12 @@ func installNextModule(g guestIO, daemon, module []byte, trace *bootTrace) (star
 			"test -x /data/adb/ksud && rm -f /data/adb/ksud.new && " + install
 		cmd = "chmod 755 " + remote + "/ksud && echo '" + bootstrap + "' | " + remote + "/ksud debug su"
 	}
-	installing := trace.begin("kernel-su-module-install")
+	installing := trace.Begin("kernel-su-module-install")
 	r := g.shell(cmd, nextInstallTimeout)
 	if r.Code != 0 || !strings.HasSuffix(strings.TrimSpace(r.Out), done) {
-		installing.end("error")
+		installing.End("error")
 		return true, fmt.Errorf("安装 KernelSU 模块失败：%s", tail(r.Out, 300))
 	}
-	installing.end("ok")
+	installing.End("ok")
 	return true, nil
 }

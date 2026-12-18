@@ -265,7 +265,7 @@ func (m *Manager) nextBridgeCommand(ctx context.Context, i int, action string) (
 			return nil, nil, errs.New(errs.Unsupported, "当前整包没有新引擎执行桥")
 		}
 	}
-	if err := m.notCreated(i, "不能装卸执行桥"); err != nil {
+	if err := m.creationAttempt().RequireReady(i, "不能装卸执行桥"); err != nil {
 		return nil, nil, err
 	}
 	if err := m.overlayPendingError(i); err != nil {

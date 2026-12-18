@@ -297,7 +297,7 @@ func TestAutoTrimRetryAfterCreate(t *testing.T) {
 	}
 	// An older manager may already have tried before a failed installation.
 	// A due retry on --resume keeps its usual place during boot.
-	if err := m.setCreation(i, creationFailed, "failed", ""); err != nil {
+	if err := m.creationAttempt().Set(i, creationFailed, "failed", ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := m.writeDiskTrimAt(ctx, i, time.Now().Add(-autoTrimInterval).Unix()); err != nil {
@@ -396,7 +396,7 @@ func TestResumePreBootFailureDetails(t *testing.T) {
 			if _, err := m.Create(context.Background(), CreateRequest{Index: &i, filesOnly: true}); err != nil {
 				t.Fatal(err)
 			}
-			if err := m.setCreation(i, creationFailed, "old failure", ""); err != nil {
+			if err := m.creationAttempt().Set(i, creationFailed, "old failure", ""); err != nil {
 				t.Fatal(err)
 			}
 			h := &createHooks{running: true}
@@ -429,7 +429,7 @@ func TestResumePreBootFailureDetails(t *testing.T) {
 			t.Cleanup(func() { errorRunning = saved })
 			errorRunning = func(*Manager, int) string { return running }
 			_, err := m.Create(ctx, CreateRequest{Index: &i, Resume: true})
-			if !errors.Is(err, cause) || errs.CodeOf(err) != failure.Code || m.creationRecorded(i) != creationFailed ||
+			if !errors.Is(err, cause) || errs.CodeOf(err) != failure.Code || m.creationAttempt().Recorded(i) != creationFailed ||
 				!strings.Contains(metaText(m.Root.InstanceMeta(i).Get("creationError")), failure.Message) {
 				t.Fatalf("resume failure: %v, meta %v", err, m.Root.InstanceMeta(i))
 			}
@@ -451,7 +451,7 @@ func TestResumeStopCancellationStillStopsLeftover(t *testing.T) {
 	if _, err := m.Create(context.Background(), CreateRequest{Index: &i, filesOnly: true}); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.setCreation(i, creationFailed, "old failure", ""); err != nil {
+	if err := m.creationAttempt().Set(i, creationFailed, "old failure", ""); err != nil {
 		t.Fatal(err)
 	}
 	h := &createHooks{}
@@ -473,8 +473,8 @@ func TestResumeStopCancellationStillStopsLeftover(t *testing.T) {
 		return m.Start(ctx, i, opt)
 	}
 	_, err := m.Create(context.Background(), CreateRequest{Index: &i, Resume: true})
-	if errs.CodeOf(err) != errs.Canceled || h.stopped != 2 || m.creationRecorded(i) != creationFailed {
-		t.Fatalf("canceled resume: %v, stops %d, state %s", err, h.stopped, m.creationRecorded(i))
+	if errs.CodeOf(err) != errs.Canceled || h.stopped != 2 || m.creationAttempt().Recorded(i) != creationFailed {
+		t.Fatalf("canceled resume: %v, stops %d, state %s", err, h.stopped, m.creationAttempt().Recorded(i))
 	}
 }
 
@@ -532,7 +532,7 @@ func TestStatusCreatingThroughGetprop(t *testing.T) {
 		opsSkipIfNotImplemented(t, err)
 		t.Fatal(err)
 	}
-	if err := m.setCreation(6, creationCreating, "", ""); err != nil {
+	if err := m.creationAttempt().Set(6, creationCreating, "", ""); err != nil {
 		t.Fatal(err)
 	}
 	l, ok, err := win.TryLock(m.lockPath(6, "create"))
@@ -552,7 +552,7 @@ func TestStatusCreatingThroughGetprop(t *testing.T) {
 	statusBooted = func(m *Manager, _ context.Context, i int) (bool, bool) {
 		// the setup is over while the guest shuts down
 		m.removeCreateProgress(i)
-		if err := m.setCreation(i, "", "", ""); err != nil {
+		if err := m.creationAttempt().Set(i, "", "", ""); err != nil {
 			t.Error(err)
 		}
 		l.Unlock()
@@ -709,8 +709,8 @@ func TestCreateKeepsGuestAvailableForInstallerRecovery(t *testing.T) {
 		!strings.Contains(err.Error(), "recover-installer") {
 		t.Fatalf("create recovery error: %v", err)
 	}
-	if h.stopped != 0 || m.creationRecorded(i) != creationFailed {
-		t.Fatalf("unsafe create did not preserve recovery: stopped=%d state=%s", h.stopped, m.creationRecorded(i))
+	if h.stopped != 0 || m.creationAttempt().Recorded(i) != creationFailed {
+		t.Fatalf("unsafe create did not preserve recovery: stopped=%d state=%s", h.stopped, m.creationAttempt().Recorded(i))
 	}
 	if _, err := m.Create(ctx, CreateRequest{Index: &i, Resume: true}); errs.DetailsOf(err)[errs.Reason] != installerXUnsafeReason {
 		t.Fatalf("resume recovery error: %v", err)

@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	emuwatch "modavd/internal/emu/watch"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/win"
@@ -77,10 +78,10 @@ func TestBootRecordGuestRebooted(t *testing.T) {
 		{"empty record", bootRecord{}, win.Process{}, testBootB, false, false},
 	}
 	for _, c := range cases {
-		if got := c.rec.names(c.q); got != c.names {
+		if got := c.rec.Names(c.q); got != c.names {
 			t.Errorf("%s: names = %v, want %v", c.name, got, c.names)
 		}
-		if got := c.rec.guestRebooted(c.q, c.bootID); got != c.reboot {
+		if got := c.rec.GuestRebooted(c.q, c.bootID); got != c.reboot {
 			t.Errorf("%s: guestRebooted = %v, want %v", c.name, got, c.reboot)
 		}
 	}
@@ -542,9 +543,9 @@ func TestBootWatchHelperSleeper(t *testing.T) {
 // RunBootWatch: bad arguments are 2; a watch of the instance already running, or a qemu already gone, end it at
 // once; otherwise it holds the watch lock until the watched process exits.
 func TestRunBootWatch(t *testing.T) {
-	savedHelper, savedInterval := win.OrphanHelper, bootWatchInterval
-	t.Cleanup(func() { win.OrphanHelper, bootWatchInterval = savedHelper, savedInterval })
-	bootWatchInterval = 20 * time.Millisecond
+	savedHelper, savedInterval := win.OrphanHelper, emuwatch.Interval
+	t.Cleanup(func() { win.OrphanHelper, emuwatch.Interval = savedHelper, savedInterval })
+	emuwatch.Interval = 20 * time.Millisecond
 	m, _ := opsTestManager(t)
 	dir := m.Root.Dir
 

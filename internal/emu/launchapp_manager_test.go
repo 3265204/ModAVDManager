@@ -179,7 +179,7 @@ func TestLaunchAppWaitsForCreation(t *testing.T) {
 	} {
 		f := &fakeApp{t: t, pmPath: adb.Result{Out: installed}}
 		m, i, _, guests, boots := launchTestManager(t, true, f)
-		if err := m.setCreation(i, c.state, "x", ""); err != nil {
+		if err := m.creationAttempt().Set(i, c.state, "x", ""); err != nil {
 			t.Fatal(err)
 		}
 		if c.lock {

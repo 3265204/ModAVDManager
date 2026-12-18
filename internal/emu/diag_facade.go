@@ -8,7 +8,6 @@ import (
 	"modavd/internal/adb"
 	"modavd/internal/avd"
 	"modavd/internal/diagnostics"
-	"modavd/internal/emu/contract"
 	emudiag "modavd/internal/emu/diag"
 	"modavd/internal/host"
 	"modavd/internal/logx"
@@ -131,13 +130,10 @@ func (m *Manager) diagService() *emudiag.Service {
 		Stopping:         m.stopping,
 		QemuOf:           m.qemuOf,
 		FindQemu:         m.findQemu,
-		ReadBootRecord: func(i int) (contract.BootRecord, bool) {
-			r, ok := m.readBootRecord(i)
-			return contract.BootRecord(r), ok
-		},
-		Shell:         m.shell,
-		Su:            m.su,
-		ServerProcess: func() host.Process { return captureServerProcess(m) },
+		ReadBootRecord:   m.readBootRecord,
+		Shell:            m.shell,
+		Su:               m.su,
+		ServerProcess:    func() host.Process { return captureServerProcess(m) },
 	}
 }
 
@@ -303,3 +299,19 @@ func (m *Manager) recordClocksource(ctx context.Context, inst *avd.Instance) {
 	m.diagService().RecordClocksource(ctx, inst)
 }
 func (m *Manager) clocksourcePath(i int) string { return m.diagService().ClocksourcePath(i) }
+
+func logTail(path string, n int) string { return emudiag.LogTail(path, n) }
+
+func logTailFrom(path string, from int64, n int) string { return emudiag.LogTailFrom(path, from, n) }
+
+func logSize(path string) int64 { return emudiag.LogSize(path) }
+
+func fileContains(path, needle string) bool { return emudiag.FileContains(path, needle) }
+
+func bootTimeoutError(i int, timeout time.Duration, logsDir, logPath string) error {
+	return emudiag.BootTimeoutError(i, timeout, logsDir, logPath)
+}
+
+func emulatorExitedError(i int, code, logPath string) error {
+	return emudiag.EmulatorExitedError(i, code, logPath)
+}

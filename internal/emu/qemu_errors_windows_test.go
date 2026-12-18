@@ -41,7 +41,7 @@ func TestQemuUnsupportedReachesOperations(t *testing.T) {
 			return err
 		},
 		"resume": func(m *Manager) error {
-			if err := m.setCreation(1, creationFailed, "test interrupted", ""); err != nil {
+			if err := m.creationAttempt().Set(1, creationFailed, "test interrupted", ""); err != nil {
 				return err
 			}
 			i := 1

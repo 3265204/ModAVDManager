@@ -142,7 +142,7 @@ func (m *Manager) diskService() *emudisk.Service {
 		Shell:           m.shell,
 		Su:              m.su,
 		PushGuestScript: m.pushGuestScript,
-		CreateBoot:      m.createBoot,
+		CreateBoot:      m.creationAttempt().IsCreating,
 		BridgeWanted:    m.bridgeWanted,
 	}
 }

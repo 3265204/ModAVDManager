@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"modavd/internal/emu/guesttune"
 	"slices"
 	"strings"
 	"testing"
@@ -57,11 +58,11 @@ func TestAfterBootCaptivePortalHTTPSURLBothEngines(t *testing.T) {
 				if len(args) > 1 && args[len(args)-2] == "shell" {
 					cmd := args[len(args)-1]
 					switch cmd {
-					case readCaptivePortalHTTPS:
+					case guesttune.ReadCaptivePortalHTTPS:
 						calls = append(calls, "get")
 						fmt.Fprintln(out, guestURL)
 						return 0
-					case captivePortalHTTPSCommand(url):
+					case guesttune.CaptivePortalHTTPSCommand(url):
 						calls = append(calls, "put")
 						if denied {
 							fmt.Fprintln(stderr, url)

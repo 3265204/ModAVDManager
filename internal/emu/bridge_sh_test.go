@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"maps"
+	"modavd/internal/emu/bridgepayload"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -64,7 +65,7 @@ func TestBridgeGuestHashScriptSh(t *testing.T) {
 		if err != nil {
 			t.Fatalf("sh: %v\n%s", err, out)
 		}
-		got := guestHashes(targets, string(out))
+		got := bridgepayload.ParseHashes(targets, string(out))
 		return got != nil && !maps.Equal(want, got), got != nil, string(out)
 	}
 

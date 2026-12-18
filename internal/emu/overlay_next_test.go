@@ -17,6 +17,7 @@ import (
 
 	"modavd/internal/avd"
 	emuoverlay "modavd/internal/emu/overlay"
+	emuwatch "modavd/internal/emu/watch"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
@@ -297,7 +298,7 @@ func TestStartNextWindowedColdBootOnlyWatchesOverlay(t *testing.T) {
 	// A full watch would probe this completed boot on its next tick.
 	m.writeBootRecord(i, bootRecord{QemuPID: q.PID, QemuCreated: q.Created, BootID: testBootA})
 	withVar(t, &emuoverlay.WatchRecoverEvery, 50*time.Millisecond)
-	withVar(t, &bootWatchInterval, 5*time.Millisecond)
+	withVar(t, &emuwatch.Interval, 5*time.Millisecond)
 	withVar(t, &win.OrphanHelper, "")
 	var probes atomic.Int32
 	stubShareDefaultAdb(t, func(int) (bool, error) { probes.Add(1); return false, nil })

@@ -23,7 +23,7 @@ import (
 func withBeforeShutdown(f *stopFake, budget *time.Duration, step func()) (ops stopOps, entered <-chan struct{}) {
 	ops = f.ops()
 	in := make(chan struct{})
-	ops.beforeShutdown = func(b time.Duration) {
+	ops.BeforeShutdown = func(b time.Duration) {
 		f.calls = append(f.calls, "before_shutdown")
 		if f.at == nil {
 			f.at = map[string]time.Time{}
@@ -36,8 +36,8 @@ func withBeforeShutdown(f *stopFake, budget *time.Duration, step func()) (ops st
 		}
 	}
 	if step != nil {
-		home := ops.home
-		ops.home = func(d time.Duration) (bool, string) {
+		home := ops.Home
+		ops.Home = func(d time.Duration) (bool, string) {
 			<-in
 			return home(d)
 		}
@@ -146,7 +146,7 @@ func TestStopOpsBeforeShutdownCommands(t *testing.T) {
 		t.Fatal(err)
 	}
 	ops := m.stopOpsFor(context.Background(), 6, win.Process{PID: 0xFFFFFFFC})
-	ops.beforeShutdown(3 * time.Second)
+	ops.BeforeShutdown(3 * time.Second)
 	b, err := os.ReadFile(log)
 	if err != nil {
 		t.Fatal(err)

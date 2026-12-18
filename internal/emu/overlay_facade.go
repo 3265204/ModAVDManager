@@ -72,15 +72,14 @@ func (m *Manager) overlayBaseService() *emuoverlay.Service {
 			return emuoverlay.SetupMarkerView{Round: mk.Round, Orientation: mk.Orientation}, ok
 		},
 		ReadReadyRound: func(i int) (string, bool) {
-			rec, ok := m.readReady(i)
+			rec, ok := m.readiness().Read(i)
 			return rec.Round, ok
 		},
 		ReadBridgeBoot: m.readBridgeBoot,
 		ReadBootProgress: func(i int) (contract.BootProgressSnapshot, bool) {
-			bar, ok := m.readBootProgress(i)
-			return contract.BootProgressSnapshot{Round: bar.Round, Step: bar.Step, Done: bar.Done}, ok
+			return m.bootProgressStore().Read(i)
 		},
-		BootSetupOf:     m.bootSetupOf,
+		BootSetupOf:     m.readiness().State,
 		WatchRunningFor: m.watchRunningFor,
 		FindQemu:        m.findQemu,
 		BootProbe:       m.bootProbe,

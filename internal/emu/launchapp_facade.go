@@ -56,7 +56,7 @@ func (m *Manager) appLauncher() *launchapp.Service {
 			_, running, err := m.qemuOf(i)
 			return running, err
 		},
-		NotCreated: m.notCreated,
+		NotCreated: m.creationAttempt().RequireReady,
 		GuestOf:    func(i int) launchapp.Guest { return appGuestOf(m, i) },
 	}
 }

@@ -64,7 +64,7 @@ func (m *Manager) gles32BaseService() *gles32.Service {
 		ADB:                 m.ADB,
 		Shell:               m.shell,
 		Instance:            m.instance,
-		NotCreated:          m.notCreated,
+		NotCreated:          m.creationAttempt().RequireReady,
 		StrictEngine:        strictEngine,
 		BridgeCheck:         m.gles32BridgeError,
 		LockBridgeOperation: m.lockBridgeOperation,

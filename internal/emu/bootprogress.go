@@ -1,142 +1,25 @@
 package emu
 
-import (
-	"encoding/json"
-	"math"
-	"os"
-	"path/filepath"
-	"time"
+import "modavd/internal/emu/bootprogress"
 
-	"modavd/internal/emu/contract"
-	"modavd/internal/root"
-)
-
-// One bar for a start (ModAVD/ModAVD#383): the Done/Total a start reports to its caller (the manager's job, an MCP
-// client) is also what the boot screen on the emulator's window (overlay.go), the viewer's boot screen and status show,
-// from the launch to the end of the setup, with no indeterminate stretch in between. A start publishes it under its round
-// (bootProgressPath) while it holds the start lock; a start inside the execution bridge's task does not, the task does
-// (bridgeboot.go, the same values mapped onto the task's bar).
-//
-// The boot wait is counted by how long this instance took to boot the last few times (bootHistoryPath): the bar goes
-// evenly to bootEstimateShare of the wait's span while the estimate lasts, then on towards its end without reaching it.
-
-const (
-	// defaultBootEstimate: the boot wait's estimate for an instance with no boot on record (a launch to
-	// sys.boot_completed of an instance set up before takes 20–35 s on the machines measured).
-	defaultBootEstimate = 30 * time.Second
-	// bootHistoryMax: how many of the last boots the estimate looks at.
-	bootHistoryMax = contract.BootHistoryMax
-	// bootEstimateShare: how much of the boot wait's span the bar covers by the time the estimate is used up.
-	bootEstimateShare = contract.BootEstimateShare
-	// bootOverrunScale: past the estimate, another this many estimates cover 63 % of what is left of the span.
-	bootOverrunScale = contract.BootOverrunScale
-)
-
-// bootWaitDone is where the bar is (per mille) elapsed into the boot wait of an instance expected to boot in expect:
-// from bootProgressFrom evenly to bootEstimateShare of the span at expect, then closer and closer to bootProgressTo
-// without reaching it.
-func bootWaitDone(elapsed, expect time.Duration) int {
-	if expect <= 0 {
-		expect = defaultBootEstimate
-	}
-	return bootProgressFrom + estimatedDone(elapsed, expect, bootProgressTo-bootProgressFrom)
+func (m *Manager) bootProgressStore() bootprogress.Store {
+	return bootprogress.Store{AvdHome: m.Root.AvdHome()}
 }
 
-// estimatedDone is the shared curve of the boot wait and timed reclaim stages.
-// The end of a span is reserved for a real completion, even on a long overrun.
-func estimatedDone(elapsed, expect time.Duration, span int) int {
-	return contract.EstimatedDone(elapsed, expect, span)
-}
-
-// bootEstimateOf is the boot time expected from the last boots (seconds, oldest first): their median, or
-// defaultBootEstimate when there are none.
-func bootEstimateOf(seconds []float64) time.Duration {
-	return medianEstimate(seconds, defaultBootEstimate)
-}
-
-func medianEstimate(seconds []float64, fallback time.Duration) time.Duration {
-	return contract.MedianEstimate(seconds, fallback)
-}
-
-// bootHistory is the content of bootHistoryPath: the boot times of the last launches (launch to sys.boot_completed, as
-// StartResult.BootSeconds), oldest first.
-type bootHistory struct {
-	Seconds []float64 `json:"seconds"`
-}
-
-// bootHistoryPath is <root>\avd\.mas_<i>.boot-times.json.
-func (m *Manager) bootHistoryPath(i int) string {
-	return filepath.Join(m.Root.AvdHome(), "."+root.AvdName(i)+".boot-times.json")
-}
-
-func (m *Manager) readBootHistory(i int) bootHistory {
-	var h bootHistory
-	if b, err := os.ReadFile(m.bootHistoryPath(i)); err == nil {
-		_ = json.Unmarshal(b, &h)
-	}
-	return h
-}
-
-// bootEstimate is how long instance i is expected to take from launch to sys.boot_completed.
-func (m *Manager) bootEstimate(i int) time.Duration {
-	return bootEstimateOf(m.readBootHistory(i).Seconds)
-}
-
-// recordBootSeconds adds the boot time of a launch of instance i (the caller holds the start lock); a failure only costs
-// the estimate, so it is a debug line.
 func (m *Manager) recordBootSeconds(i int, seconds float64) {
-	if !(seconds > 0) || math.IsInf(seconds, 0) {
-		return
-	}
-	h := m.readBootHistory(i)
-	h.Seconds = append(h.Seconds, math.Round(seconds*10)/10)
-	if n := len(h.Seconds); n > bootHistoryMax {
-		h.Seconds = h.Seconds[n-bootHistoryMax:]
-	}
-	b, err := json.Marshal(h)
-	if err == nil {
-		err = writeFileReplace(m.bootHistoryPath(i), b, "boot-times")
-	}
-	if err != nil {
+	if err := m.bootProgressStore().RecordSeconds(i, seconds); err != nil {
 		m.Log.Debugf("实例 %d 记不下这次开机用时: %v", i, err)
 	}
 }
 
-// bootProgressState is the content of bootProgressPath: the bar of the start of round Round.
-type bootProgressState struct {
-	Round string `json:"round"`
-	Step  string `json:"step"`
-	Done  int    `json:"done"`
-}
-
-// bootProgressPath is <root>\avd\.mas_<i>.boot-progress.json.
-func (m *Manager) bootProgressPath(i int) string {
-	return filepath.Join(m.Root.AvdHome(), "."+root.AvdName(i)+".boot-progress.json")
-}
-
 func (m *Manager) publishBootProgress(i int, round, step string, done int) {
-	b, err := json.Marshal(bootProgressState{Round: round, Step: step, Done: done})
-	if err == nil {
-		err = writeFileReplace(m.bootProgressPath(i), b, round)
-	}
-	if err != nil {
+	if err := m.bootProgressStore().Publish(i, round, step, done); err != nil {
 		m.Log.Debugf("实例 %d 记不下开机进度: %v", i, err)
 	}
 }
 
-// readBootProgress is the bar a start published; ok=false when there is none (or it cannot be read). Whether that start
-// still runs is the reader's to check (the start lock, the round).
-func (m *Manager) readBootProgress(i int) (bootProgressState, bool) {
-	var s bootProgressState
-	b, err := os.ReadFile(m.bootProgressPath(i))
-	if err != nil || json.Unmarshal(b, &s) != nil || s.Round == "" || s.Done <= 0 {
-		return bootProgressState{}, false
-	}
-	return s, true
-}
-
 func (m *Manager) clearBootProgress(i int) {
-	if err := os.Remove(m.bootProgressPath(i)); err != nil && !os.IsNotExist(err) {
+	if err := m.bootProgressStore().Clear(i); err != nil {
 		m.Log.Debugf("实例 %d 删不掉开机进度: %v", i, err)
 	}
 }
@@ -147,7 +30,7 @@ func (m *Manager) startBar(i int, startHeld bool) int {
 	if task, ok := m.readBridgeBoot(i); ok {
 		return task.Done
 	}
-	if p, ok := m.readBootProgress(i); ok && startHeld {
+	if p, ok := m.bootProgressStore().Read(i); ok && startHeld {
 		return p.Done
 	}
 	return 0

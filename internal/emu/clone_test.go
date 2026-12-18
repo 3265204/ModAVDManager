@@ -8,6 +8,8 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"io"
+	"modavd/internal/emu/clonetree"
+	"modavd/internal/emu/provision"
 	"os"
 	"path/filepath"
 	"strings"
@@ -137,7 +139,7 @@ func cloneTestSetup(t *testing.T) (*Manager, *fakeCloneQemuImg, *avd.Instance) {
 // nothingOf1: no trace of instance 1 (the clone's index) is left: files, metadata, lock files.
 func nothingOf1(t *testing.T, m *Manager, label string) {
 	t.Helper()
-	if left := instanceLeftovers(m.Root, 1); len(left) != 0 {
+	if left := provision.Leftovers(m.Root, 1); len(left) != 0 {
 		t.Errorf("%s: left %v", label, left)
 	}
 	for _, kind := range []string{"create", "stop"} {
@@ -202,7 +204,7 @@ func TestCloneNextKeepsKeydisk(t *testing.T) {
 	}
 	if fi, err := os.Stat(filepath.Join(dst, "userdata.img")); err != nil || fi.Size() != logical {
 		t.Errorf("the sparse data disk copy: %v %v", fi, err)
-	} else if got := cloneOccupied(filepath.Join(dst, "userdata.img"), logical); got >= logical/4 {
+	} else if got := clonetree.Occupied(filepath.Join(dst, "userdata.img"), logical); got >= logical/4 {
 		t.Errorf("the data disk copy occupies %d of %d: not sparse", got, logical)
 	}
 	if calls := fake.ran("convert"); len(calls) != 0 {
@@ -322,7 +324,7 @@ func nothingOfOtherInstances(t *testing.T, m *Manager, keep ...int) {
 		if kept[i] || !root.ValidIndex(i) {
 			continue
 		}
-		if left := instanceLeftovers(m.Root, i); len(left) != 0 {
+		if left := provision.Leftovers(m.Root, i); len(left) != 0 {
 			t.Errorf("leftover of instance %d: %v", i, left)
 		}
 		for _, kind := range []string{"create", "stop"} {
@@ -543,7 +545,7 @@ func sparseTestFile(t *testing.T, path string, logical int64, chunks map[int64][
 	if err := f.Sync(); err != nil {
 		t.Fatal(err)
 	}
-	return uint64(cloneOccupied(path, logical))
+	return uint64(clonetree.Occupied(path, logical))
 }
 
 func fileHash(t *testing.T, path string) [sha256.Size]byte {
@@ -578,19 +580,19 @@ func TestCloneSparseDataDiskStaysSparse(t *testing.T) {
 	if occupied >= logical/4 {
 		t.Fatalf("the source is not sparse: %d of %d", occupied, logical)
 	}
-	files, need, err := m.clonePlan(context.Background(), srcDir, engine.Spec{}, "")
+	files, need, err := m.cloneFiles().Plan(context.Background(), srcDir, engine.Spec{}, "")
 	if err != nil || len(files) != 1 {
 		t.Fatalf("plan %v: %v", files, err)
 	}
 	if need != int64(occupied) || need >= logical/4 {
 		t.Errorf("plan counts %d bytes, the file occupies %d of %d", need, occupied, logical)
 	}
-	copied, err := m.cloneCopy(context.Background(), 6, srcDir, dstDir, files, need, nil)
+	copied, err := m.cloneFiles().Copy(context.Background(), 6, srcDir, dstDir, files, need, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	dst := filepath.Join(dstDir, "userdata.img")
-	target := cloneOccupied(dst, logical)
+	target := clonetree.Occupied(dst, logical)
 	if target >= logical/4 {
 		t.Errorf("the copy occupies %d of %d: not sparse", target, logical)
 	}
@@ -618,7 +620,7 @@ func TestClonePlanCountsFullLengthWithoutSparseCopy(t *testing.T) {
 	saved := cloneSparseCopy
 	cloneSparseCopy = false
 	defer func() { cloneSparseCopy = saved }()
-	files, need, err := m.clonePlan(context.Background(), dir, engine.Spec{}, "")
+	files, need, err := m.cloneFiles().Plan(context.Background(), dir, engine.Spec{}, "")
 	if err != nil || len(files) != 1 {
 		t.Fatalf("plan %v: %v", files, err)
 	}
@@ -639,7 +641,7 @@ func TestSparseCopyCanceledMidwayRemovesTarget(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	var written int64
-	handled, err := sparseCopyFile(ctx, src, dst, logical, make([]byte, 4096), func(n int64) {
+	handled, err := clonetree.CopySparse(ctx, src, dst, logical, make([]byte, 4096), func(n int64) {
 		if written += n; written >= 4096 {
 			cancel()
 		}
@@ -659,7 +661,7 @@ func TestCloneFallbackRechecksRoom(t *testing.T) {
 	srcDir, dstDir := t.TempDir(), t.TempDir()
 	const logical = 64 << 20
 	sparseTestFile(t, filepath.Join(srcDir, "userdata.img"), logical, map[int64][]byte{0: []byte("header")})
-	files, need, err := m.clonePlan(context.Background(), srcDir, engine.Spec{}, "")
+	files, need, err := m.cloneFiles().Plan(context.Background(), srcDir, engine.Spec{}, "")
 	if err != nil || len(files) != 1 || need >= logical {
 		t.Fatalf("plan %v need %d: %v", files, need, err)
 	}
@@ -669,7 +671,7 @@ func TestCloneFallbackRechecksRoom(t *testing.T) {
 	}
 	cloneDiskFree = func(string) (uint64, error) { return uint64(logical) - 1, nil }
 	t.Cleanup(func() { cloneSparseCopyFile, cloneDiskFree = savedCopy, savedFree })
-	if _, err := m.cloneCopy(context.Background(), 6, srcDir, dstDir, files, need, nil); errs.CodeOf(err) != errs.PrecheckFailed {
+	if _, err := m.cloneFiles().Copy(context.Background(), 6, srcDir, dstDir, files, need, nil); errs.CodeOf(err) != errs.PrecheckFailed {
 		t.Fatalf("fallback with no room: %v", err)
 	}
 }
@@ -727,7 +729,7 @@ func TestCloneRefusesBusySource(t *testing.T) {
 	}
 	nothingOf1(t, m, "bad title")
 	// a source whose setup failed is refused
-	if err := m.setCreation(0, creationFailed, "boom", ""); err != nil {
+	if err := m.creationAttempt().Set(0, creationFailed, "boom", ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := m.Clone(ctx, 0, CloneRequest{}); errs.CodeOf(err) != errs.NotReady {
@@ -739,7 +741,7 @@ func TestCloneRefusesBusySource(t *testing.T) {
 func TestCloneRefusesWithoutRoom(t *testing.T) {
 	m, _, src := cloneTestSetup(t)
 	spec, _ := engine.For(engine.Next)
-	_, n, err := m.clonePlan(context.Background(), src.Dir, spec, "")
+	_, n, err := m.cloneFiles().Plan(context.Background(), src.Dir, spec, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -852,7 +854,7 @@ func TestCloneBackings(t *testing.T) {
 	if _, err := m.Clone(context.Background(), 0, CloneRequest{}); errs.CodeOf(err) != errs.Unsupported {
 		t.Fatalf("snapshots: %v", err)
 	}
-	if left := instanceLeftovers(m.Root, 2); len(left) != 0 {
+	if left := provision.Leftovers(m.Root, 2); len(left) != 0 {
 		t.Errorf("snapshots: left %v", left)
 	}
 }

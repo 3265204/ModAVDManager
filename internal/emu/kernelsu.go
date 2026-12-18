@@ -258,7 +258,7 @@ func (m *Manager) kernelSUCheck(i int, action string) (*avd.Instance, error) {
 	if err := requireEngineFeature(spec, spec.Features.KernelSU, "KernelSU"); err != nil {
 		return nil, err
 	}
-	if err := m.notCreated(i, "不能操作 KernelSU"); err != nil {
+	if err := m.creationAttempt().RequireReady(i, "不能操作 KernelSU"); err != nil {
 		return nil, err
 	}
 	if !bridgeGuestSupported(in.Config) {

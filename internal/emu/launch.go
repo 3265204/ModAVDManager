@@ -2,13 +2,13 @@ package emu
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
+
+	"modavd/internal/emu/contract"
+	"modavd/internal/emu/hostlaunch"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -22,7 +22,6 @@ import (
 	"modavd/internal/instsettings"
 	"modavd/internal/keymap"
 	"modavd/internal/root"
-	"modavd/internal/theme"
 )
 
 // adbServerStartTimeout is how long a launch waits for the private server (AUTO-MAS ensure_adb_server default).
@@ -320,12 +319,12 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 		gpuMode: inst.Config.Value("hw.gpu.mode")}
 	o.nextRamdisk = ramdisk
 	o.nextServiceID = serviceID
-	span := bootTiming(ctx).begin("balloon-launch-plan")
+	span := bootTiming(ctx).Begin("balloon-launch-plan")
 	o.nextBalloon = m.nextBalloonEnabled(settings, ramdisk)
 	if o.nextBalloon {
-		span.end("configured")
+		span.End("configured")
 	} else {
-		span.end("omitted")
+		span.End("omitted")
 	}
 	args, err := launchArgsFor(k, inst, port, memoryMB, o, m.qemuPassthroughArgs(k, inst, settings)...)
 	if err != nil {
@@ -347,7 +346,7 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 		}
 	}
 	m.pruneLogs(i)
-	logPath, err := emulatorLogPath(m.Root.LogsDir(), inst.Name)
+	logPath, err := hostlaunch.LogPath(m.Root.LogsDir(), inst.Name)
 	if err != nil {
 		return nil, errs.Wrap(errs.Internal, err, "创建模拟器日志失败: "+err.Error())
 	}
@@ -388,10 +387,10 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 			audio = "不带声卡（-no-audio）"
 		}
 		m.Log.Infof("启动 ModAVD 实例 %d（新引擎，无头（-no-window），%d MB / %s 核，%s，ANDROID_EMU_VK_HIDE_REBAR=%s）: emulator %s",
-			i, memoryMB, cpu, audio, hideRebar, strings.Join(args, " "))
+			i, memoryMB, cpu, audio, hostlaunch.HideRebar, strings.Join(args, " "))
 	} else {
 		m.Log.Infof("启动 ModAVD 实例 %d（%s，%dp %d Hz，%d MB / %s 核，%s%s，ANDROID_EMU_VK_HIDE_REBAR=%s%s）: emulator %s",
-			i, mode, inst.Resolution(), inst.FPS(), memoryMB, cpu, balloon, card, hideRebar, extra, strings.Join(args, " "))
+			i, mode, inst.Resolution(), inst.FPS(), memoryMB, cpu, balloon, card, hostlaunch.HideRebar, extra, strings.Join(args, " "))
 	}
 	env := append(regionalEnv, settingsEnv...)
 	return &launchPlan{engine: k, args: args, env: env, logPath: logPath, memoryMB: memoryMB, nextServices: nextServices}, nil
@@ -433,88 +432,6 @@ func launchArgsFor(k engine.Kind, inst *avd.Instance, console, memoryMB int, o l
 		o.nextPlay = inst.NextPlay()
 	}
 	return ops.LaunchArgs(inst.Name, console, memoryMB, o, qemuExtra...)
-}
-
-// otherRootInstance is the process listening on one of instance i's ports in plan (console, adb, gRPC) when it is the
-// same-numbered instance of another root on the same ports: a qemu-system* whose command line has "-avd mas_<i>" and
-// "-ports <console>,..." (cmdlineMatches) that adb.QemuBelongsTo does not give to m.Root. where names that instance:
-// the avd.dir of its emulator runtime file (in adb.EmulatorDiscoveryDir, where qemu writes it and adb.QemuBelongsTo
-// reads it), else its executable. found=false also when the listener table or a process cannot be read: the port
-// check after the host checks still reports busy ports.
-func (m *Manager) otherRootInstance(plan root.PortPlan, i int) (p host.Process, where string, found bool) {
-	console := plan.Console(i)
-	ls, err := host.Listeners()
-	if err != nil {
-		return host.Process{}, "", false
-	}
-	seen := map[uint32]bool{}
-	for _, l := range ls {
-		if l.Port < console || l.Port > console+2 || l.PID == 0 || seen[l.PID] {
-			continue
-		}
-		seen[l.PID] = true
-		q, ok := host.FindProcess(l.PID)
-		if !ok {
-			continue
-		}
-		cmdline, err := q.CommandLine()
-		if err != nil {
-			continue
-		}
-		if otherRootQemu(q, cmdline, i, console, func(q host.Process) bool { return claimProcess(m.Root, i, q) }) {
-			kind, _ := instanceEngine(m.Root, i)
-			return q, qemuWhere(runtimeAvdDir(discoveryDirFor(m.Root, kind), q), cmdline), true
-		}
-	}
-	return host.Process{}, "", false
-}
-
-// otherRootQemu: q (with its command line) is instance i of some root by name and console port, and ours says it is
-// not m.Root's.
-func otherRootQemu(q host.Process, cmdline []string, i, console int, ours func(host.Process) bool) bool {
-	return isQemuName(q.Name) && cmdlineMatches(cmdline, root.AvdName(i), console) && !ours(q)
-}
-
-// otherRootBusy is the error of a start whose ports the same-numbered instance of another root holds.
-func otherRootBusy(i int, p host.Process, where string) *errs.Error {
-	return errs.WithDetails(errs.Newf(errs.Busy, "ModAVD 实例 %d 的端口被另一个根目录的同编号实例占用（pid %d，%s）", i, p.PID, where).
-		WithAdvice("先在那个根目录把它关掉再启动"), map[string]string{errs.Reason: "port_other_root"})
-}
-
-// qemuWhere names a qemu for the messages: avdDir when known, else its executable (argv[0]), else "路径读不到".
-func qemuWhere(avdDir string, cmdline []string) string {
-	if avdDir != "" {
-		return avdDir
-	}
-	if len(cmdline) > 0 && cmdline[0] != "" {
-		return cmdline[0]
-	}
-	return "路径读不到"
-}
-
-// runtimeAvdDir is the avd.dir= of q's runtime file pid_<pid>.ini in dir; "" when there is no current one (missing,
-// unreadable, without that line, or older than q: a leftover of an earlier process with that PID).
-func runtimeAvdDir(dir string, q host.Process) string {
-	path := filepath.Join(dir, "pid_"+strconv.FormatUint(uint64(q.PID), 10)+".ini")
-	st, err := os.Stat(path)
-	if err != nil || !st.Mode().IsRegular() {
-		return ""
-	}
-	if started := q.StartedAt(); !started.IsZero() && st.ModTime().Before(started) {
-		return ""
-	}
-	b, err := os.ReadFile(path)
-	if err != nil {
-		return ""
-	}
-	for _, line := range outputLines(string(b)) {
-		if key, value, ok := strings.Cut(line, "="); ok && strings.EqualFold(strings.TrimSpace(key), "avd.dir") {
-			if v := strings.TrimSpace(value); v != "" {
-				return v
-			}
-		}
-	}
-	return ""
 }
 
 // startEmulator starts emulator.exe with StartOrphan (AUTO-MAS launch_emulator): never as our child, so whoever ends
@@ -578,377 +495,6 @@ func (m *Manager) startEmulator(ctx context.Context, i int, plan *launchPlan, ne
 	return p, nil
 }
 
-// emulatorEnv is the private adb environment plus the emulator-only variables (AUTO-MAS launch_emulator):
-//   - the host GPU driver's shader cache in <root>\shader-cache, apart from the user's other programs, so it can be
-//     wiped by us (launcher -ShaderCache);
-//   - ANDROID_EMU_VK_HIDE_REBAR=1: the host's "device local + host visible" memory type (NVIDIA ReBAR) is reported to
-//     the guest as device local only. Endfield waited for write-combine drains on every vertex write there (title
-//     screen 14.6 -> 60 fps); games that never touch that memory are unaffected, emulators before mas-27 ignore it.
-//
-// Darwin keeps unified memory host-visible and does not inject the NVIDIA cache
-// settings. The backend keeps the last environment entry for each name, using
-// the platform's case rules, so these override inherited values.
-//
-// extra is the launch's own (launchPlan.env, regionalLaunch). KeepGuestTimeZoneEnv is never inherited: only
-// regionalLaunch decides it, so a boot that has to set the time zone does not get it from modavd's own environment.
-//
-// The new engine also gets its per-root LOCALAPPDATA and ANDROID_TMP (see the branch below); the classic engine gets
-// neither, so its environment is exactly what it was.
-func (m *Manager) emulatorEnv(k engine.Kind, i int, shaderCache string, extra ...string) ([]string, error) {
-	env := slices.DeleteFunc(m.ADB.Env(), func(kv string) bool {
-		key, _, _ := strings.Cut(kv, "=")
-		return strings.EqualFold(key, KeepGuestTimeZoneEnv) || strings.HasPrefix(strings.ToUpper(key), "MODAVD_KEYMAP_")
-	})
-	env = append(env, emulatorGPUEnv(shaderCache)...)
-	// Both the GUI and CLI handle the callback, even when --root points at
-	// another installation which has an older CLI or no CLI of its own.
-	exe, _ := os.Executable()
-	// The title bar's theme is the manager's saved one, the same whoever starts the instance (the manager, the CLI,
-	// AUTO-MAS through the CLI); it is read when the emulator starts (ModAVD/ModAVD#386).
-	env = append(env, "MODAVD_CLI="+exe,
-		root.EnvRoot+"="+m.Root.Dir, "MODAVD_INSTANCE_INDEX="+strconv.Itoa(i), theme.Env())
-	if k != engine.Next {
-		// The classic engine's environment is unchanged.
-		return append(env, extra...), nil
-	}
-	// The new engine wipes the shared discovery directory of other instances when
-	// it exits, so each root gets its own LOCALAPPDATA; its launcher also checks
-	// that ANDROID_TMP belongs to the current user. TEMP and TMP stay as they are.
-	local, tmp := nextEngineEnvDirs(m.Root)
-	for _, dir := range []string{local, tmp} {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			return nil, errs.Wrap(errs.Internal, err, fmt.Sprintf("建新引擎的进程目录 %s 失败: %v", dir, err))
-		}
-	}
-	env = append(env, extra...)
-	// The new engine starts crashpad_handler.exe at every launch; crash reporting is off (as in the manual
-	// on-machine tests). The classic engine's environment is unchanged.
-	// LOGNAME and HOSTNAME: the engine appends " <user>@<host>" to the adb public key it writes into the guest's
-	// bootconfig, taking the first set of LOGNAME/USER/USERNAME and HOSTNAME/COMPUTERNAME. A user or computer name
-	// that is not ASCII is a non-printable byte to the kernel's bootconfig parser: the whole bootconfig is dropped,
-	// first-stage init finds no fstab and the kernel panics a second into boot (WHPX "Unexpected VP exit code 4",
-	// seen on a user's machine 12-15). The two Windows does not set themselves come first in the engine's lookup;
-	// the comment is only a label, adb authorizes by the key.
-	return append(env, "LOCALAPPDATA="+local, "ANDROID_TMP="+tmp, "ANDROID_EMU_ENABLE_CRASH_REPORTING=0",
-		"LOGNAME="+nextKeyLabel, "HOSTNAME="+nextKeyLabel), nil
-}
-
-// nextKeyLabel is the ASCII user and host name the new engine puts after the adb public key (see emulatorEnv).
-const nextKeyLabel = "modavd"
-
-// nextEngineEnvDirs are the per-root process directories of the new engine
-// (ENGINE-DESIGN §2.6, names for the maintainer to confirm): LOCALAPPDATA is
-// private to the root, ANDROID_TMP is a directory the current user owns. All
-// new-engine instances of one root share them.
-func nextEngineEnvDirs(r *root.Root) (localAppData, androidTmp string) {
-	spec, _ := engine.For(engine.Next)
-	return filepath.Join(r.Dir, spec.LocalAppDataRel), filepath.Join(r.Dir, spec.AndroidTmpRel)
-}
-
-func keymapLaunchEnv(r *root.Root, index int, attach bool) []string {
-	if !attach || !root.CurrentPlatform().Windows() {
-		return nil
-	}
-	// Both Manager and CLI can handle the editor callback. Use the binary
-	// that launched this window so --root can point at an older package.
-	exe, _ := os.Executable()
-	document := keymap.Path(r, index)
-	// Bind the writable instance to its document. A standalone launch can
-	// override any of the individual variables inherited from a managed window.
-	owner, _ := json.Marshal(struct {
-		Root     string `json:"root"`
-		Instance int    `json:"instance"`
-		Document string `json:"document"`
-	}{r.Dir, index, document})
-	return []string{
-		"MODAVD_KEYMAP_DOCUMENT=" + document,
-		"MODAVD_KEYMAP_MANAGER_PROTOCOL=1",
-		"MODAVD_KEYMAP_CAPABILITY_REPORT=" + document + ".capabilities.json",
-		"MODAVD_KEYMAP_MANAGED_CONTEXT=" + string(owner),
-		"MODAVD_KEYMAP_CLI=" + exe,
-		"MODAVD_KEYMAP_INSTANCE=" + strconv.Itoa(index),
-		"MODAVD_KEYMAP_ROOT=" + r.Dir,
-	}
-}
-
-const SaveUserOrientationArg = "__save-user-orientation"
-
-// RunSaveUserOrientation handles the emulator's notification after a successful
-// title-bar rotation. The same executable which launched it owns the protocol.
-func RunSaveUserOrientation(args []string, stderr io.Writer) int {
-	if len(args) != 3 || !filepath.IsAbs(args[0]) {
-		return 2
-	}
-	i, err := strconv.Atoi(args[1])
-	if err != nil || !root.ValidIndex(i) {
-		return 2
-	}
-	r, err := root.New(args[0])
-	if err == nil {
-		m := New(r, nil)
-		qemu, _ := host.FindProcess(uint32(os.Getppid()))
-		err = m.saveUserOrientation(i, qemu, args[2])
-	}
-	if err != nil {
-		fmt.Fprintln(stderr, err)
-		return errs.ExitCode(err)
-	}
-	return 0
-}
-
-// Keep the user's confirmed quarter-turn when boot setup and a click overlap.
-// Both writers hold the instance config lock only for the orientation update.
-func (m *Manager) saveUserOrientation(i int, qemu host.Process, orientation string) error {
-	angle := os.Getenv("MODAVD_USER_ROTATION")
-	if angle != "" && (len(angle) != 1 || angle[0] < '0' || angle[0] > '3') {
-		return errs.New(errs.InvalidArgument, "标题栏旋转角度无效")
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
-	defer cancel()
-	lock, err := m.Root.LockInstanceConfig(i)
-	if err != nil {
-		return err
-	}
-	defer lock.Unlock()
-	marker, pending := m.readSetupMarker(i)
-	_, recorded := m.readBootRecord(i)
-	// Which caller the callback may have is the engine's decision: an unreadable or
-	// unknown engine is refused before anything is written.
-	kind, err := readInstanceEngine(m, i, "没有保存方向")
-	if err != nil {
-		return err
-	}
-	if kind == engine.Next {
-		return m.saveNextUserOrientationLocked(ctx, i, qemu, orientation, angle, marker, pending)
-	}
-	if angle == "" && !pending && !recorded && !isQemuName(qemu.Name) {
-		// Older callers only asked to persist the setting.
-		return avd.SaveUserOrientationLocked(m.Root, i, orientation)
-	}
-	current, running, err := startFindQemu(m, i)
-	if err != nil {
-		return err
-	}
-	if !running || qemu.Created == 0 || qemu.PID != current.PID || qemu.Created != current.Created {
-		return errs.New(errs.NotReady, "发出旋转请求的模拟器已退出")
-	}
-	return m.finishUserOrientationLocked(ctx, i, current, orientation, angle, marker, pending)
-}
-
-// saveNextUserOrientationLocked is the new engine's rotation callback: the caller must be
-// this instance's window program, verified by its record, and that record must belong to
-// the running engine's boot. An unavailable parent never reaches the older-caller save.
-func (m *Manager) saveNextUserOrientationLocked(ctx context.Context, i int, parent host.Process, orientation, angle string,
-	marker setupMarker, pending bool) error {
-	if parent.PID == 0 || !isWindowProgramName(parent.Name) {
-		return errs.New(errs.NotReady, "发出旋转请求的进程不是这个实例的窗口程序")
-	}
-	current, running, err := startFindQemu(m, i)
-	if err != nil {
-		return err
-	}
-	if !running {
-		return errs.New(errs.NotReady, "发出旋转请求的模拟器已退出")
-	}
-	p, rec, err := m.windowProgramCheck(i, &current)
-	if err != nil {
-		return err
-	}
-	if p.PID != parent.PID || p.Created != parent.Created {
-		return errs.Newf(errs.NotReady, "窗口程序的记录（PID %d）不是发出旋转请求的进程（PID %d）", p.PID, parent.PID)
-	}
-	if !windowRecordNamesBoot(rec, current) {
-		return errs.New(errs.NotReady, "窗口程序的记录不属于这次开机")
-	}
-	// A record that names only the launcher: the launcher's PID must still be that
-	// process, not a later one that reused it.
-	if rec.QemuPID == 0 && rec.EmulatorPID != 0 {
-		launcher, ok := windowProgramFind(rec.EmulatorPID)
-		if !ok || rec.EmulatorCreated == 0 || launcher.Created != rec.EmulatorCreated {
-			return errs.Newf(errs.NotReady, "窗口程序的记录里启动器（PID %d）不是现在的进程（创建时间对不上）", rec.EmulatorPID)
-		}
-	}
-	return m.finishUserOrientationLocked(ctx, i, current, orientation, angle, marker, pending)
-}
-
-// finishUserOrientationLocked saves the direction of the verified engine process q and
-// carries a click into the setup marker and the guest.
-func (m *Manager) finishUserOrientationLocked(ctx context.Context, i int, q host.Process, orientation, angle string,
-	marker setupMarker, pending bool) error {
-	inst, err := avd.Get(m.Root, i)
-	if err != nil {
-		return err
-	}
-	rot := bootUserRotation(inst, orientation)
-	if angle != "" {
-		actual := int(angle[0] - '0')
-		if rot%2 != actual%2 {
-			return errs.New(errs.InvalidArgument, "标题栏旋转角度无效")
-		}
-		rot = actual
-	}
-	if err := avd.SaveUserOrientationLocked(m.Root, i, orientation); err != nil {
-		return err
-	}
-	pending = pending && marker.matches(q)
-	if angle == "" && !pending {
-		return nil
-	}
-	if pending {
-		marker.Orientation, marker.ClickedRotation = orientation, &rot
-		if err := m.writeSetupMarkerLocked(i, marker); err != nil {
-			return err
-		}
-	}
-	// A click may have reached Android before boot setup, but its callback
-	// acquired the config lock afterwards. Restore the exact turn in that case.
-	_, err = m.applyUserRotation(ctx, i, orientation, rot, 3*time.Second)
-	return err
-}
-
-// logTail is the last n non-empty lines of the emulator log joined by " | " (AUTO-MAS _log_tail), for the error when
-// emulator.exe exits before qemu shows up. Only the last 64 KiB are read.
-// kernelConsoleLine is a guest kernel console line ("[    1.234567] ..."), which the new engine's log has
-// (-show-kernel, launch_next.go). logTail leaves them out: the failure message keeps the engine's own lines, the
-// kernel's stay in the log and the problem report.
-var kernelConsoleLine = regexp.MustCompile(`^\s*\[\s*\d+\.\d+\]`)
-
-func logTail(path string, n int) string {
-	return logTailFrom(path, 0, n)
-}
-
-// logTailFrom is logTail over what was appended at or after from (a launch's
-// output, leaving an older log out). A file that did not grow past from has
-// nothing to show: its old content is not this run's.
-func logTailFrom(path string, from int64, n int) string {
-	if path == "" {
-		return ""
-	}
-	f, err := os.Open(path)
-	if err != nil {
-		return ""
-	}
-	defer f.Close()
-	st, err := f.Stat()
-	if err != nil || st.Size() <= from {
-		return ""
-	}
-	const window = 64 << 10
-	start := from
-	if st.Size()-start > window {
-		start = st.Size() - window
-	}
-	if _, err := f.Seek(start, io.SeekStart); err != nil {
-		return ""
-	}
-	b, err := io.ReadAll(f)
-	if err != nil {
-		return ""
-	}
-	var lines []string
-	for _, line := range outputLines(strings.ToValidUTF8(string(b), "\uFFFD")) {
-		if strings.TrimSpace(line) != "" && !kernelConsoleLine.MatchString(line) {
-			lines = append(lines, line)
-		}
-	}
-	if len(lines) > n {
-		lines = lines[len(lines)-n:]
-	}
-	return strings.Join(lines, " | ")
-}
-
-// logSize is path's size now, 0 when it does not exist or cannot be read.
-func logSize(path string) int64 {
-	if st, err := os.Stat(path); err == nil {
-		return st.Size()
-	}
-	return 0
-}
-
-// emulatorMemoryMarkers are what the emulator writes before it quits for lack of host memory: util/oslib-win32.c and
-// oslib-posix.c (the guest RAM does not fit in what the host can still commit), exec.c (the guest RAM could not be set
-// up), qemu_oom_check and android/utils (any other allocation).
-var emulatorMemoryMarkers = []string{
-	"Insufficient RAM free for launching emulator",
-	"cannot set up guest memory",
-	"Failed to allocate memory",
-	"PANIC: not enough memory",
-}
-
-// bootOutOfMemory: the emulator log of this boot (a new file per boot) says the host could not give it memory.
-func bootOutOfMemory(logPath string) bool {
-	for _, marker := range emulatorMemoryMarkers {
-		if fileContains(logPath, marker) {
-			return true
-		}
-	}
-	return false
-}
-
-// whpxAccessDenied matches what the emulator writes when Windows refuses to create its virtual machine with access
-// denied (ModAVD/ModAVD#301): qemu's WHPX setup, WHvCreatePartition or WHvSetupPartition returning E_ACCESSDENIED
-// ("WHPX: Failed to setup partition, hr=80070005"). Seen while a game with kernel anti-cheat (EA AntiCheat) ran, the
-// acceleration check passing; once the game had quit, the next boot worked. Other hr values of these calls have other
-// causes and stay ordinary failures, as does every other WHPX message. report/collect.go has the same pattern.
-var whpxAccessDenied = regexp.MustCompile(`(?i)WHPX: Failed to (?:create|setup) partition, hr=(?:0x)?80070005\b`)
-
-// bootHypervisorDenied: the emulator log of this boot says Windows refused to create the virtual machine
-// (whpxAccessDenied).
-func bootHypervisorDenied(logPath string) bool {
-	if logPath == "" {
-		return false
-	}
-	b, err := os.ReadFile(logPath)
-	return err == nil && whpxAccessDenied.Match(b)
-}
-
-// hypervisorDeniedAdvice is what to do about a boot whose virtual machine Windows refused: no setting of ours helps,
-// and the user's games are left alone.
-const hypervisorDeniedAdvice = "先退出带反作弊的游戏（比如用 EA AntiCheat 的），它的反作弊后台服务还在的话也关掉，再开机，不用重启电脑；" +
-	"没开这类游戏的话，看看安全软件有没有拦着虚拟化"
-
-// hypervisorDenied is e with hypervisorDeniedAdvice and the reason HypervisorAccessDenied, for callers (AUTO-MAS)
-// that show it and try again later rather than count an ordinary failure.
-func hypervisorDenied(e *errs.Error) error {
-	return errs.WithDetail(e.WithAdvice(hypervisorDeniedAdvice), errs.Reason, errs.HypervisorAccessDenied)
-}
-
-// bootTimeoutError is the boot wait's error when Android did not finish booting within timeout: a timeout, which
-// names Windows refusing the virtual machine when the emulator log of this boot says so (bootHypervisorDenied).
-func bootTimeoutError(i int, timeout time.Duration, logsDir, logPath string) error {
-	if bootHypervisorDenied(logPath) {
-		return hypervisorDenied(errs.Newf(errs.Timeout, "ModAVD 实例 %d 启动超时（%.0f 秒内安卓没有启动完成）："+
-			"模拟器日志里 Windows 拒绝了创建虚拟机（WHPX 返回拒绝访问，hr=80070005），多半是电脑上开着带内核级反作弊的游戏，或者安全软件在阻止；日志见 %s",
-			i, timeout.Seconds(), logsDir))
-	}
-	return errs.Newf(errs.Timeout, "ModAVD 实例 %d 启动超时（%.0f 秒内安卓没有启动完成），日志见 %s", i, timeout.Seconds(), logsDir)
-}
-
-// emulatorExitedError is the error of a boot whose emulator.exe exited before qemu showed up (code: its exit code, or
-// "未知"): Windows refusing the virtual machine (bootHypervisorDenied) or insufficient memory (bootOutOfMemory) when
-// its log says so, else launch failed. Host memory is not checked before a boot, so this is where a boot that does
-// not get its memory is told apart.
-func emulatorExitedError(i int, code, logPath string) error {
-	if bootHypervisorDenied(logPath) {
-		return hypervisorDenied(errs.Newf(errs.LaunchFailed, "ModAVD 实例 %d 启动失败：Windows 拒绝了创建虚拟机（WHPX 返回拒绝访问，hr=80070005），"+
-			"多半是电脑上开着带内核级反作弊的游戏，或者安全软件在阻止（emulator.exe 退出码 %s）：%s", i, code, logTail(logPath, 8)))
-	}
-	if bootOutOfMemory(logPath) {
-		return errs.Newf(errs.InsufficientMemory, "ModAVD 实例 %d 启动失败：电脑内存不足，模拟器分不到实例的内存（emulator.exe 退出码 %s）：%s",
-			i, code, logTail(logPath, 8)).WithAdvice("请关闭部分程序、调小实例内存，或调大虚拟内存（页面文件）")
-	}
-	return errs.Newf(errs.LaunchFailed, "ModAVD 实例 %d 启动失败（emulator.exe 退出码 %s）：%s", i, code, logTail(logPath, 8))
-}
-
-// fileContains reports whether the file holds needle (the emulator log's modavd_ime line).
-func fileContains(path, needle string) bool {
-	if path == "" {
-		return false
-	}
-	b, err := os.ReadFile(path)
-	return err == nil && strings.Contains(string(b), needle)
-}
-
 func joinInts(v []int, sep string) string {
 	s := make([]string, len(v))
 	for k, n := range v {
@@ -960,13 +506,7 @@ func joinInts(v []int, sep string) string {
 // outputLines splits like Python's str.splitlines for the separators adb output has (\r\n, \n, \r); no trailing
 // empty element.
 func outputLines(s string) []string {
-	s = strings.ReplaceAll(s, "\r\n", "\n")
-	s = strings.ReplaceAll(s, "\r", "\n")
-	s = strings.TrimSuffix(s, "\n")
-	if s == "" {
-		return nil
-	}
-	return strings.Split(s, "\n")
+	return contract.OutputLines(s)
 }
 
 func regularFile(path string) bool {

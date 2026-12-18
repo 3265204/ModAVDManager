@@ -314,7 +314,7 @@ func TestE25R3SameBootStartRetriesRequiredProxyReceipt(t *testing.T) {
 			if errs.CodeOf(err) != errs.NotReady || done || res != nil || !m.nextBootProxyPending(in.Index, q, func() string { return bootID }) {
 				t.Fatalf("reported ready without a matching proxy receipt: res=%+v err=%v done=%t", res, err, done)
 			}
-			if rr, ok := m.readReady(in.Index); ok && rr.Done && rr.BootID == bootID {
+			if rr, ok := m.readiness().Read(in.Index); ok && rr.Done && rr.BootID == bootID {
 				t.Fatal("marked failed boot ready")
 			}
 		} else if err != nil || !done || res == nil || res.Launched || m.nextBootProxyPending(in.Index, q, func() string { return bootID }) {

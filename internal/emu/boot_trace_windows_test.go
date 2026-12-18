@@ -205,7 +205,7 @@ func TestBootTimingClassicRejectsForeignTrace(t *testing.T) {
 	if err := m.Root.UpdateInstanceMeta(i, map[string]*jsonord.Value{"initialized": jsonord.NewBool(true)}); err != nil {
 		t.Fatal(err)
 	}
-	foreign := &bootTrace{start: time.Now(), request: "parent", instance: 6}
+	foreign := newBootTrace(time.Now(), "parent", 6)
 	ctx := context.WithValue(t.Context(), bootTraceKey{}, foreign)
 	called := false
 	withVar(t, &startInstanceStep, func(_ *Manager, ctx context.Context, inst *avd.Instance, _ StartOptions, _ time.Time) (*StartResult, error) {
@@ -213,13 +213,13 @@ func TestBootTimingClassicRejectsForeignTrace(t *testing.T) {
 		if inst.Engine != engine.Classic || bootTiming(ctx) != nil {
 			t.Fatalf("Classic boot inherited another instance's trace")
 		}
-		bootTiming(ctx).event("fixture", "observed")
+		bootTiming(ctx).Event("fixture", "observed")
 		return &StartResult{}, nil
 	})
 	if _, err := m.Start(ctx, i, StartOptions{NoBridge: true}); err != nil || !called {
 		t.Fatalf("Classic start did not reach fixture: called=%t err=%v", called, err)
 	}
-	if foreign.lines.Len() != 0 {
+	if foreign.Text() != "" {
 		t.Fatal("Classic polluted parent trace")
 	}
 	entries, err := filepath.Glob(filepath.Join(m.Root.LogsDir(), "*boot-timing*"))

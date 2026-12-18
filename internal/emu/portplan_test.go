@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"modavd/internal/emu/provision"
 	"net"
 	"os"
 	"path/filepath"
@@ -431,8 +432,8 @@ func TestLegacyPortPlanNormalShutdown(t *testing.T) {
 			qemuScan = func([]int) map[int]win.Process { return map[int]win.Process{6: self} }
 			stopOpsOf = func(mm *Manager, ctx context.Context, i int, _ win.Process) stopOps {
 				ops := mm.stopOpsFor(ctx, i, win.Process{PID: 0xFFFFFFFC})
-				ops.consoleKill = func(time.Duration) error { t.Fatal("unexpected console kill"); return nil }
-				ops.forceKill = func(time.Duration) error { t.Fatal("unexpected force kill"); return nil }
+				ops.ConsoleKill = func(time.Duration) error { t.Fatal("unexpected console kill"); return nil }
+				ops.ForceKill = func(time.Duration) error { t.Fatal("unexpected force kill"); return nil }
 				return ops
 			}
 			t.Cleanup(func() { qemuScan, stopOpsOf = savedScan, savedOps })
@@ -492,7 +493,7 @@ func TestPortBaseRefused(t *testing.T) {
 		if _, err := m.Create(ctx, CreateRequest{filesOnly: true, Index: &six}); errs.CodeOf(err) != errs.InvalidArgument {
 			t.Errorf("%s: Create = %v", meta, err)
 		}
-		if left := instanceFilesOnDisk(r, 6); len(left) > 0 {
+		if left := provision.FilesOnDisk(r, 6); len(left) > 0 {
 			t.Errorf("%s: Create left %v", meta, left)
 		}
 		if _, err := m.FreeIndex(); errs.CodeOf(err) != errs.InvalidArgument {

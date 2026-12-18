@@ -4,11 +4,12 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
-	"path/filepath"
 	"testing"
 	"time"
 
 	"modavd/internal/adb"
+	"modavd/internal/emu/bootprogress"
+	"modavd/internal/emu/contract"
 	"modavd/internal/logx"
 	"modavd/internal/root"
 	"modavd/internal/testutil"
@@ -27,105 +28,14 @@ func bootTestManager(t *testing.T) *Manager {
 	return &Manager{Root: r, Log: logx.Nop(), ADB: adb.New(r, logx.Nop())}
 }
 
-// TestBootWaitDone: the boot wait's bar goes evenly to bootEstimateShare of its span while the estimate lasts, then on
-// towards its end without ever reaching it; it never goes back, and an estimate of zero is the default one.
-func TestBootWaitDone(t *testing.T) {
-	span := float64(bootProgressTo - bootProgressFrom)
-	expect := 20 * time.Second
-	if got := bootWaitDone(0, expect); got != bootProgressFrom {
-		t.Errorf("at the start: %d, want %d", got, bootProgressFrom)
-	}
-	if got, want := bootWaitDone(10*time.Second, expect), bootProgressFrom+int(span*bootEstimateShare/2); got != want {
-		t.Errorf("half the estimate: %d, want %d", got, want)
-	}
-	if got, want := bootWaitDone(expect, expect), bootProgressFrom+int(span*bootEstimateShare); got != want {
-		t.Errorf("the estimate used up: %d, want %d", got, want)
-	}
-	// past the estimate: closer and closer to the end, never at it
-	past := bootWaitDone(2*expect, expect)
-	if past <= bootWaitDone(expect, expect) || past >= bootProgressTo {
-		t.Errorf("one estimate over: %d", past)
-	}
-	if got := bootWaitDone(100*expect, expect); got != bootProgressTo-1 {
-		t.Errorf("far over the estimate: %d, want %d", got, bootProgressTo-1)
-	}
-	last := -1
-	for s := 0; s <= 600; s++ {
-		got := bootWaitDone(time.Duration(s)*time.Second, expect)
-		if got < last || got < bootProgressFrom || got >= bootProgressTo {
-			t.Fatalf("at %d s: %d after %d", s, got, last)
-		}
-		last = got
-	}
-	// no estimate: the default one
-	if bootWaitDone(defaultBootEstimate, 0) != bootWaitDone(defaultBootEstimate, defaultBootEstimate) {
-		t.Error("an estimate of zero is not the default")
-	}
-	// a negative elapsed time (a clock step) is the start
-	if got := bootWaitDone(-time.Second, expect); got != bootProgressFrom {
-		t.Errorf("negative elapsed: %d", got)
-	}
-}
-
-// TestBootEstimateOf: the median of the last boots; no history (or nothing usable in it) is the default.
-func TestBootEstimateOf(t *testing.T) {
-	cases := []struct {
-		in   []float64
-		want time.Duration
-	}{
-		{nil, defaultBootEstimate},
-		{[]float64{0, -3}, defaultBootEstimate},
-		{[]float64{25}, 25 * time.Second},
-		{[]float64{40, 20, 22}, 22 * time.Second},        // one slow boot does not pull it
-		{[]float64{20, 30, 22, 26}, 24 * time.Second},    // even: the middle two
-		{[]float64{18, 0, 21, -1, 19}, 19 * time.Second}, // the unusable ones are left out
-	}
-	for _, c := range cases {
-		if got := bootEstimateOf(c.in); got != c.want {
-			t.Errorf("bootEstimateOf(%v) = %v, want %v", c.in, got, c.want)
-		}
-	}
-}
-
-// TestBootHistory: the instance's last bootHistoryMax boot times are kept, and they give the estimate; a value that is
-// no boot time is not recorded.
-func TestBootHistory(t *testing.T) {
+func TestRemoveLockFilesClearsBootHistory(t *testing.T) {
 	m := bootTestManager(t)
-	if got := m.bootEstimate(3); got != defaultBootEstimate {
-		t.Fatalf("no history: %v", got)
-	}
-	if filepath.Dir(m.bootHistoryPath(3)) != m.Root.AvdHome() || filepath.Base(m.bootHistoryPath(3)) != ".mas_3.boot-times.json" {
-		t.Fatalf("history path = %s", m.bootHistoryPath(3))
-	}
-	for _, s := range []float64{90, 91, 92, 20.04, 21, 0, -1, 22, 23, 24} {
-		m.recordBootSeconds(3, s)
-	}
-	h := m.readBootHistory(3)
-	if len(h.Seconds) != bootHistoryMax {
-		t.Fatalf("history %v, want the last %d boots", h.Seconds, bootHistoryMax)
-	}
-	want := []float64{20, 21, 22, 23, 24}
-	for k := range want {
-		if h.Seconds[k] != want[k] {
-			t.Fatalf("history %v, want %v", h.Seconds, want)
-		}
-	}
-	if got := m.bootEstimate(3); got != 22*time.Second {
-		t.Errorf("estimate %v, want 22s", got)
-	}
-	// another instance has its own
-	if got := m.bootEstimate(4); got != defaultBootEstimate {
-		t.Errorf("instance 4: %v", got)
-	}
-	// a file that cannot be read is no history
-	if err := os.WriteFile(m.bootHistoryPath(4), []byte("{"), 0o644); err != nil {
+	store := m.bootProgressStore()
+	if err := store.RecordSeconds(3, 20); err != nil {
 		t.Fatal(err)
 	}
-	if got := m.bootEstimate(4); got != defaultBootEstimate {
-		t.Errorf("broken history: %v", got)
-	}
 	m.removeLockFiles(3)
-	if _, err := os.Stat(m.bootHistoryPath(3)); !os.IsNotExist(err) {
+	if _, err := os.Stat(store.HistoryPath(3)); !os.IsNotExist(err) {
 		t.Errorf("history left after delete: %v", err)
 	}
 }
@@ -141,7 +51,7 @@ func TestProgressorPublishes(t *testing.T) {
 	p := &progressor{fn: func(pr Progress) { sent = append(sent, ev{pr.Step, pr.Done}) },
 		pub: func(step string, done int) { pub = append(pub, ev{step, done}) }}
 	p.emit("launch", "a", progressLaunch)
-	p.emit("boot", "b", bootWaitDone(5*time.Second, 20*time.Second))
+	p.emit("boot", "b", bootprogress.WaitDone(5*time.Second, 20*time.Second))
 	p.emit("boot", "c", 10) // lower than before
 	p.emit("boot", "d", progressBooted)
 	p.emit("tune", "e", progressTotal+3)
@@ -175,15 +85,15 @@ func TestProgressorPublishes(t *testing.T) {
 // holds the instance, and the execution bridge's task speaks for it while it runs.
 func TestBootProgressFile(t *testing.T) {
 	m := bootTestManager(t)
-	if _, ok := m.readBootProgress(2); ok {
+	if _, ok := m.bootProgressStore().Read(2); ok {
 		t.Fatal("a missing bar was read")
 	}
 	if got := m.startBar(2, true); got != 0 {
 		t.Fatalf("no bar: %d", got)
 	}
 	m.publishBootProgress(2, "r1", "boot", 345)
-	got, ok := m.readBootProgress(2)
-	if !ok || got != (bootProgressState{Round: "r1", Step: "boot", Done: 345}) {
+	got, ok := m.bootProgressStore().Read(2)
+	if !ok || got != (contract.BootProgressSnapshot{Round: "r1", Step: "boot", Done: 345}) {
 		t.Fatalf("read %+v %v", got, ok)
 	}
 	if bar := m.startBar(2, true); bar != 345 {
@@ -193,7 +103,7 @@ func TestBootProgressFile(t *testing.T) {
 		t.Errorf("no start holds it (a killed start left it): %d, want 0", bar)
 	}
 	m.clearBootProgress(2)
-	if _, ok := m.readBootProgress(2); ok {
+	if _, ok := m.bootProgressStore().Read(2); ok {
 		t.Error("cleared bar still read")
 	}
 	m.clearBootProgress(2) // nothing to clear: no error

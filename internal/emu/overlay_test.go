@@ -805,7 +805,7 @@ func TestStartStartsTheOverlayOnlyForAWindowedBoot(t *testing.T) {
 			spawnBootOverlay = func(m *Manager, i int, round string) (host.Process, error) {
 				spawned.Add(1)
 				mk, ok := m.readSetupMarker(i)
-				rec, rok := m.readReady(i)
+				rec, rok := m.readiness().Read(i)
 				published.Store(round != "" && (ok && mk.Round == round || rok && rec.Round == round))
 				return sleeper, nil
 			}
@@ -860,7 +860,7 @@ func TestOldDoneRecordNeverReleasesALaterRound(t *testing.T) {
 	saved := spawnBootOverlay
 	t.Cleanup(func() { spawnBootOverlay = saved })
 	spawnBootOverlay = func(m *Manager, i int, round string) (host.Process, error) {
-		_, ok := m.readReady(i)
+		_, ok := m.readiness().Read(i)
 		recordAtSpawn.Store(ok)
 		roundSeen.Store(round)
 		return sleeper, nil
@@ -883,17 +883,17 @@ func TestOldDoneRecordNeverReleasesALaterRound(t *testing.T) {
 	// the start of the new round has published its marker (the round, and a fresh heartbeat) and has no record yet
 	m.writeSetupMarker(s.i, setupMarker{QemuPID: s.q.PID, QemuCreated: s.q.Created, ValidUntil: time.Now().Add(time.Hour).Unix(),
 		AliveMS: readyClockMS(), Round: "new-round"})
-	if st := m.bootSetupOf(s.i, s.q, true, time.Now(), nil, "new-round"); st.Ready || st.Step != readyStepBoot {
+	if st := m.readiness().State(s.i, s.q, true, time.Now(), nil, "new-round"); st.Ready || st.Step != readyStepBoot {
 		t.Errorf("a done record of another round released the round: %+v", st)
 	}
 	putRecord(t, m, s.i, s.q, func(r *readyRecord) { r.Done, r.Round = true, "new-round" })
-	if st := m.bootSetupOf(s.i, s.q, true, time.Now(), nil, "new-round"); !st.Ready {
+	if st := m.readiness().State(s.i, s.q, true, time.Now(), nil, "new-round"); !st.Ready {
 		t.Error("the round's own done record did not release it")
 	}
 	// status: the round of the start that holds the lock is the one its marker names
 	m.writeSetupMarker(s.i, setupMarker{QemuPID: s.q.PID, QemuCreated: s.q.Created, ValidUntil: time.Now().Add(time.Hour).Unix(),
 		AliveMS: readyClockMS(), Round: "newer-round"})
-	if st := m.bootSetupOf(s.i, s.q, true, time.Now(), nil, ""); st.Ready || st.Step != readyStepBoot {
+	if st := m.readiness().State(s.i, s.q, true, time.Now(), nil, ""); st.Ready || st.Step != readyStepBoot {
 		t.Errorf("status read an old round's done record while a newer start holds the lock: %+v", st)
 	}
 }

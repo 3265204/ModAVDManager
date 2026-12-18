@@ -4,6 +4,7 @@ package emu
 
 import (
 	"context"
+	"modavd/internal/emu/provision"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -173,7 +174,7 @@ func TestDeleteHalfInstances(t *testing.T) {
 		if del.Index != i || del.Name != root.AvdName(i) || del.Path != avd.Dir(m.Root, i) {
 			t.Fatalf("%s: result %+v", label, del)
 		}
-		if left := instanceLeftovers(m.Root, i); len(left) != 0 {
+		if left := provision.Leftovers(m.Root, i); len(left) != 0 {
 			t.Fatalf("%s: left %v", label, left)
 		}
 		for _, p := range []string{m.lockPath(i, "start"), m.lockPath(i, "stop"), m.Root.ConfigLockPath(i)} {

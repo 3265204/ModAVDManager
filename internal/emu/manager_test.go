@@ -100,7 +100,7 @@ func TestQemuScanHookAndStopTargets(t *testing.T) {
 func TestStopTargetsIncludesOnlyActiveCreationsAndQemu(t *testing.T) {
 	m := New(managerTestRoot(t, 0, 1, 2, 3, 4, 6, 7), nil)
 	for i, state := range map[int]string{1: creationCreating, 2: creationCreating, 3: creationFailed, 4: creationCreating, 6: creationFailed} {
-		if err := m.setCreation(i, state, "", ""); err != nil {
+		if err := m.creationAttempt().Set(i, state, "", ""); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -180,7 +180,7 @@ func TestStopTargetCreationEndsBeforeStop(t *testing.T) {
 			if _, err := m.Create(context.Background(), CreateRequest{Index: &i, filesOnly: true}); err != nil {
 				t.Fatal(err)
 			}
-			if err := m.setCreation(i, creationCreating, "", ""); err != nil {
+			if err := m.creationAttempt().Set(i, creationCreating, "", ""); err != nil {
 				t.Fatal(err)
 			}
 			l, ok, err := win.TryLock(m.lockPath(i, "create"))
@@ -194,17 +194,17 @@ func TestStopTargetCreationEndsBeforeStop(t *testing.T) {
 			}
 			switch state {
 			case "ready":
-				err = m.finishCreation(context.Background(), i)
+				err = m.creationAttempt().Finish(context.Background(), i)
 			case "failed":
-				err = m.setCreation(i, creationFailed, "setup failed", "")
+				err = m.creationAttempt().Set(i, creationFailed, "setup failed", "")
 			}
 			l.Unlock()
 			if err != nil {
 				t.Fatal(err)
 			}
 			stopped, err := m.Stop(context.Background(), targets[0], StopOptions{CancelCreate: true})
-			if err != nil || stopped.InterruptedCreate || stopped.Method != "already_offline" || m.createCanceled(i) {
-				t.Fatalf("stale creation target: %+v %v, marker %v", stopped, err, m.createCanceled(i))
+			if err != nil || stopped.InterruptedCreate || stopped.Method != "already_offline" || m.creationAttempt().Canceled(i) {
+				t.Fatalf("stale creation target: %+v %v, marker %v", stopped, err, m.creationAttempt().Canceled(i))
 			}
 		})
 	}

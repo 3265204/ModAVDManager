@@ -37,7 +37,7 @@ func TestStopCreationPolicy(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m := New(managerTestRoot(t, 3), nil)
-			if err := m.setCreation(3, tc.state, "", ""); err != nil {
+			if err := m.creationAttempt().Set(3, tc.state, "", ""); err != nil {
 				t.Fatal(err)
 			}
 			if tc.locked {
@@ -87,7 +87,7 @@ func TestStopCreationPolicy(t *testing.T) {
 					t.Fatalf("method %s, calls %v, want %s %v", r.Method, f.calls, method, want)
 				}
 			}
-			if got := m.creationRecorded(3); got != tc.state {
+			if got := m.creationAttempt().Recorded(3); got != tc.state {
 				t.Fatalf("stop changed creation metadata: %q", got)
 			}
 		})
@@ -207,11 +207,11 @@ func TestCreateCancellationBetweenBootsAndAtCompletion(t *testing.T) {
 			if info, err := m.Info(context.Background(), i); err != nil || info.Status != StatusCreateFailed {
 				t.Fatalf("canceled status: %+v %v", info, err)
 			}
-			if m.createCanceled(i) {
+			if m.creationAttempt().Canceled(i) {
 				t.Fatal("cancellation file left after the creator exited")
 			}
 			// Also recover a file left by a creator that was killed before cleanup.
-			if err := os.WriteFile(m.createCancelPath(i), nil, 0o600); err != nil {
+			if err := os.WriteFile(m.creationAttempt().CancelPath(i), nil, 0o600); err != nil {
 				t.Fatal(err)
 			}
 			h.start, h.onStop = nil, nil
@@ -228,7 +228,7 @@ func TestResumePublishedBeforeQemuProbe(t *testing.T) {
 	if _, err := m.Create(context.Background(), CreateRequest{Index: &i, filesOnly: true}); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.setCreation(i, creationFailed, "old failure", ""); err != nil {
+	if err := m.creationAttempt().Set(i, creationFailed, "old failure", ""); err != nil {
 		t.Fatal(err)
 	}
 	h := &createHooks{}
@@ -272,8 +272,8 @@ func TestResumePublishedBeforeQemuProbe(t *testing.T) {
 	}
 	_, err := m.Create(context.Background(), CreateRequest{Index: &i, Resume: true})
 	if errs.CodeOf(err) != errs.Canceled || errs.DetailsOf(err)[errs.InstanceStatus] != "create_failed" ||
-		errs.DetailsOf(err)[errs.QemuRunning] != "false" || m.createCanceled(i) {
-		t.Fatalf("canceled resume: %v, details %v, marker %v", err, errs.DetailsOf(err), m.createCanceled(i))
+		errs.DetailsOf(err)[errs.QemuRunning] != "false" || m.creationAttempt().Canceled(i) {
+		t.Fatalf("canceled resume: %v, details %v, marker %v", err, errs.DetailsOf(err), m.creationAttempt().Canceled(i))
 	}
 	if probed {
 		t.Fatal("the boot looked for a qemu before it saw the cancellation")
@@ -319,7 +319,7 @@ func TestCreatingStartRechecksCancelAfterStopLock(t *testing.T) {
 	}
 	// A stop publishes cancellation after Start's entry check. Keep the context
 	// live and omit the watcher so the post-lock check must enforce the request.
-	if err := os.WriteFile(m.createCancelPath(3), nil, 0o600); err != nil {
+	if err := os.WriteFile(m.creationAttempt().CancelPath(3), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	stop.Unlock()
@@ -330,7 +330,7 @@ func TestCreatingStartRechecksCancelAfterStopLock(t *testing.T) {
 
 func TestCreationBridgeRestartPassesStopGuard(t *testing.T) {
 	m := New(managerTestRoot(t, 3), nil)
-	if err := m.setCreation(3, creationCreating, "", ""); err != nil {
+	if err := m.creationAttempt().Set(3, creationCreating, "", ""); err != nil {
 		t.Fatal(err)
 	}
 	l, ok, err := win.TryLock(m.lockPath(3, "create"))
@@ -348,14 +348,14 @@ func TestCreationBridgeRestartPassesStopGuard(t *testing.T) {
 	if err == nil || errs.CodeOf(err) == errs.Busy || !slices.Equal(f.calls, []string{"prepare", "home", "sync", "graceful"}) {
 		t.Fatalf("bridge restart: %v, calls %v", err, f.calls)
 	}
-	if m.createCanceled(3) {
+	if m.creationAttempt().Canceled(3) {
 		t.Fatal("internal bridge restart requested external cancellation")
 	}
 }
 
 func TestFinishCreationWaitsForCancellation(t *testing.T) {
 	m := New(managerTestRoot(t, 3), nil)
-	if err := m.setCreation(3, creationCreating, "", ""); err != nil {
+	if err := m.creationAttempt().Set(3, creationCreating, "", ""); err != nil {
 		t.Fatal(err)
 	}
 	stop, ok, err := win.TryLock(m.lockPath(3, "stop"))
@@ -372,7 +372,7 @@ func TestFinishCreationWaitsForCancellation(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	done := make(chan error, 1)
-	go func() { done <- m.finishCreation(ctx, 3) }()
+	go func() { done <- m.creationAttempt().Finish(ctx, 3) }()
 	select {
 	case <-waiting:
 	case err := <-done:
@@ -380,12 +380,12 @@ func TestFinishCreationWaitsForCancellation(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("completion never tried the stop lock")
 	}
-	if err := os.WriteFile(m.createCancelPath(3), nil, 0o600); err != nil {
+	if err := os.WriteFile(m.creationAttempt().CancelPath(3), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	stop.Unlock()
-	if err := <-done; errs.CodeOf(err) != errs.Canceled || m.creationRecorded(3) != creationCreating {
-		t.Fatalf("late cancellation erased by completion: %v, state %q", err, m.creationRecorded(3))
+	if err := <-done; errs.CodeOf(err) != errs.Canceled || m.creationAttempt().Recorded(3) != creationCreating {
+		t.Fatalf("late cancellation erased by completion: %v, state %q", err, m.creationAttempt().Recorded(3))
 	}
 }
 
@@ -393,7 +393,7 @@ func TestDeleteClearsStaleCancelAndLocks(t *testing.T) {
 	const index = 3
 	m := New(managerTestRoot(t, index), nil)
 	staleFiles := []string{
-		m.createCancelPath(index),
+		m.creationAttempt().CancelPath(index),
 		m.lockPath(index, "overlaymark"),
 		m.lockPath(index, "crash-copy"),
 	}

@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"modavd/internal/emu/bridgepayload"
 	"os"
 	"path/filepath"
 	"strings"
@@ -27,8 +28,8 @@ func bridgeUpdateFixture(t *testing.T, m *Manager, i int) *StartResult {
 	if err := os.MkdirAll(m.bridgePayloadDir(), 0700); err != nil {
 		t.Fatal(err)
 	}
-	for _, f := range bridgePayload {
-		if err := os.WriteFile(filepath.Join(m.bridgePayloadDir(), f.name), []byte(f.name), 0600); err != nil {
+	for _, f := range bridgepayload.Files() {
+		if err := os.WriteFile(filepath.Join(m.bridgePayloadDir(), f.Name), []byte(f.Name), 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -229,7 +230,7 @@ func TestRestoreBridgeAfterUpdateBootFailure(t *testing.T) {
 	if entries, err := os.ReadDir(filepath.Join(dir, bridgeBackupDir)); !os.IsNotExist(err) {
 		t.Fatalf("leftover backup after unlock: %v %v", entries, err)
 	}
-	if err = os.WriteFile(filepath.Join(m.bridgePayloadDir(), bridgePayload[0].name), []byte("new"), 0600); err != nil {
+	if err = os.WriteFile(filepath.Join(m.bridgePayloadDir(), bridgepayload.Files()[0].Name), []byte("new"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	b := &bridgeBoot{m: m, i: i}

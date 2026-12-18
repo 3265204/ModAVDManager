@@ -13,6 +13,7 @@ package emu
 
 import (
 	"context"
+	"modavd/internal/emu/shutdown"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -44,29 +45,18 @@ const (
 	startLockWait = DefaultBootTimeout + 300*time.Second
 	stopLockWait  = 60 * time.Second
 
-	// Shutdown (the caller in AUTO-MAS gives close 30 s in all, so the worst case stays under stopBudget, 28 s), counted
-	// from the first look for qemu:
-	// graceful: 4 (the private server, registering the instance, bringing an offline one back) + HOME 2 (+ homeWait 2
-	// when an app was in front) + sync 2, and Android shuts down until gracefulDeadline (24 s; at least 14 s after the
-	// shutdown command, usually about 21 s after HOME and 23 s without; the look at the guest after a command that
-	// came back with 0, at most shutdownProbeTimeout 2 s, is part of it), falling back to sync 2 + console kill (what
-	// the sync leaves of the 4 s, at least 1 s) + terminate wait 1 => 4 + 2 + 2 + 2 + 14 + 2 + 1 + 1 = 28
-	// (fallbackKillTimeout);
-	// private adb unusable: 4 + console kill 3 + exit wait 12 + terminate wait 5 = 24; Force: 4 + sync 3 + 5 = 12.
-	// Between prepare and HOME the graceful path records what it needs for ModAVD/ModAVD#89 (stop_record.go), within
-	// what prepare left of those 4 s minus 1 s (beforeShutdownBudget), so the 14 s for Android and these sums stand.
-	adbServerStartOnClose  = 4 * time.Second
-	homeTimeout            = contract.HomeTimeout
-	shutdownSyncTimeout    = contract.ShutdownSyncTimeout
-	gracefulDeadline       = contract.GracefulDeadline
-	syncTimeout            = 3 * time.Second
-	consoleKillTimeout     = 3 * time.Second
-	closeTimeout           = 12 * time.Second
-	forceKillWait          = 5 * time.Second
-	fallbackSyncTimeout    = 2 * time.Second
-	fallbackKillMin        = 1 * time.Second
-	fallbackKillMax        = 5 * time.Second
-	fallbackForceKillWait  = 1 * time.Second
+	adbServerStartOnClose  = shutdown.AdbServerStartOnClose
+	homeTimeout            = shutdown.HomeTimeout
+	shutdownSyncTimeout    = shutdown.ShutdownSyncTimeout
+	gracefulDeadline       = shutdown.GracefulDeadline
+	syncTimeout            = shutdown.SyncTimeout
+	consoleKillTimeout     = shutdown.ConsoleKillTimeout
+	closeTimeout           = shutdown.CloseTimeout
+	forceKillWait          = shutdown.ForceKillWait
+	fallbackSyncTimeout    = shutdown.FallbackSyncTimeout
+	fallbackKillMin        = shutdown.FallbackKillMin
+	fallbackKillMax        = shutdown.FallbackKillMax
+	fallbackForceKillWait  = shutdown.FallbackForceKillWait
 	minFreeDiskGBToBoot    = precheck.MinFreeDiskGBToBoot
 	logKeepPerInstance     = contract.LogKeepPerInstance
 	logsDirMaxBytes        = contract.LogsDirMaxBytes
@@ -346,15 +336,7 @@ func (m *Manager) pushGuestScript(ctx context.Context, i int, name string) (stri
 
 // tail keeps the last n bytes of s (on a rune boundary), whitespace-trimmed.
 func tail(s string, n int) string {
-	s = strings.TrimSpace(s)
-	if len(s) <= n {
-		return s
-	}
-	cut := len(s) - n
-	for cut < len(s) && (s[cut]&0xC0) == 0x80 {
-		cut++
-	}
-	return s[cut:]
+	return contract.Tail(s, n)
 }
 
 // ---- locks -------------------------------------------------------------------------------------------------------
@@ -468,15 +450,15 @@ func (m *Manager) removeLockFiles(i int) {
 	m.removeInstanceFile(i, m.stoppedQemuPath(i))
 	m.removeInstanceFile(i, m.setupMarkerPath(i))
 	m.removeInstanceFile(i, m.windowRecordPath(i))
-	m.removeInstanceFile(i, m.readyPath(i))
+	m.removeInstanceFile(i, m.readiness().Path(i))
 	m.removeInstanceFile(i, m.overlayMarkPath(i))
 	m.removeInstanceFile(i, m.createProgressPath(i))
-	m.removeInstanceFile(i, m.bootProgressPath(i))
-	m.removeInstanceFile(i, m.bootHistoryPath(i))
+	m.removeInstanceFile(i, m.bootProgressStore().ProgressPath(i))
+	m.removeInstanceFile(i, m.bootProgressStore().HistoryPath(i))
 	m.removeInstanceFile(i, m.reclaimHistoryPath(i))
 	m.removeInstanceFile(i, m.lockPath(i, bridgeTaskLock))
 	m.removeInstanceFile(i, m.lockPath(i, bridgeBootLock))
-	m.removeInstanceFile(i, m.createCancelPath(i))
+	m.removeInstanceFile(i, m.creationAttempt().CancelPath(i))
 	m.removeInstanceFile(i, m.guestLockPath(i))
 	m.removeInstanceFile(i, m.localeBootPath(i))
 	m.removeInstanceFile(i, m.zoneBootPath(i))

@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"modavd/internal/emu/provision"
 	"net"
 	"os"
 	"strconv"
@@ -58,10 +59,10 @@ func TestBusyLockDetails(t *testing.T) {
 				wantErrorDetails(t, err, map[string]string{errs.Reason: "locked", errs.Lock: "bridge"})
 			}
 			if kind == "create" {
-				if err := m.setCreation(i, creationCreating, "", ""); err != nil {
+				if err := m.creationAttempt().Set(i, creationCreating, "", ""); err != nil {
 					t.Fatal(err)
 				}
-				wantErrorDetails(t, m.notCreated(i, "test"), map[string]string{errs.Reason: "locked", errs.Lock: "create"})
+				wantErrorDetails(t, m.creationAttempt().RequireReady(i, "test"), map[string]string{errs.Reason: "locked", errs.Lock: "create"})
 				_, err = m.Stop(context.Background(), i, StopOptions{})
 				wantErrorDetails(t, err, map[string]string{errs.Reason: "locked", errs.Lock: "create"})
 			}
@@ -276,7 +277,7 @@ func TestCreateRollbackDetails(t *testing.T) {
 		t.Fatal("expected the metadata write to fail")
 	}
 	wantErrorDetails(t, err, map[string]string{errs.InstanceExists: "false", errs.InstanceStatus: "not_found", errs.QemuRunning: "false"})
-	if len(instanceFilesOnDisk(m.Root, i)) != 0 {
+	if len(provision.FilesOnDisk(m.Root, i)) != 0 {
 		t.Fatal("rollback left files")
 	}
 }
@@ -290,7 +291,7 @@ func TestCreateRecordedStateAfterUnlock(t *testing.T) {
 	if _, err := m.Create(context.Background(), CreateRequest{Index: &i, filesOnly: true}); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.setCreation(i, creationCreating, "", ""); err != nil {
+	if err := m.creationAttempt().Set(i, creationCreating, "", ""); err != nil {
 		t.Fatal(err)
 	}
 	held, ok, err := win.TryLock(m.lockPath(i, "create"))
@@ -305,7 +306,7 @@ func TestCreateRecordedStateAfterUnlock(t *testing.T) {
 		t.Fatal("observation disturbed the held lock")
 	}
 	held.Unlock()
-	if state, _, _ := m.creation(i); state != creationFailed {
+	if state, _, _ := m.creationAttempt().State(i); state != creationFailed {
 		t.Fatalf("after releasing own lock: %s", state)
 	}
 }

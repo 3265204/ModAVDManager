@@ -4,9 +4,8 @@ package emu
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
+	"modavd/internal/emu/bridgepayload"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -255,42 +254,12 @@ func TestBridgeKeepsWindowMode(t *testing.T) {
 	}
 }
 
-// TestPayloadHashes: the payload's SHA-256 by guest target, as the guest's sha256sum prints it; a missing file means
-// no answer (the script would not install from that payload either).
-func TestPayloadHashes(t *testing.T) {
-	dir := testutil.TempDir(t)
-	want := map[string]string{}
-	for k, f := range bridgePayload {
-		data := []byte(strings.Repeat(f.name, k+1))
-		if err := os.WriteFile(filepath.Join(dir, f.name), data, 0o644); err != nil {
-			t.Fatal(err)
-		}
-		sum := sha256.Sum256(data)
-		want[f.target] = hex.EncodeToString(sum[:])
-	}
-	got, ok := payloadHashes(dir)
-	if !ok || len(got) != len(bridgePayload) {
-		t.Fatalf("payloadHashes = %v, %v", got, ok)
-	}
-	for target, sum := range want {
-		if got[target] != sum {
-			t.Errorf("%s: %s, want %s", target, got[target], sum)
-		}
-	}
-	if err := os.Remove(filepath.Join(dir, bridgePayload[1].name)); err != nil {
-		t.Fatal(err)
-	}
-	if got, ok := payloadHashes(dir); ok {
-		t.Fatalf("a file missing: %v, %v", got, ok)
-	}
-}
-
 // TestBridgeGuestHashScript: the guest script names every installed file.
 func TestBridgeGuestHashScript(t *testing.T) {
-	s := bridgeGuestHashScript(bridgePayloadTargets())
-	for _, f := range bridgePayload {
-		if !strings.Contains(s, " "+f.target) {
-			t.Errorf("%s not in %q", f.target, s)
+	s := bridgeGuestHashScript(bridgepayload.Targets())
+	for _, f := range bridgepayload.Files() {
+		if !strings.Contains(s, " "+f.Target) {
+			t.Errorf("%s not in %q", f.Target, s)
 		}
 	}
 }
@@ -311,50 +280,5 @@ func TestBridgeUpdateRecovery(t *testing.T) {
 	}
 	if s := bridgeUpdateRecovery(3, `C:\ModAVD\logs\b.log`); !strings.HasSuffix(s, `C:\ModAVD\logs\b.log`) {
 		t.Errorf("log file not named: %q", s)
-	}
-}
-
-func targetOf(k int) string { return bridgePayload[k].target }
-
-// TestPayloadStale: the guest's answer to bridgeGuestHashScript against the package's payload. A file that differs
-// or is not there makes the bridge outdated; an answer without a hash or "-" for every file decides nothing.
-func TestPayloadStale(t *testing.T) {
-	want := map[string]string{}
-	var lines []string
-	for k, f := range bridgePayload {
-		sum := strings.Repeat(string(rune('a'+k)), 64)
-		want[f.target] = sum
-		lines = append(lines, sum+" "+f.target)
-	}
-	current := strings.Join(lines, "\r\n") + "\r\n"
-	for _, c := range []struct {
-		name         string
-		out          string
-		stale, known bool
-	}{
-		{"current", current, false, true},
-		{"LF", strings.ReplaceAll(current, "\r\n", "\n"), false, true},
-		{"upper case", strings.ToUpper(lines[0][:64]) + lines[0][64:] + "\n" + lines[1] + "\n" + lines[2] + "\n",
-			false, true},
-		{"one differs", strings.Replace(current, strings.Repeat("b", 64), strings.Repeat("f", 64), 1), true, true},
-		{"one not installed", strings.Replace(current, strings.Repeat("c", 64), "-", 1), true, true},
-		{"none installed", "- " + targetOf(0) + "\n- " + targetOf(1) + "\n- " + targetOf(2) + "\n", true, true},
-		{"one not hashable", strings.Replace(current, strings.Repeat("c", 64), "?", 1), false, false},
-		{"empty hash", strings.Replace(current, strings.Repeat("c", 64), "", 1), false, false},
-		{"not a hash", strings.Replace(current, strings.Repeat("c", 64), "sha256sum:", 1), false, false},
-		{"short hex", strings.Replace(current, strings.Repeat("c", 64), "abcdef", 1), false, false},
-		{"cut short", lines[0] + "\n" + lines[1] + "\n", false, false},
-		{"last line cut", current[:len(current)-20], false, false},
-		{"empty", "", false, false},
-		{"adb error", "error: device offline\n", false, false},
-	} {
-		id := guestPayloadID(c.out, false)
-		full := guestPayloadID(c.out, true)
-		if strings.Contains(c.out, "- /") && full != "" || !strings.Contains(c.out, "- /") && full != id {
-			t.Fatalf("%s: complete probe %q", c.name, full)
-		}
-		if stale, known := id != "" && id != bridgeHashesID(want), id != ""; stale != c.stale || known != c.known {
-			t.Errorf("%s: stale=%v known=%v, want %v %v", c.name, stale, known, c.stale, c.known)
-		}
 	}
 }

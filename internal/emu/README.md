@@ -1,0 +1,61 @@
+# 模拟器管理模块
+
+`modavd/internal/emu` 是 CLI、UI 和 MCP 使用的入口。这里的 Manager 负责选定根目录和实例、取得跨进程锁、核验宿主进程，然后调用领域包。没有二级 manager 包，也不需要通过一份别名清单找实现。
+
+## 从要改的行为进入
+
+| 要改什么 | 谁负责决定 | 哪一层执行 |
+| --- | --- | --- |
+| 新建时选哪个编号、取消和完成谁先生效 | [provision](provision/) | [crud.go](crud.go)、[createinit.go](createinit.go) 在锁内安排第一次开机和关机 |
+| 克隆时哪些镜像重写、复制需要多少空间 | [clonetree](clonetree/) 的 Plan 和 Copy | [clone.go](clone.go) 持锁，复制成功后才注册；失败则回滚 |
+| 同一进程重启客体后该不该报“在线” | [bootready](bootready/) 的 Store.State | [start.go](start.go) 开始/结束记录，[status.go](status.go) 读取；[bootprogress](bootprogress/) 只管进度条 |
+| 普通关机、重试、何时退到强制终止 | [shutdown](shutdown/) 的 Policy.Run | [stop.go](stop.go) 选实例并持锁，[stop_backend.go](stop_backend.go) 提供针对目标进程的实际操作 |
+| ADB 等待、收养运行中的进程或启动失败 | [boot_wait.go](boot_wait.go)、[boot_marker.go](boot_marker.go) | [start.go](start.go) 共享同一次启动的锁、进程身份和取消原因 |
+| 宿主启动参数、开机后调优 | [launch.go](launch.go)、[hostlaunch](hostlaunch/)、[hostsched](hostsched/) | [afterboot.go](afterboot.go) 将宿主和 [guesttune](guesttune/) 客体步骤编排在一起 |
+| 执行桥的安装/恢复和启动后服务 | [bridge.go](bridge.go)、[bridge_recovery.go](bridge_recovery.go)、[bridgeboot.go](bridgeboot.go) | 同一轮重启共享实例锁、所有权标记和回滚顺序；不能把它们拆成分别抢锁的服务 |
+
+## 功能包索引
+
+### 创建与存储
+
+- [provision/](provision/README.md)：创建事务与实例编号。
+- [clonetree/](clonetree/README.md)：实例文件树克隆。
+- [disk/](disk/README.md)：实例磁盘维护。
+- [reclaim/](reclaim/README.md)：客体空间回收。
+- [prefetch/](prefetch/README.md)：实例数据预读。
+
+### 启动、关机与监控
+
+- [hostlaunch/](hostlaunch/README.md)：宿主启动环境。
+- [hostsched/](hostsched/README.md)：宿主 CPU 调度计划。
+- [bootprogress/](bootprogress/README.md)：开机进度与耗时。
+- [bootready/](bootready/README.md)：本轮启动是否就绪。
+- [shutdown/](shutdown/README.md)：关机执行顺序与时间预算。
+- [watch/](watch/README.md)：实例守护与资源监视。
+- [diag/](diag/README.md)：诊断与日志。
+- [precheck/](precheck/README.md)：宿主与组件预检查。
+
+### 应用与客体功能
+
+- [bridgepayload/](bridgepayload/README.md)：执行桥文件清单和摘要比对，不执行安装。
+- [apkinstall/](apkinstall/README.md)：APK 安装。
+- [launchapp/](launchapp/README.md)：启动客体应用。
+- [gameimport/](gameimport/README.md)：游戏导入。
+- [guesttune/](guesttune/README.md)：开机后客体设置。
+- [regional/](regional/README.md)：语言、区域和时区。
+- [appproxy/](appproxy/README.md)：应用网络代理。
+- [approot/](approot/README.md)：应用 root 设置。
+- [gles32/](gles32/README.md)：客体图形能力设置。
+- [playstore/](playstore/README.md)：Play 商店状态与配置。
+
+### 窗口与共享格式
+
+- [overlay/](overlay/README.md)：启动覆盖窗口。
+- [windowctl/](windowctl/README.md)：普通窗口排列与老板键。
+- [contract/](contract/README.md)：模块间共享的数据格式。
+
+## 依赖与测试
+
+- 功能包不导入 `modavd/internal/emu`，只接收实际需要的路径、已选进程、锁或小型回调。多个功能确实共用的数据协议才进入 contract。
+- 在功能目录写能单独运行的测试；使用真实 Manager 拼接多个服务、验证生命周期锁和平台后端的测试留在根包。调试一个包用 `go test ./internal/emu/<包名>`，改过接线再执行 `go test ./...` 和 `go vet ./...`。
+- 尚未拆成独立包的是启动/收养、首次客体初始化、执行桥重启等跨阶段事务。再拆启动时先明确“谁拥有当前启动轮次和取消信号”；再拆执行桥时先把已认领实例和重启锁做成一次操作的显式输入，避免多个服务各自续跑。

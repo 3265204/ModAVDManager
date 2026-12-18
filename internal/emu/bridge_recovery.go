@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"modavd/internal/emu/bridgepayload"
+	emudisk "modavd/internal/emu/disk"
 	"os"
 	"path/filepath"
 	"strings"
@@ -41,19 +43,11 @@ type bridgeSnapshot struct {
 }
 
 func (m *Manager) bridgePayloadID() string {
-	hashes, ok := payloadHashes(m.bridgePayloadDir())
+	hashes, ok := bridgepayload.HostHashes(m.bridgePayloadDir())
 	if !ok {
 		return ""
 	}
-	return bridgeHashesID(hashes)
-}
-
-func bridgeHashesID(hashes map[string]string) string {
-	h := sha256.New()
-	for _, f := range bridgePayload {
-		io.WriteString(h, hashes[f.target])
-	}
-	return hex.EncodeToString(h.Sum(nil))
+	return bridgepayload.ID(hashes)
 }
 
 func (m *Manager) bridgeRecoveryPending(i int) bool {
@@ -285,7 +279,7 @@ func backupBridgeFiles(ctx context.Context, dir, payload string) (*bridgeSnapsho
 			continue
 		}
 		src, dst := filepath.Join(dir, name), filepath.Join(backup, name)
-		if err := copyFileSync(ctx, src, dst, buf, func(int64) {}); err != nil {
+		if err := emudisk.CopyFileSync(ctx, src, dst, buf, func(int64) {}); err != nil {
 			return nil, err
 		}
 		hash, err := bridgeFileHash(ctx, dst)
@@ -439,7 +433,7 @@ func (m *Manager) recoverBridge(ctx context.Context, i int, keep bool) (*StartRe
 	if !m.bridgeWanted(i, inst.Config) || !m.bridgeRecoveryPending(i) {
 		return nil, errs.Newf(errs.NotReady, "实例 %d 没有待恢复的执行桥更新", i)
 	}
-	if err := m.notCreated(i, "不能恢复执行桥"); err != nil {
+	if err := m.creationAttempt().RequireReady(i, "不能恢复执行桥"); err != nil {
 		return nil, err
 	}
 	dir := avd.Dir(m.Root, i)
@@ -626,7 +620,7 @@ func (m *Manager) restoreBridgeFiles(ctx context.Context, i int, dir string, aut
 			continue
 		}
 		os.Remove(tmp)
-		if err := copyFileSync(ctx, filepath.Join(backup, name), tmp, buf, func(int64) {}); err != nil {
+		if err := emudisk.CopyFileSync(ctx, filepath.Join(backup, name), tmp, buf, func(int64) {}); err != nil {
 			return nil, err
 		}
 		if hash, err := bridgeFileHash(ctx, tmp); err != nil || hash != snap.Files[name] {

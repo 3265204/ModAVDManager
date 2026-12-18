@@ -3,6 +3,7 @@ package emu
 import (
 	"context"
 	"strings"
+	"time"
 
 	"modavd/internal/adb"
 	emudisk "modavd/internal/emu/disk"
@@ -80,10 +81,10 @@ func (m *Manager) reclaimBaseService() *emureclaim.Service {
 		Log:               m.Log,
 		RequireLifecycle:  requireLifecycle,
 		Instance:          m.instance,
-		NotCreated:        m.notCreated,
+		NotCreated:        m.creationAttempt().RequireReady,
 		RequireDiskEngine: requireDiskEngine,
 		BootSettings:      m.bootSettings,
-		BootEstimate:      m.bootEstimate,
+		BootEstimate:      func(i int) time.Duration { return m.bootProgressStore().Estimate(i) },
 		WriteFileReplace:  writeFileReplace,
 		NewRound:          newRound,
 		FindQemu:          func(i int) (host.Process, bool, error) { return reclaimFindQemu(m, i) },

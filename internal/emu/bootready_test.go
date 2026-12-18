@@ -4,6 +4,7 @@ package emu
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -95,10 +96,10 @@ func putRecord(t *testing.T, m *Manager, i int, q win.Process, mut func(*readyRe
 	if mut != nil {
 		mut(&rec)
 	}
-	tr := &readyTracker{m: m, i: i, rec: rec}
-	tr.mu.Lock()
-	err := tr.write()
-	tr.mu.Unlock()
+	data, err := json.Marshal(rec)
+	if err == nil {
+		err = writeFileReplace(m.readiness().Path(i), data, "test")
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,7 +125,7 @@ func TestBootSetupOf(t *testing.T) {
 		m.writeSetupMarker(i, setupMarker{QemuPID: q.PID, QemuCreated: q.Created, ValidUntil: until.Unix(), AliveMS: alive})
 	}
 	reset := func() {
-		m.removeReady(i)
+		m.readiness().Remove(i)
 		m.removeSetupMarker(i)
 		clock.Store(5_000_000)
 	}
@@ -183,7 +184,7 @@ func TestBootSetupOf(t *testing.T) {
 		reset()
 		c.setup()
 		idReads = 0
-		got := m.bootSetupOf(i, q, c.held, now, c.boot, "")
+		got := m.readiness().State(i, q, c.held, now, c.boot, "")
 		if got != c.want {
 			t.Errorf("%s: %+v, want %+v", c.name, got, c.want)
 		}
@@ -194,10 +195,10 @@ func TestBootSetupOf(t *testing.T) {
 		}
 	}
 	reset()
-	if err := os.WriteFile(m.readyPath(i), []byte(`{"qemu_pid":4242,"qemu_cre`), 0o644); err != nil {
+	if err := os.WriteFile(m.readiness().Path(i), []byte(`{"qemu_pid":4242,"qemu_cre`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if got := m.bootSetupOf(i, q, true, now, nil, ""); !got.Ready {
+	if got := m.readiness().State(i, q, true, now, nil, ""); !got.Ready {
 		t.Errorf("a torn record held the instance back: %+v", got)
 	}
 }
@@ -211,13 +212,13 @@ func TestReadyDeadlineIsOnTheCounter(t *testing.T) {
 	m := markerTestManager(t)
 	const i = 3
 	q := win.Process{PID: 4242, Created: 1_000_500}
-	tr := m.beginReady(i, q, testBootA, "")
-	defer tr.close()
-	rec, ok := m.readReady(i)
+	tr := m.readiness().Begin(i, q, testBootA, "")
+	defer tr.Close()
+	rec, ok := m.readiness().Read(i)
 	if !ok || rec.DeadlineMS != 9_000_000+60_000 {
 		t.Fatalf("deadline %d, want the counter + the cap", rec.DeadlineMS)
 	}
-	state := func() bootSetupState { return m.bootSetupOf(i, q, true, time.Now(), nil, "") }
+	state := func() bootSetupState { return m.readiness().State(i, q, true, time.Now(), nil, "") }
 	if s := state(); s.Ready || s.Step != readyStepBoot {
 		t.Fatalf("at the start: %+v", s)
 	}
@@ -248,9 +249,9 @@ func TestReadyCapLogFollowsTheDeadline(t *testing.T) {
 	m := markerTestManager(t)
 	m.Log = logx.New(logs.Sink())
 	q := win.Process{PID: 4242, Created: 1_000_500}
-	tr := m.beginReady(3, q, "", "")
-	defer tr.close()
-	tr.step("ime")
+	tr := m.readiness().Begin(3, q, "", "")
+	defer tr.Close()
+	tr.Step("ime")
 	time.Sleep(400 * time.Millisecond) // the real timer has fired; the counter has not moved
 	if msgs := logs.Messages(); len(msgs) != 0 {
 		t.Fatalf("logged before the counter reached the deadline: %q", msgs)
@@ -273,59 +274,59 @@ func TestReadyTrackerFile(t *testing.T) {
 	const i = 3
 	q := win.Process{PID: 4242, Created: 1_000_500}
 	pid, created := ownerOfTests(t)
-	tr := m.beginReady(i, q, testBootA, "")
-	rec, ok := m.readReady(i)
-	if !ok || !rec.names(q) || rec.BootID != testBootA || rec.Step != readyStepBoot || rec.Percent != 0 || rec.Done ||
-		rec.OwnerPID != pid || rec.OwnerCreated != created || rec.ownerGone() {
+	tr := m.readiness().Begin(i, q, testBootA, "")
+	rec, ok := m.readiness().Read(i)
+	if !ok || !rec.Names(q) || rec.BootID != testBootA || rec.Step != readyStepBoot || rec.Percent != 0 || rec.Done ||
+		rec.OwnerPID != pid || rec.OwnerCreated != created || rec.OwnerGone() {
 		t.Fatalf("after begin: %+v", rec)
 	}
-	tr.step("vulkan_fix")
-	tr.percent(10, 40)
-	tr.percent(5, 40)
-	tr.step("")
-	rec, _ = m.readReady(i)
+	tr.Step("vulkan_fix")
+	tr.Percent(10, 40)
+	tr.Percent(5, 40)
+	tr.Step("")
+	rec, _ = m.readiness().Read(i)
 	if rec.Step != "vulkan_fix" || rec.Percent != 10*readyAfterBootMax/40 {
 		t.Fatalf("after steps: %+v", rec)
 	}
-	tr.step(readyStepTune)
-	if rec, _ = m.readReady(i); rec.Step != readyStepTune {
+	tr.Step(readyStepTune)
+	if rec, _ = m.readiness().Read(i); rec.Step != readyStepTune {
 		t.Fatalf("back to tune: %+v", rec)
 	}
-	tr.percent(40, 40)
-	tr.sdcard()
-	rec, _ = m.readReady(i)
+	tr.Percent(40, 40)
+	tr.Sdcard()
+	rec, _ = m.readiness().Read(i)
 	if rec.Step != readyStepSDCard || rec.Percent != readySDCardFrom || rec.Done {
 		t.Fatalf("sdcard: %+v", rec)
 	}
-	tr.finish()
-	tr.step("tune")
-	tr.percent(1, 40)
-	rec, _ = m.readReady(i)
+	tr.Finish()
+	tr.Step("tune")
+	tr.Percent(1, 40)
+	rec, _ = m.readiness().Read(i)
 	if !rec.Done || rec.Percent != 100 || rec.Step != readyStepSDCard {
 		t.Fatalf("after finish: %+v", rec)
 	}
 
 	// the next round: the earlier "done" is gone before the new record is written, and reads as this round's activity
-	tr2 := m.beginReady(i, q, testBootB, "")
-	if rec, _ = m.readReady(i); rec.Done || rec.BootID != testBootB || rec.Step != readyStepBoot {
+	tr2 := m.readiness().Begin(i, q, testBootB, "")
+	if rec, _ = m.readiness().Read(i); rec.Done || rec.BootID != testBootB || rec.Step != readyStepBoot {
 		t.Fatalf("new round: %+v", rec)
 	}
-	if s := m.bootSetupOf(i, q, true, time.Now(), nil, ""); s.Ready {
+	if s := m.readiness().State(i, q, true, time.Now(), nil, ""); s.Ready {
 		t.Fatalf("an old done record overruled the new round: %+v", s)
 	}
-	tr2.step("tune")
-	tr2.close()
-	tr2.step("ime")
-	tr2.finish()
-	if rec, _ = m.readReady(i); rec.Done || rec.Step != "tune" || rec.BootID != testBootB {
+	tr2.Step("tune")
+	tr2.Close()
+	tr2.Step("ime")
+	tr2.Finish()
+	if rec, _ = m.readiness().Read(i); rec.Done || rec.Step != "tune" || rec.BootID != testBootB {
 		t.Fatalf("closed without finish: %+v", rec)
 	}
 	var nilTracker *readyTracker
-	nilTracker.step("tune")
-	nilTracker.percent(1, 2)
-	nilTracker.sdcard()
-	nilTracker.finish()
-	nilTracker.close()
+	nilTracker.Step("tune")
+	nilTracker.Percent(1, 2)
+	nilTracker.Sdcard()
+	nilTracker.Finish()
+	nilTracker.Close()
 	var nilProg *progressor
 	nilProg.needReady()
 	nilProg.readyStep("tune")
@@ -344,13 +345,13 @@ func TestBeginReadyWriteFailure(t *testing.T) {
 	m.writeSetupMarker(i, setupMarker{QemuPID: q.PID, QemuCreated: q.Created, ValidUntil: time.Now().Add(time.Hour).Unix(),
 		AliveMS: readyClockMS()})
 	// a folder with a file in it where the record goes: it can be neither deleted nor replaced
-	if err := os.MkdirAll(m.readyPath(i), 0o755); err != nil {
+	if err := os.MkdirAll(m.readiness().Path(i), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(m.readyPath(i), "x"), []byte("x"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(m.readiness().Path(i), "x"), []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if tr := m.beginReady(i, q, testBootA, ""); tr != nil {
+	if tr := m.readiness().Begin(i, q, testBootA, ""); tr != nil {
 		t.Fatal("a tracker for a record that cannot be written")
 	}
 	var warned bool
@@ -363,7 +364,7 @@ func TestBeginReadyWriteFailure(t *testing.T) {
 	if mk, ok := m.readSetupMarker(i); !ok || mk.AliveMS != 0 {
 		t.Errorf("marker after the failure: %+v %v", mk, ok)
 	}
-	if s := m.bootSetupOf(i, q, true, time.Now(), nil, ""); !s.Ready {
+	if s := m.readiness().State(i, q, true, time.Now(), nil, ""); !s.Ready {
 		t.Errorf("held back with no record: %+v", s)
 	}
 }
@@ -373,7 +374,9 @@ func TestBeginReadyWriteFailure(t *testing.T) {
 func TestProgressorNeedReadyIsLazyAndOnce(t *testing.T) {
 	var made int
 	var prog *progressor
-	prog = &progressor{lazyReady: func() *readyTracker { made++; return &readyTracker{m: markerTestManager(t), i: 3} }}
+	m := markerTestManager(t)
+	prog = &progressor{lazyReady: func() *readyTracker { made++; return m.readiness().Begin(3, win.Process{PID: 42, Created: 1}, "", "") }}
+	defer func() { prog.ready.Close() }()
 	prog.emit("ime", "m", 700)
 	if prog.ready != nil || made != 0 {
 		t.Fatal("tracking began before there was real work")
@@ -383,8 +386,9 @@ func TestProgressorNeedReadyIsLazyAndOnce(t *testing.T) {
 	if prog.ready == nil || made != 1 || prog.lazyReady != nil {
 		t.Fatalf("tracker after needReady: %v made %d", prog.ready, made)
 	}
-	if prog.ready.rec.Step != "ime" {
-		t.Errorf("the step already emitted was lost: %q", prog.ready.rec.Step)
+	rec, _ := m.readiness().Read(3)
+	if rec.Step != "ime" {
+		t.Errorf("the step already emitted was lost: %q", rec.Step)
 	}
 }
 
@@ -438,13 +442,13 @@ func TestCreationClearsSetupFields(t *testing.T) {
 	if in := infoOf(t, m, i, &q); in.Status != StatusStarting || in.SetupStep != "tune" {
 		t.Fatalf("before: %s %q", in.Status, in.SetupStep)
 	}
-	if err := m.setCreation(i, creationFailed, "boom", ""); err != nil {
+	if err := m.creationAttempt().Set(i, creationFailed, "boom", ""); err != nil {
 		t.Fatal(err)
 	}
 	if in := infoOf(t, m, i, &q); in.Status != StatusCreateFailed || in.SetupStep != "" || in.SetupProgress != 0 || in.SetupUnfinished != "" {
 		t.Errorf("failed creation: %s %q %d %q", in.Status, in.SetupStep, in.SetupProgress, in.SetupUnfinished)
 	}
-	if err := m.setCreation(i, creationCreating, "", ""); err != nil {
+	if err := m.creationAttempt().Set(i, creationCreating, "", ""); err != nil {
 		t.Fatal(err)
 	}
 	cl, ok, err := win.TryLock(m.lockPath(i, "create"))
@@ -560,7 +564,7 @@ func TestInfoGuestRestartedDuringSetup(t *testing.T) {
 	if in := infoOf(t, m, i, &q); in.Status != StatusOnline || reads.Load() != 0 {
 		t.Errorf("done record: %s, boot_id read %d times", in.Status, reads.Load())
 	}
-	m.removeReady(i)
+	m.readiness().Remove(i)
 	if in := infoOf(t, m, i, &q); in.Status != StatusOnline || reads.Load() != 0 {
 		t.Errorf("no record: %s, boot_id read %d times", in.Status, reads.Load())
 	}
@@ -697,7 +701,7 @@ func TestStartOwedBootIsStartingUntilSetupDone(t *testing.T) {
 	if res.Instance.Status != StatusOnline || res.Instance.Busy != "" {
 		t.Errorf("result: %s busy %q", res.Instance.Status, res.Instance.Busy)
 	}
-	if rec, ok := s.m.readReady(s.i); !ok || !rec.Done || rec.Percent != 100 || !rec.names(s.q) || rec.BootID != testBootA {
+	if rec, ok := s.m.readiness().Read(s.i); !ok || !rec.Done || rec.Percent != 100 || !rec.Names(s.q) || rec.BootID != testBootA {
 		t.Errorf("record after start: %+v %v", rec, ok)
 	}
 	log, err := os.ReadFile(os.Getenv(fakeAdbLogEnv))
@@ -789,7 +793,7 @@ func TestStartPlainAdoptStaysOnline(t *testing.T) {
 			t.Errorf("at %s: %s step %q", step, in.Status, in.SetupStep)
 		}
 	}
-	if _, ok := s.m.readReady(s.i); ok {
+	if _, ok := s.m.readiness().Read(s.i); ok {
 		t.Error("an adopt that owes nothing wrote a setup record")
 	}
 }
@@ -848,7 +852,7 @@ func TestStartAfterGuestRebootIsStartingToo(t *testing.T) {
 	if in := seen["done"]; in.Status != StatusOnline {
 		t.Errorf("at done: %s", in.Status)
 	}
-	if rec, _ := s.m.readReady(s.i); !rec.Done || rec.BootID != testBootB {
+	if rec, _ := s.m.readiness().Read(s.i); !rec.Done || rec.BootID != testBootB {
 		t.Errorf("record: %+v", rec)
 	}
 	s.checkOrientationSetup(false)
@@ -869,7 +873,7 @@ func TestStartPastTheCapReportsOnline(t *testing.T) {
 		seen[step] = in
 		if step == "tune" {
 			// the setup takes longer than the cap: wait until it has passed (counted from the record's deadline)
-			rec, _ := s.m.readReady(s.i)
+			rec, _ := s.m.readiness().Read(s.i)
 			time.Sleep(time.Duration(rec.DeadlineMS-readyClockMS())*time.Millisecond + 200*time.Millisecond)
 			late, err := s.m.Info(context.Background(), s.i)
 			if err != nil {
@@ -902,10 +906,10 @@ func TestStartWithoutARecordIsNotWaitedFor(t *testing.T) {
 	s := newStartRun(t)
 	setCap(t, time.Hour)
 	s.owedMarker()
-	if err := os.MkdirAll(s.m.readyPath(s.i), 0o755); err != nil {
+	if err := os.MkdirAll(s.m.readiness().Path(s.i), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(s.m.readyPath(s.i), "x"), []byte("x"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(s.m.readiness().Path(s.i), "x"), []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	seen := map[string]InstanceInfo{}
@@ -946,7 +950,7 @@ func TestStartCancelledMidSetupDoesNotStickAtStarting(t *testing.T) {
 	if during.Status != StatusStarting {
 		t.Errorf("during: %s", during.Status)
 	}
-	if rec, ok := s.m.readReady(s.i); !ok || rec.Done {
+	if rec, ok := s.m.readiness().Read(s.i); !ok || rec.Done {
 		t.Errorf("record after the cancel: %+v %v", rec, ok)
 	}
 	if in := infoOf(t, s.m, s.i, &s.q); in.Status != StatusOnline || in.Busy != "" || in.SetupStep != "" {
@@ -956,7 +960,7 @@ func TestStartCancelledMidSetupDoesNotStickAtStarting(t *testing.T) {
 	if _, err := s.start(context.Background(), nil); err != nil {
 		t.Fatal(err)
 	}
-	if rec, _ := s.m.readReady(s.i); !rec.Done {
+	if rec, _ := s.m.readiness().Read(s.i); !rec.Done {
 		t.Errorf("record after the second start: %+v", rec)
 	}
 }
@@ -1029,7 +1033,7 @@ func TestStartInterruptedByStop(t *testing.T) {
 		withVar(t, &stopOpsOf, func(*Manager, context.Context, int, win.Process) stopOps {
 			f := &stopFake{syncOK: true}
 			ops := f.ops()
-			ops.forceKill = func(time.Duration) error { return s.q.Kill() }
+			ops.ForceKill = func(time.Duration) error { return s.q.Kill() }
 			return ops
 		})
 		withVar(t, &waitBootProbe, func(*Manager, context.Context, int, time.Duration, bool) (bool, bool) {
@@ -1055,7 +1059,7 @@ func TestStartInterruptedByStop(t *testing.T) {
 		if _, err := s.m.Stop(t.Context(), s.i, StopOptions{Force: true}); !errors.Is(err, denied) {
 			t.Fatalf("stop: %v", err)
 		}
-		if s.m.readStoppedQemu(s.i).names(s.q) || !s.q.Alive() {
+		if s.m.readStoppedQemu(s.i).Names(s.q) || !s.q.Alive() {
 			t.Fatal("failed stop left a request for the live QEMU")
 		}
 	})
@@ -1074,7 +1078,7 @@ func TestStartInterruptedByStop(t *testing.T) {
 		if err != nil || res == nil {
 			t.Fatalf("start with a live QEMU and no active stop: result=%+v err=%v", res, err)
 		}
-		if rec, ok := s.m.readReady(s.i); !ok || !rec.Done || !s.q.Alive() {
+		if rec, ok := s.m.readiness().Read(s.i); !ok || !rec.Done || !s.q.Alive() {
 			t.Fatalf("startup did not finish: ready=%+v found=%v alive=%v", rec, ok, s.q.Alive())
 		}
 	})
@@ -1092,7 +1096,7 @@ func TestStartCancelledDuringSdcardWaitIsNotDone(t *testing.T) {
 	var cancelAt atomic.Int64
 	go func() {
 		for ctx.Err() == nil {
-			if rec, ok := s.m.readReady(s.i); ok && rec.Step == readyStepSDCard {
+			if rec, ok := s.m.readiness().Read(s.i); ok && rec.Step == readyStepSDCard {
 				time.AfterFunc(700*time.Millisecond, cancel)
 				cancelAt.Store(time.Now().UnixMilli())
 				return
@@ -1107,7 +1111,7 @@ func TestStartCancelledDuringSdcardWaitIsNotDone(t *testing.T) {
 	if cancelAt.Load() == 0 {
 		t.Fatal("never reached the /sdcard wait")
 	}
-	if rec, ok := s.m.readReady(s.i); !ok || rec.Done || rec.Step != readyStepSDCard {
+	if rec, ok := s.m.readiness().Read(s.i); !ok || rec.Done || rec.Step != readyStepSDCard {
 		t.Errorf("record: %+v %v", rec, ok)
 	}
 	if _, ok := s.m.readBootRecord(s.i); ok {

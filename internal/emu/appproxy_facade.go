@@ -61,7 +61,7 @@ func (m *Manager) appProxyService() *emuappproxy.Service {
 		StrictEngineMeta:     strictEngineMeta,
 		RequireEngineFeature: requireEngineFeature,
 		RequireNextServices:  requireNextServices,
-		NotCreated:           m.notCreated,
+		NotCreated:           m.creationAttempt().RequireReady,
 		QemuOf:               m.qemuOf,
 		BootCompleted:        m.bootCompleted,
 		Lock:                 m.lock,

@@ -32,17 +32,17 @@ import (
 	"time"
 
 	"modavd/internal/avd"
+	"modavd/internal/emu/provision"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
 	"modavd/internal/instsettings"
-	"modavd/internal/jsonord"
 	"modavd/internal/root"
 )
 
 const (
-	creationCreating = "creating"
-	creationFailed   = "failed"
+	creationCreating = provision.Creating
+	creationFailed   = provision.Failed
 
 	// DefaultCreateTimeout bounds create's whole setup (create --timeout): three boots, the bridge script, a shutdown.
 	DefaultCreateTimeout = 20 * time.Minute
@@ -51,7 +51,7 @@ const (
 	// createStopTimeout bounds the shutdown at the end of the setup, also after the setup's own deadline passed.
 	createStopTimeout = 3 * time.Minute
 
-	interruptedCreation = "新建它的程序中途退出了"
+	interruptedCreation = provision.Interrupted
 )
 
 // Hooks for the tests (a setup without an emulator).
@@ -64,82 +64,6 @@ var (
 	// launcher to exit (stopAndWait).
 	createLaunchGoneWait = 30 * time.Second
 )
-
-// creation is the creation state of instance i: "" (ready, or made before 0.2.0), "creating" or "failed", with the
-// failure's message and log. A "creating" nobody works on (its lock is free) is a create that was killed: failed.
-func (m *Manager) creation(i int) (state, message, logFile string) {
-	meta := m.Root.InstanceMeta(i)
-	if meta == nil {
-		return "", "", ""
-	}
-	state = metaText(meta.Get("creationState"))
-	message = metaText(meta.Get("creationError"))
-	logFile = metaText(meta.Get("creationLog"))
-	switch state {
-	case creationCreating:
-		if !m.lockHeld(i, "create") {
-			return creationFailed, interruptedCreation, logFile
-		}
-		return state, "", ""
-	case creationFailed:
-		return state, message, logFile
-	}
-	return "", "", ""
-}
-
-// creationRecorded is instances.<i>.creationState as written, without asking who holds the lock.
-func (m *Manager) creationRecorded(i int) string {
-	if meta := m.Root.InstanceMeta(i); meta != nil {
-		return metaText(meta.Get("creationState"))
-	}
-	return ""
-}
-
-// createBoot: this boot belongs to a create that is setting the instance up. Create shuts the instance down
-// when its setup is done, so after-boot work that only pays off while it keeps running is left out.
-func (m *Manager) createBoot(i int) bool {
-	return m.Root != nil && m.creationRecorded(i) == creationCreating
-}
-
-func (m *Manager) setCreation(i int, state, message, logFile string) error {
-	return m.Root.EditInstanceMeta(i, func(meta *jsonord.Obj) error {
-		for _, k := range []string{"creationState", "creationError", "creationLog"} {
-			meta.Delete(k)
-		}
-		if state == "" {
-			return nil
-		}
-		meta.Set("creationState", jsonord.NewString(state))
-		if message != "" {
-			meta.Set("creationError", jsonord.NewString(message))
-		}
-		if logFile != "" {
-			meta.Set("creationLog", jsonord.NewString(logFile))
-		}
-		return nil
-	})
-}
-
-// notCreated is the error of an operation on an instance whose setup is running or failed ("" state: nil).
-func (m *Manager) notCreated(i int, what string) error {
-	state, message, logFile := m.creation(i)
-	switch state {
-	case creationCreating:
-		return errs.WithDetails(errs.Newf(errs.Busy, "ModAVD 实例 %d 正在新建（后台开机做初始化），%s", i, what).
-			WithAdvice("等它做完；进度用 modavd status 查看"), map[string]string{errs.Reason: "locked", errs.Lock: "create"})
-	case creationFailed:
-		advice := fmt.Sprintf("用 modavd create --resume %d 重新初始化，或者 modavd delete %d --yes 删掉", i, i)
-		if logFile != "" {
-			advice += "；日志见 " + logFile
-		}
-		if message == "" {
-			message = "初始化没做完"
-		}
-		// the reason last: a setup error has its own brackets
-		return errs.Newf(errs.NotReady, "ModAVD 实例 %d 新建时初始化失败，%s：%s", i, what, message).WithAdvice(advice)
-	}
-	return nil
-}
 
 // createStage is one stretch of the setup: from the Progress step that starts it to the one that starts the next.
 type createStage struct {
@@ -360,7 +284,7 @@ func (m *Manager) setupNew(ctx context.Context, i int, cfg *avd.Ini, req CreateR
 	}()
 	// a log older than this attempt is from an earlier boot of the index: not this failure's
 	began := time.Now().Add(-2 * time.Second)
-	if err := m.setCreation(i, creationCreating, "", ""); err != nil {
+	if err := m.creationAttempt().Set(i, creationCreating, "", ""); err != nil {
 		return nil, err
 	}
 	timeout := req.Timeout
@@ -368,11 +292,11 @@ func (m *Manager) setupNew(ctx context.Context, i int, cfg *avd.Ini, req CreateR
 		timeout = DefaultCreateTimeout
 	}
 	cctx, cancel := context.WithTimeout(ctx, timeout)
-	canceled := m.watchCreateCancel(cctx, cancel, i)
+	canceled := m.creationAttempt().WatchCancel(cctx, cancel, i)
 	defer func() {
 		cancel()
 		<-canceled
-		if err := os.Remove(m.createCancelPath(i)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if err := os.Remove(m.creationAttempt().CancelPath(i)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			m.Log.Warnf("实例 %d 没清理新建取消标记: %v", i, err)
 		}
 	}()
@@ -499,7 +423,7 @@ func (m *Manager) setupNew(ctx context.Context, i int, cfg *avd.Ini, req CreateR
 		}
 	}
 	if err == nil {
-		err = m.finishCreation(cctx, i)
+		err = m.creationAttempt().Finish(cctx, i)
 	}
 	if err != nil {
 		switch {
@@ -599,7 +523,7 @@ func (m *Manager) stopCreateLeftover(ctx context.Context, i int) error {
 }
 
 func (m *Manager) recordCreationFailure(i int, err error, logFile string) {
-	if serr := m.setCreation(i, creationFailed, errs.As(err).Message, logFile); serr != nil {
+	if serr := m.creationAttempt().Set(i, creationFailed, errs.As(err).Message, logFile); serr != nil {
 		m.Log.Warnf("实例 %d 没记下「新建失败」: %v", i, serr)
 	}
 }

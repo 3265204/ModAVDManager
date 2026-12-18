@@ -7,6 +7,8 @@ import (
 	"os"
 	"testing"
 	"time"
+
+	"modavd/internal/emu/bootprogress"
 )
 
 // ModAVD/ModAVD#383, through the real Start (fake adb, fake qemu, temporary root): what status shows of a start (the
@@ -24,7 +26,7 @@ func TestStartPublishesItsBar(t *testing.T) {
 	var seen []look
 	_, err := s.m.Start(context.Background(), s.i, StartOptions{NoBridge: true, Timeout: time.Minute, Progress: func(p Progress) {
 		l := look{step: p.Step, done: p.Done, info: -1}
-		if bar, ok := s.m.readBootProgress(s.i); ok {
+		if bar, ok := s.m.bootProgressStore().Read(s.i); ok {
 			l.round = bar.Round
 			if bar.Done != p.Done || bar.Step != p.Step {
 				t.Errorf("%s: published %+v, sent %d", p.Step, bar, p.Done)
@@ -57,7 +59,7 @@ func TestStartPublishesItsBar(t *testing.T) {
 	if checked == 0 {
 		t.Fatalf("no setup step seen: %+v", seen)
 	}
-	if _, err := os.Stat(s.m.bootProgressPath(s.i)); !os.IsNotExist(err) {
+	if _, err := os.Stat(s.m.bootProgressStore().ProgressPath(s.i)); !os.IsNotExist(err) {
 		t.Errorf("the bar is left after the start: %v", err)
 	}
 	if in := infoOf(t, s.m, s.i, &s.q); in.Status != StatusOnline || in.BootProgress != 0 {
@@ -114,7 +116,7 @@ func TestWaitBootBarFollowsTheEstimate(t *testing.T) {
 		}
 	}
 	// about 3 s of a 4 s estimate; by the old rule (3 s of the 60 s timeout) it would be near 125
-	if last := sent[len(sent)-1].Done; last < bootWaitDone(2*time.Second, 4*time.Second) {
-		t.Errorf("the bar after the wait: %d, want at least %d", last, bootWaitDone(2*time.Second, 4*time.Second))
+	if last := sent[len(sent)-1].Done; last < bootprogress.WaitDone(2*time.Second, 4*time.Second) {
+		t.Errorf("the bar after the wait: %d, want at least %d", last, bootprogress.WaitDone(2*time.Second, 4*time.Second))
 	}
 }

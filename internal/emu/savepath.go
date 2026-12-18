@@ -1,6 +1,7 @@
 package emu
 
 import (
+	"modavd/internal/emu/hostlaunch"
 	"os"
 	"path/filepath"
 )
@@ -11,7 +12,7 @@ const screenshotFolder = "ModAVD"
 
 // picturesDir is the current user's Pictures folder ("" and the reason when there is none): hostPicturesDir, a
 // variable so tests point it at a temporary directory instead of the real one.
-var picturesDir = hostPicturesDir
+var picturesDir = hostlaunch.PicturesDir
 
 // screenshotSavePath is the -save-path of a boot: <Pictures>\ModAVD, created first. "" when the Pictures folder is
 // unknown or the folder cannot be made; the emulator then saves where it always did. Never stops a start. -save-path
