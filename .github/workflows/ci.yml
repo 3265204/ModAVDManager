@@ -67,7 +67,7 @@ jobs:
     needs: changes
     if: ${{ !cancelled() }}
     runs-on: windows-2025
-    timeout-minutes: 15
+    timeout-minutes: 20
     env:
       # 'false' when the PR only changes documentation: the Go and Node steps are skipped, the repository checks still run
       FULL: ${{ needs.changes.outputs.docs_only != 'true' }}
