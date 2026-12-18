@@ -2,10 +2,10 @@ package emu
 
 import (
 	"context"
+	emuwindow "modavd/internal/emu/window"
 	"time"
 
-	"modavd/internal/emu/bootwait"
-	"modavd/internal/emu/runtimeproc"
+	emuboot "modavd/internal/emu/boot"
 	"modavd/internal/engine"
 	"modavd/internal/host"
 	"modavd/internal/root"
@@ -88,7 +88,7 @@ func (m *Manager) watchBootProcess(ctx context.Context, i int, q host.Process, c
 			// program is checked by the boot wait (once a second) and after qemu exits, not
 			// four times a second.
 			if k, ok := instanceEngine(m.Root, i); !ok || k != engine.Next {
-				if bootWindowClosing(q) {
+				if emuwindow.BootWindowClosing(q) {
 					cancel(errBootClosing)
 					return
 				}
@@ -106,7 +106,7 @@ func (m *Manager) watchBootProcess(ctx context.Context, i int, q host.Process, c
 	}()
 }
 
-func differentBootProcess(old, now host.Process) bool { return bootwait.DifferentProcess(old, now) }
+func differentBootProcess(old, now host.Process) bool { return emuboot.DifferentProcess(old, now) }
 
 // qemuScan, when a test sets it, replaces the process scan behind List, Info, StopTargets and qemuOf (not findQemu), so
 // a test sees exactly the qemu processes it wants. nil: the real scan of the Manager's root. The real scan does not
@@ -117,7 +117,7 @@ var qemuScan func(indexes []int) map[int]host.Process
 
 // Keep the scan hook local for Manager integration tests.
 func scanQemuOf(roots []*root.Root, indexes []int) (map[int]host.Process, error) {
-	return runtimeproc.Scan(roots, indexes, listQemuProcesses)
+	return emuboot.Scan(roots, indexes, listQemuProcesses)
 }
 
 // listQemuProcesses is the host snapshot API; tests inject platform failures here.

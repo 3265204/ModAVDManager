@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"modavd/internal/emu/bridgepayload"
+	emubridge "modavd/internal/emu/bridge"
 	"modavd/internal/emu/contract"
 	"modavd/internal/guestpatch"
 )
@@ -43,7 +43,7 @@ func BakeImageID(dir string) string {
 	var ids []string
 	for _, name := range []string{"system.img", "vendor.img"} {
 		sum := proofs[name].SHA256
-		if !bridgepayload.IsDigest(sum) {
+		if !emubridge.IsDigest(sum) {
 			return ""
 		}
 		ids = append(ids, sum[:16])

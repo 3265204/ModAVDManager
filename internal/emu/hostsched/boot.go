@@ -3,8 +3,8 @@ package hostsched
 import (
 	"fmt"
 
+	emuboot "modavd/internal/emu/boot"
 	"modavd/internal/emu/diag"
-	"modavd/internal/emu/runtimeproc"
 	"modavd/internal/host"
 	"modavd/internal/instsettings"
 	"modavd/internal/logx"
@@ -25,10 +25,10 @@ type BootSession struct {
 func (session BootSession) Tune(p host.Process, running bool, cores int, settings instsettings.Settings) int {
 	// 1) host scheduling: priority, X3D pinning; what the host has left sizes the busy loops of 8b
 	if !running {
-		return PlanAffinity(nil, CPUCount(host.L3Groups()), OtherProcesses(session.Root, p, cores, runtimeproc.IsQemu, runtimeproc.CommandNamesInstance), cores).Spare
+		return PlanAffinity(nil, CPUCount(host.L3Groups()), OtherProcesses(session.Root, p, cores, emuboot.IsQemu, emuboot.CommandNamesInstance), cores).Spare
 	}
 	note, plan := Apply(p, cores, settings, func() []OtherQemu {
-		return OtherProcesses(session.Root, p, cores, runtimeproc.IsQemu, runtimeproc.CommandNamesInstance)
+		return OtherProcesses(session.Root, p, cores, emuboot.IsQemu, emuboot.CommandNamesInstance)
 	})
 	if root.CurrentPlatform().Windows() {
 		if actual := Readback(p); actual != "" {

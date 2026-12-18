@@ -12,7 +12,7 @@ import (
 	"modavd/internal/appproxy"
 	"modavd/internal/avd"
 	emuappproxy "modavd/internal/emu/appproxy"
-	"modavd/internal/emu/bootsetup"
+	emuboot "modavd/internal/emu/boot"
 	"modavd/internal/emu/contract"
 	"modavd/internal/emu/guesttune"
 	"modavd/internal/engine"
@@ -234,7 +234,7 @@ start_cleanup() {
 if start_cleanup; then record_service cleanup ready; else record_service cleanup failed; fi
 `
 
-type Expect bootsetup.ServiceExpectation
+type Expect emuboot.ServiceExpectation
 
 func (p Profile) Expect() Expect {
 	return Expect{Proxy: len(p.Proxy) > 0, Cleanup: p.Clean}

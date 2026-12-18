@@ -33,7 +33,7 @@ import (
 //     deleted from the upper directory (unbake). That boot still runs them (it has them open); the next one is the
 //     image's own, with the mount and restart as before for what is still switched on.
 //   - Nothing is baked in a boot that only adopts a running instance, nor while another modavd holds the bridge lock.
-//   - Direct chaining (directchain.go) needs its master switch set before zygote starts, which the restart gave it.
+//   - Direct chaining (guestfix.go) needs its master switch set before zygote starts, which the restart gave it.
 //     With the fixes baked there is no restart, so the switch goes into the overlay too: an init script
 //     (chainSwitchRC) that sets modavd.chain=1 at post-fs-data, before the first zygote. It is baked while
 //     ndk_direct_chain names a game and unbaked when the list is empty or baking is off; the boot where the list

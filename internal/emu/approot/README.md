@@ -1,7 +1,20 @@
 # 应用 root 设置
 
-**入口：** [app_root.go](app_root.go)。应用级设置及其状态在 app_root.go；客体调用边界在 app_root_guest.go。
+负责管理客体应用的 root 授权配置、状态查询，以及与客体侧的授权同步边界。
 
-**边界：** 全局实例生命周期不归本包。
+## 入口与文件
 
-**验证：** 本包测试从 [app_root_guest_test.go](app_root_guest_test.go) 开始。 在仓库根目录运行 `go test ./internal/emu/approot`；Windows 专属测试需在 Windows 运行。
+- [app_root.go](app_root.go)：应用级 root 设置的校验、状态汇总与持久化。
+- [app_root_guest.go](app_root_guest.go)：与客体侧交互读取和写入应用 root 授权的边界封装。
+
+## 边界
+
+- 不管理全局实例生命周期或 KernelSU 自身安装（KernelSU 在 [ksu](../ksu/)）。
+
+## 验证
+
+```bash
+go test ./internal/emu/approot
+```
+
+跨平台可直接运行。

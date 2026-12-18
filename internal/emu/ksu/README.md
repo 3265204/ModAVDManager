@@ -1,5 +1,23 @@
 # KernelSU 启用与模块
 
-`ksu` 负责 KernelSU 的启用、卸载、ramdisk 证明与回退，以及 Next 引擎的模块构建、库/桥接载荷和启动前准备。`Service` 接收根目录、日志、ADB、启动/停止、锁与客体钩子回调，不导入 `modavd/internal/emu`。
+负责经典引擎的 KernelSU 安装、卸载、ramdisk 证明与回退，以及 Next 引擎的 KernelSU 模块构建、库/桥接载荷准备与启动前部署。
 
-改 Classic 的安装/清除/ramdisk 证明看 kernelsu.go、kernelsu_proof.go；改 Next 模块与载荷看 kernelsu_next.go、kernelsu_next_bridge.go、kernelsu_next_libs.go 及 kernelsu_next_bridge.sh。何时取得桥锁、重启和恢复仍由根包 [start.go](../start.go)、[afterboot_next.go](../afterboot_next.go) 与门面 [facades.go](../facades.go) 绑定。根包保留的 KernelSU 测试通过门面篡改钩子，验证 Manager 接线兼容性。
+## 入口与文件
+
+- [service.go](service.go) / [helpers.go](helpers.go)：`Service` 依赖注入定义与通用辅助函数。
+- [kernelsu.go](kernelsu.go) / [kernelsu_proof.go](kernelsu_proof.go)：经典引擎 KernelSU 的启用、清除及 ramdisk 证明校验。
+- [kernelsu_next.go](kernelsu_next.go) / [kernelsu_next_bridge.go](kernelsu_next_bridge.go) / [kernelsu_next_libs.go](kernelsu_next_libs.go) / [kernelsu_next_bridge.sh](kernelsu_next_bridge.sh)：Next 引擎模块构建、执行桥脚本与原生库载荷管理。
+
+## 边界
+
+- 通过回调接收根目录、日志、ADB、启停与锁能力，不导入 `modavd/internal/emu`；何时持桥锁、重启和恢复由根包 [start.go](../start.go)、[afterboot_next.go](../afterboot_next.go) 与 [facades.go](../facades.go) 绑定。
+
+## 验证
+
+目前没有独立包内测试，相关回归与接线测试留在根包：
+
+```bash
+go test ./internal/emu/ksu ./internal/emu
+```
+
+含 Windows 专属测试，完整验证需在 Windows 运行。

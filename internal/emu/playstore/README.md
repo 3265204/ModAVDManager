@@ -1,7 +1,19 @@
 # Play 商店状态与配置
 
-**入口：** [playstore.go](playstore.go)。状态、配置意图和脚本结果在 playstore.go，入口是 Service.Check/Run。
+负责检查客体 Google Play 商店的启用状态与前提条件，并执行配置意图脚本。
 
-**边界：** 宿主进程管理留在 emu；地区设置在 regional。
+## 入口与文件
 
-**验证：** 本包测试从 [playstore_test.go](playstore_test.go) 开始。 在仓库根目录运行 `go test ./internal/emu/playstore`；Windows 专属测试需在 Windows 运行。
+- [playstore.go](playstore.go)：`Service.Check` 与 `Service.Run` 负责状态检查、配置执行与结果解析。
+
+## 边界
+
+- 宿主进程管理与锁留在根包 `internal/emu`；语言/地区设置归 [regional](../regional/)。
+
+## 验证
+
+```bash
+go test ./internal/emu/playstore
+```
+
+跨平台可直接运行。

@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	"modavd/internal/emu/bootsetup"
+	emuboot "modavd/internal/emu/boot"
 	"modavd/internal/emu/contract"
 	"modavd/internal/guestpatch"
 )
@@ -183,9 +183,9 @@ func DeferredMessage(i int, profiles []guestpatch.Profile, b MountBlocker, detai
 	case until.IsZero():
 		retry = b.Then + "再 start 一次，或下次开机自动挂"
 	case !now.Before(until):
-		retry = "这次开机接着做设置的期限（" + bootsetup.ClockText(until, now) + "）已过，等下次开机自动挂"
+		retry = "这次开机接着做设置的期限（" + emuboot.ClockText(until, now) + "）已过，等下次开机自动挂"
 	default:
-		retry = b.Then + "在 " + bootsetup.ClockText(until, now) + " 前再 start 一次，过了这个时间就等下次开机自动挂"
+		retry = b.Then + "在 " + emuboot.ClockText(until, now) + " 前再 start 一次，过了这个时间就等下次开机自动挂"
 	}
 	names := make([]string, len(profiles))
 	for k, p := range profiles {

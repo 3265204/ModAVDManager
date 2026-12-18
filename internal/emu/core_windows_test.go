@@ -23,6 +23,7 @@ import (
 	"modavd/internal/avd"
 	"modavd/internal/bosskey"
 	"modavd/internal/diagnostics"
+	emuboot "modavd/internal/emu/boot"
 	"modavd/internal/emu/clonetree"
 	emudiag "modavd/internal/emu/diag"
 	"modavd/internal/emu/guestfix"
@@ -32,9 +33,8 @@ import (
 	emuoverlay "modavd/internal/emu/overlay"
 	"modavd/internal/emu/precheck"
 	"modavd/internal/emu/provision"
-	"modavd/internal/emu/runtimeproc"
 	emuwatch "modavd/internal/emu/watch"
-	"modavd/internal/emu/windowproc"
+	emuwindow "modavd/internal/emu/window"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/guestpatch"
@@ -7155,7 +7155,7 @@ func TestScanQemuRealInstances(t *testing.T) {
 	discovery := adb.EmulatorDiscoveryDir()
 	checked := 0
 	for _, p := range procs {
-		if !runtimeproc.IsQemu(p.Name) {
+		if !emuboot.IsQemu(p.Name) {
 			continue
 		}
 		cmdline, err := p.CommandLine()
@@ -7176,7 +7176,7 @@ func TestScanQemuRealInstances(t *testing.T) {
 		i, err := strconv.Atoi(strings.TrimSuffix(strings.TrimPrefix(base, root.AvdNamePrefix), ".avd"))
 		owner := &root.Root{Dir: filepath.Dir(filepath.Dir(avdDir))} // <root>\avd\mas_<i>.avd
 		if err != nil || !strings.HasPrefix(base, root.AvdNamePrefix) ||
-			!runtimeproc.CommandNamesInstance(cmdline, root.AvdName(i), owner.Ports().Console(i)) {
+			!emuboot.CommandNamesInstance(cmdline, root.AvdName(i), owner.Ports().Console(i)) {
 			continue
 		}
 		if !adb.QemuBelongsTo(owner, p, i) {
@@ -7520,7 +7520,7 @@ func nextOverlayFixture(t *testing.T) (f *overlayFixture, wpProc host.Process, w
 		t.Fatal(err)
 	}
 	console := f.m.windowProcess().Console(f.i, &f.q)
-	withVar(t, &windowProgramImagePath, func(host.Process) (string, error) { return windowproc.Exe(f.m.Root), nil })
+	withVar(t, &windowProgramImagePath, func(host.Process) (string, error) { return emuwindow.Exe(f.m.Root), nil })
 	withVar(t, &windowProgramCommandLine, func(host.Process) ([]string, error) {
 		return []string{"@" + root.AvdName(f.i), "-fishtank", strconv.Itoa(console)}, nil
 	})
@@ -10591,7 +10591,7 @@ func TestQemuMatchedByPortPlan(t *testing.T) {
 		t.Errorf("otherRootInstance(6) = pid %d: our own qemu taken for another root's", p.PID)
 	}
 	counted := 0
-	for _, q := range hostsched.OtherProcesses(m.Root, win.Process{}, 2, runtimeproc.IsQemu, runtimeproc.CommandNamesInstance) {
+	for _, q := range hostsched.OtherProcesses(m.Root, win.Process{}, 2, emuboot.IsQemu, emuboot.CommandNamesInstance) {
 		if q.Cores == avd.DefaultCPU {
 			counted++
 		}
@@ -11006,7 +11006,7 @@ func TestWindowCloseAfterReadyLeavesStartComplete(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	result, err := s.m.Start(ctx, s.i, StartOptions{NoBridge: true})
-	if err != nil || result == nil || !bootWindowClosing(s.q) {
+	if err != nil || result == nil || !emuwindow.BootWindowClosing(s.q) {
 		t.Fatalf("window closed after ready: result %+v, error %v", result, err)
 	}
 }
@@ -11020,7 +11020,7 @@ func testBootCloseEvent(t *testing.T, q win.Process) func() error {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { syscall.CloseHandle(syscall.Handle(event)) })
-	if bootWindowClosing(q) {
+	if emuwindow.BootWindowClosing(q) {
 		t.Fatal("unsignaled close event cancelled the boot")
 	}
 	return func() error {
@@ -11029,7 +11029,7 @@ func testBootCloseEvent(t *testing.T, q win.Process) func() error {
 		}
 		other := q
 		other.Created++
-		if bootWindowClosing(other) {
+		if emuwindow.BootWindowClosing(other) {
 			return errors.New("close event matched another creation time")
 		}
 		return nil

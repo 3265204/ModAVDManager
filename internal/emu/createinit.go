@@ -9,7 +9,7 @@ import (
 
 	"modavd/internal/adb"
 	"modavd/internal/avd"
-	"modavd/internal/emu/bootwait"
+	emuboot "modavd/internal/emu/boot"
 	"modavd/internal/emu/provision"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
@@ -282,9 +282,9 @@ func nextCreateNeedsADB(opt StartOptions, mode bootSetup, inst *avd.Instance, ke
 // Keep the instance boot lock and pinned QEMU in Manager during the readiness hint.
 func (m *Manager) waitNextCreateADB(parent context.Context, i int, q host.Process, remaining time.Duration, heartbeat func(host.Process)) error {
 	serial := m.Root.Ports().Serial(i)
-	return bootwait.WaitUSB(parent, bootwait.USBRequest{
-		Index: i, Serial: serial, Budget: bootwait.USBBudget(remaining, statusAdbTimeout, adbAfterBootWait), Poll: bootPollInterval, RegisterEvery: bootRegisterEvery,
-	}, bootwait.USBBackend{
+	return emuboot.WaitUSB(parent, emuboot.USBRequest{
+		Index: i, Serial: serial, Budget: emuboot.USBBudget(remaining, statusAdbTimeout, adbAfterBootWait), Poll: bootPollInterval, RegisterEvery: bootRegisterEvery,
+	}, emuboot.USBBackend{
 		CheckProcess: func() error {
 			if context.Cause(parent) == errBootStopped || m.bootStopped(i, q) {
 				return errBootStopped
@@ -300,7 +300,7 @@ func (m *Manager) waitNextCreateADB(parent context.Context, i int, q host.Proces
 			}
 		},
 		Probe: func(ctx context.Context) adb.Result {
-			return m.ADB.Run(ctx, adb.RunOptions{Serial: serial, Timeout: statusAdbTimeout, TotalTimeout: true}, "shell", bootwait.USBProbe)
+			return m.ADB.Run(ctx, adb.RunOptions{Serial: serial, Timeout: statusAdbTimeout, TotalTimeout: true}, "shell", emuboot.USBProbe)
 		},
 		Register: func(ctx context.Context) bool { return registerBooted(ctx, m, i) },
 		OnTimeout: func() {

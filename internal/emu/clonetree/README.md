@@ -1,7 +1,21 @@
 # 实例文件树克隆
 
-**入口：** [plan.go](plan.go)。Copier.Plan 遍历源目录，决定保留、改写或拍平磁盘后备链，并计算空间。copy.go 的 Copier.Copy 执行这个计划；稀疏文件的按平台实现是 sparse_*.go。
+负责计算实例目录的克隆计划（保留、改写或拍平磁盘后备链，估算所需空间）并执行文件树复制。
 
-**边界：** 不分配实例编号，不发布元数据。实例锁和失败回滚在上一级 clone.go；原始单文件持久化复制复用 disk.CopyFileSync。
+## 入口与文件
 
-**验证：** 本包测试从 [copy_test.go](copy_test.go) 开始。 在仓库根目录运行 `go test ./internal/emu/clonetree`；Windows 专属测试需在 Windows 运行。
+- [plan.go](plan.go)：`Copier.Plan` 遍历源实例目录，生成复制与后备链处理计划。
+- [copy.go](copy.go)：`Copier.Copy` 按计划执行复制，普通文件持久化复用 `disk.CopyFileSync`。
+- [sparse_windows.go](sparse_windows.go) / [sparse_other.go](sparse_other.go)：按平台处理稀疏文件复制。
+
+## 边界
+
+- 不分配新实例编号，也不写入实例元数据；实例锁、注册和失败回滚由根包 [clone.go](../clone.go) 负责。
+
+## 验证
+
+```bash
+go test ./internal/emu/clonetree
+```
+
+跨平台可直接运行。

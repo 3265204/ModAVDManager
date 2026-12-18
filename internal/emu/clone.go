@@ -28,7 +28,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"modavd/internal/emu/bridgejournal"
+	emubridge "modavd/internal/emu/bridge"
 	"os"
 	"path/filepath"
 	"time"
@@ -260,6 +260,6 @@ func (m *Manager) cloneFiles() clonetree.Copier {
 		RunImage: func(ctx context.Context, t time.Duration, a ...string) ([]byte, []byte, int, error) {
 			return cloneRunQemuImg(m, ctx, t, a...)
 		},
-		DiskFree: cloneDiskFree, SparseCopy: cloneSparseCopyFile, KeepsHoles: cloneSparseCopy, LockConfig: m.Root.LockInstanceConfig, BackupDirs: []string{installerXBackupDir, bridgejournal.BackupDir},
+		DiskFree: cloneDiskFree, SparseCopy: cloneSparseCopyFile, KeepsHoles: cloneSparseCopy, LockConfig: m.Root.LockInstanceConfig, BackupDirs: []string{installerXBackupDir, emubridge.BackupDir},
 	}
 }

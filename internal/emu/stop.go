@@ -87,7 +87,7 @@ func (m *Manager) CheckBridgeRestart(i int) error {
 // whose start has not launched qemu yet is errs.Busy (see shutdown.WaitStartingQemu). errs.Internal when Windows refuses to
 // end qemu (see qemuNotEnded). An external stop of a creating instance is errs.Busy unless CancelCreate is explicit;
 // Force only selects the shutdown method. While the execution bridge's startup task restarts the instance (from its
-// first restart until the task ends, bridgeboot.go) a stop that is not the task's own is errs.Busy, Force or not;
+// first restart until the task ends, emubridge.go) a stop that is not the task's own is errs.Busy, Force or not;
 // before that the instance is stopped as usual, and the task then gives up its restart.
 func (m *Manager) Stop(ctx context.Context, i int, opt StopOptions) (*StopResult, error) {
 	if err := requireLifecycle(); err != nil {

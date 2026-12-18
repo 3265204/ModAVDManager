@@ -1,7 +1,19 @@
 # 语言、区域和时区
 
-**入口：** [regional.go](regional.go)。区域选择、持久化与客体应用规则在 regional.go；分别从 Choices、Save、ApplyZoneOnce 进入。
+负责实例语言与时区选项校验、元数据持久化，以及在开机后向客体应用时区设置。
 
-**边界：** 不负责宿主系统语言或整机启动。
+## 入口与文件
 
-**验证：** 本包测试从 [regional_test.go](regional_test.go) 开始。 在仓库根目录运行 `go test ./internal/emu/regional`；Windows 专属测试需在 Windows 运行。
+- [regional.go](regional.go)：`Choices` 校验请求参数，`Save` 持久化设置，`ApplyZoneOnce` 向客体应用时区。
+
+## 边界
+
+- 不修改宿主系统语言，不负责整机启动；调用入口由根包 [instance_update.go](../instance_update.go) 和 [facades.go](../facades.go) 绑定。
+
+## 验证
+
+```bash
+go test ./internal/emu/regional
+```
+
+跨平台可直接运行。

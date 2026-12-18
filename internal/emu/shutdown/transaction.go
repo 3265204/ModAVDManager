@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"modavd/internal/emu/bootwait"
+	emuboot "modavd/internal/emu/boot"
 	"modavd/internal/emu/diag"
 	"modavd/internal/errs"
 	"modavd/internal/host"
@@ -103,7 +103,7 @@ func Execute(ctx context.Context, log *logx.Logger, req StopRequest, fx StopEffe
 		return res, nil
 	}
 	// Only the boot the caller launched: a user's restart of the same instance is not ours to end.
-	if req.Expected != nil && (bootwait.DifferentProcess(*req.Expected, p) ||
+	if req.Expected != nil && (emuboot.DifferentProcess(*req.Expected, p) ||
 		req.Exact && (req.Expected.PID == 0 || req.Expected.Created == 0 || p.PID == 0 || p.Created == 0)) {
 		res.Method = "kept"
 		if req.Exact && p.PID != 0 && p.PID == req.Expected.PID &&

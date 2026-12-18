@@ -2,7 +2,7 @@ package hostlaunch
 
 import (
 	"fmt"
-	"modavd/internal/emu/bridgepayload"
+	emubridge "modavd/internal/emu/bridge"
 	"modavd/internal/emu/contract"
 	"modavd/internal/emu/guesttune"
 	"modavd/internal/engine"
@@ -155,7 +155,7 @@ func NextArgs(avdName string, console, memoryMB int, o ArgsOptions, qemuExtra ..
 	if o.NextPlay {
 		args = append(args, "-append", fmt.Sprintf("sysctl.vm.dirty_expire_centisecs=%d sysctl.vm.dirty_writeback_centisecs=%d", guesttune.DirtyExpireCs, guesttune.DirtyWritebackCs))
 		if o.NextRamdisk != "" {
-			if bridgepayload.IsDigest(o.NextServiceID) {
+			if emubridge.IsDigest(o.NextServiceID) {
 				args[len(args)-1] += " " + contract.NextServiceBootArg + o.NextServiceID
 			}
 			args = append(args, "-ramdisk", o.NextRamdisk)

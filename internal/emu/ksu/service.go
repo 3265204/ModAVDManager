@@ -20,7 +20,7 @@ type StartOptions struct {
 	KernelSURamdisk string
 }
 
-// Expectation mirrors bootsetup.ServiceExpectation without importing the root package.
+// Expectation mirrors emuboot.ServiceExpectation without importing the root package.
 type Expectation struct {
 	Proxy   bool
 	Cleanup bool

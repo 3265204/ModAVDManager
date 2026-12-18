@@ -449,7 +449,7 @@ func TestRunHostIme(t *testing.T) {
 			}
 			var installing int
 			ours := Run(m, 0, fakeApkPath, 3, 0, apkSHA, g.io(), func() { installing++ })
-			// the take-over's record (bootready.go) starts exactly when the package is about to be installed or replaced
+			// the take-over's record (emuboot.go) starts exactly when the package is about to be installed or replaced
 			if (installing > 0) != (len(c.adb) > 0) || installing > 1 {
 				t.Errorf("onInstall called %d times with adb calls %q", installing, c.adb)
 			}

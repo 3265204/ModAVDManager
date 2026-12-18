@@ -1,9 +1,23 @@
 # 诊断与日志
 
-**入口：** [boot_trace.go](boot_trace.go)。启动故障分类看 bootdiag.go、launch_failures.go；开关机时间线看 boot_trace.go、stop_trace.go；采集/保留策略看 capture_policy.go、retention.go。
+负责开关机时间线追踪、启动故障归因、模拟器日志与 logcat 采集、崩溃归档以及诊断数据保留策略。
 
-**边界：** 只记录或解释事件；关机重试、强制退出等决定由 shutdown 负责。
+## 入口与文件
 
-**验证：** 本包测试从 [boot_trace_test.go](boot_trace_test.go) 开始。 在仓库根目录运行 `go test ./internal/emu/diag`；Windows 专属测试需在 Windows 运行。
+- [boot_trace.go](boot_trace.go) / [stop_trace.go](stop_trace.go) / [stop_record.go](stop_record.go)：记录开关机各阶段耗时时间线与关机前状态（含内核日志与下载服务检查）。
+- [bootdiag.go](bootdiag.go) / [launch_failures.go](launch_failures.go) / [screenshot_shm.go](screenshot_shm.go)：启动失败分类归因，以及启动前遗留共享内存（`SHM_videmulator*`）告警。
+- [logs.go](logs.go) / [logcat.go](logcat.go) / [clocksource.go](clocksource.go)：向模拟器日志追加内容、按实例/时间筛选日志、分段采集 `logcat`，以及客体时钟源采样。
+- [diagnostics.go](diagnostics.go) / [capture_policy.go](capture_policy.go) / [capture_runtime.go](capture_runtime.go) / [crash_archive.go](crash_archive.go)：诊断模式开关、采集运行时管理与崩溃转储归档。
+- [retention.go](retention.go) / [retention_windows.go](retention_windows.go) / [retention_darwin.go](retention_darwin.go) / [retention_other.go](retention_other.go)：诊断历史空间配额与按平台清理策略。
 
-开机后和创建阶段向模拟器日志追加内容、按实例/时间选日志，也统一在 logs.go；写入时间、原格式和保留策略互不替代。
+## 边界
+
+- 只记录、归档和解释诊断事件；关机重试与强杀决策归 [shutdown](../shutdown/)，实例锁与调用入口由根包 [facades.go](../facades.go) 绑定。
+
+## 验证
+
+```bash
+go test ./internal/emu/diag
+```
+
+包含 Windows 专属测试（`*_windows_test.go`），完整验证需在 Windows 运行。

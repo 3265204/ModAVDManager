@@ -203,7 +203,7 @@ func (p hostImePlan) commands() []string {
 // when pm / settings cannot be read (never taken as "not installed" / "unset"). A signer change (dev build vs
 // release) is an uninstall + install: the IME keeps no data. If uninstall fails the old one is used only when it
 // meets minVersion (zero on classic). Failures are warnings. onInstall is called just before the package is
-// installed or replaced (the one step of a take-over that is real work: status then waits for it, see bootready.go).
+// installed or replaced (the one step of a take-over that is real work: status then waits for it, see emuboot.go).
 func Run(log *logx.Logger, i int, apkPath string, apkVersion, minVersion int64, apkSHA string, g IO, onInstall ...func()) bool {
 	started := time.Now()
 	out := g.Shell(ProbeCommand, 0).Out

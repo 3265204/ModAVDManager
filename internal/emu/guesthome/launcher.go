@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"modavd/internal/adb"
 	"modavd/internal/avd"
+	"modavd/internal/emu/appctl"
 	"modavd/internal/emu/contract"
-	"modavd/internal/emu/launchapp"
 	"modavd/internal/engine"
 	"modavd/internal/jsonord"
 	"modavd/internal/logx"
@@ -84,7 +84,7 @@ const ResolveHomeCommand = "cmd package resolve-activity --brief --user 0 -a and
 
 func isDefaultHome(g IO, pkg string) bool {
 	res := g.Shell(ResolveHomeCommand, 0)
-	_, ok := launchapp.ParseLauncherComponent(pkg, res.Out)
+	_, ok := appctl.ParseLauncherComponent(pkg, res.Out)
 	return res.Code == 0 && ok
 }
 
@@ -166,7 +166,7 @@ func (m Service) migrateListHome(i int, g IO, previous, pending string) bool {
 	if res.Code != 0 {
 		return false
 	}
-	_, oldHome := launchapp.ParseLauncherComponent(previous, res.Out)
+	_, oldHome := appctl.ParseLauncherComponent(previous, res.Out)
 	if oldHome {
 		if !m.installListAPK(i, g) {
 			return false

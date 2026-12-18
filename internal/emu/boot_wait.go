@@ -10,8 +10,7 @@ import (
 
 	"modavd/internal/adb"
 	"modavd/internal/avd"
-	"modavd/internal/emu/bootprogress"
-	"modavd/internal/emu/bootwait"
+	emuboot "modavd/internal/emu/boot"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
@@ -55,17 +54,17 @@ func (m *Manager) waitBoot(ctx context.Context, i int, timeout time.Duration, em
 	if prog != nil && prog.bootTick > 0 {
 		tick = prog.bootTick
 	}
-	input := bootwait.Request{Index: i, Timeout: timeout, Tick: tick, Report: bootReportInterval, Poll: bootPollInterval, ReportPoll: bootReportPoll,
+	input := emuboot.Request{Index: i, Timeout: timeout, Tick: tick, Report: bootReportInterval, Poll: bootPollInterval, ReportPoll: bootReportPoll,
 		RegisterEvery: bootRegisterEvery, AdbAfterBoot: adbAfterBootWait, Emulator: emulator, Adopted: adopted,
 		LogPath: logPath, LogsDir: m.Root.LogsDir(), Next: ok && k == engine.Next}
-	processes := bootwait.Processes{
+	processes := emuboot.Processes{
 		Find:     func() (host.Process, bool, error) { return waitBootFindQemu(m, i) },
 		Stopped:  func(p host.Process) bool { return m.bootStopped(i, p) },
 		Closing:  func(p host.Process) bool { return m.bootWindowClosingFor(i, p) },
 		StopHeld: func() bool { return m.lockHeld(i, "stop") },
 	}
 	var unauthorized unauthorizedWatch
-	device := bootwait.Device{
+	device := emuboot.Device{
 		Probe: func(ctx context.Context, reregister bool) (bool, bool) {
 			return waitBootProbe(m, ctx, i, statusAdbTimeout, reregister)
 		},
@@ -74,7 +73,7 @@ func (m *Manager) waitBoot(ctx context.Context, i int, timeout time.Duration, em
 		Recover:    func(ctx context.Context) (bool, error) { return m.recoverUnauthorized(ctx, i, &unauthorized) },
 		Unusable:   func(booted time.Time) error { return m.adbUnusableAfterBoot(i, booted) },
 	}
-	updates := bootwait.Reporting{
+	updates := emuboot.Reporting{
 		ClassicReported:   func(p host.Process) bool { return emulatorReportedBoot(m.Root, i, p) },
 		OnClassicReported: func() { m.Log.Infof("实例 %d 的模拟器已报告安卓开机完成，等私有 adb 连上", i) },
 	}
@@ -83,7 +82,7 @@ func (m *Manager) waitBoot(ctx context.Context, i int, timeout time.Duration, em
 	}
 	if prog != nil {
 		updates.Progress = func(elapsed time.Duration, force bool) bool {
-			done := bootprogress.WaitDone(elapsed, prog.bootExpect)
+			done := emuboot.WaitDone(elapsed, prog.bootExpect)
 			if done <= prog.last && !force {
 				return false
 			}
@@ -91,7 +90,7 @@ func (m *Manager) waitBoot(ctx context.Context, i int, timeout time.Duration, em
 			return true
 		}
 	}
-	return bootwait.Wait(ctx, input, processes, device, updates, onQemu, stopSeen, early)
+	return emuboot.Wait(ctx, input, processes, device, updates, onQemu, stopSeen, early)
 }
 
 // bootReportPoll: how often the boot wait looks at bootcompleted.ini between two polls (a stat, no adb).
@@ -99,7 +98,7 @@ var bootReportPoll = 100 * time.Millisecond
 
 // sleepUntilReported sleeps d, or less once reported says yes (looked at every bootReportPoll); false when ctx ended.
 func sleepUntilReported(ctx context.Context, d time.Duration, reported func() bool) bool {
-	return bootwait.SleepUntilReported(ctx, d, bootReportPoll, reported)
+	return emuboot.SleepUntilReported(ctx, d, bootReportPoll, reported)
 }
 
 var (
@@ -280,10 +279,10 @@ func (m *Manager) adbUnusableAfterBoot(i int, booted time.Time) error {
 	return errs.New(errs.Timeout, msg+"。日志见 "+m.Root.LogsDir())
 }
 
-var errBootClosing = bootwait.ErrClosing
-var errBootStopped = bootwait.ErrStopped
+var errBootClosing = emuboot.ErrClosing
+var errBootStopped = emuboot.ErrStopped
 
-var errAdoptedGone = bootwait.ErrAdoptedGone
+var errAdoptedGone = emuboot.ErrAdoptedGone
 
 // shutdownExitWait is how long a start waits for the qemu of a guest that is powering off to exit. The emulator's own
 // safe shutdown (the window's ×) gives Android 15 s and ends itself 25 s after the click at the latest; AUTO-MAS's

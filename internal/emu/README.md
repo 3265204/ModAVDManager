@@ -8,78 +8,61 @@
 | --- | --- | --- |
 | 新建选哪个编号、何时取消或完成、进度怎么估算 | [provision](provision/) | [crud.go](crud.go)、[createinit.go](createinit.go) 在锁内安排第一次开机和关机 |
 | 克隆时哪些镜像重写、复制需要多少空间 | [clonetree](clonetree/) 的 Plan 和 Copy | [clone.go](clone.go) 持锁，复制成功后才注册；失败则回滚 |
-| 同一进程重启客体后该不该报“在线” | [inststatus](inststatus/) 和 [bootready](bootready/) | [boot_state.go](boot_state.go) 开始/结束记录，[status.go](status.go) 读取；[bootprogress](bootprogress/) 只管进度条 |
+| 同一进程重启客体后该不该报“在线”、进度与状态展示 | [boot](boot/) | [boot_state.go](boot_state.go) 开始/结束记录，[status.go](status.go) 读取 |
 | 普通关机、重试、何时退到强制终止 | [shutdown](shutdown/) 的 Execute / Policy.Run | [stop.go](stop.go) 绑定实例并持锁，[stop_backend.go](stop_backend.go) 提供针对目标进程的实际操作 |
-| ADB 等待、收养进程或继续未完成的设置 | [bootwait](bootwait/)、[bootsetup](bootsetup/)、[runtimeproc](runtimeproc/) | [start.go](start.go) 共享同一次启动的锁、进程身份和取消原因 |
+| ADB 等待、进程归属、收养或继续未完成的设置 | [boot](boot/) | [start.go](start.go) 共享同一次启动的锁、进程身份和取消原因 |
 | 宿主启动参数、开机后调优 | [hostlaunch](hostlaunch/) 和 [hostsched](hostsched/) | [afterboot.go](afterboot.go) 将宿主和 [guesttune](guesttune/) 客体步骤编排在一起 |
-| 执行桥的跨重启进度、备份回写、内容核对 | [bridgeboot](bridgeboot/)、[bridgepayload](bridgepayload/)、[bridgejournal](bridgejournal/)、[bridgebackup](bridgebackup/)、[bridgebacking](bridgebacking/) | [bridge_recovery.go](bridge_recovery.go) 保持原实例的事务锁，绑定历史进程与实际操作；覆盖层后备镜像校验在 [launch.go](launch.go) 前完成 |
-| 执行桥的游戏名单属性与回读 | [bridgegames](bridgegames/) | [afterboot.go](afterboot.go) 与 [facades.go](facades.go) 绑定本轮客体连接和属性写入时机 |
-| 客体桌面与图形渲染 | [guesthome](guesthome/)、[guesttune](guesttune/) | [facades.go](facades.go) 绑定选定的客体操作；[bootsetup](bootsetup/) 决定首启步骤 |
-| 客体库补丁挂不挂、状态怎么判、覆盖层烘焙计划 | [guestfix](guestfix/) | [guestfix.go](guestfix.go)、[guestbake.go](guestbake.go) 绑定本轮 ADB、锁和推送；[afterboot.go](afterboot.go) 决定何时执行 |
+| 执行桥的跨重启进度、备份回写、内容核对、游戏名单 | [bridge](bridge/) | [bridge_recovery.go](bridge_recovery.go) 保持原实例的事务锁，[launch.go](launch.go) 前校验后备镜像，[afterboot.go](afterboot.go) 绑定游戏名单写入时机 |
+| 客体桌面、输入法与图形渲染（含 GLES 3.2） | [guesthome](guesthome/)、[guestime](guestime/)、[guesttune](guesttune/) | [facades.go](facades.go) 绑定选定的客体操作；[boot](boot/) 决定首启步骤 |
+| 客体库补丁、覆盖层烘焙、linker64 别名、直接链接与准确 SIGSEGV | [guestfix](guestfix/) | [guestfix.go](guestfix.go)、[guestbake.go](guestbake.go)、[facades.go](facades.go) 绑定本轮 ADB、锁和推送；[afterboot.go](afterboot.go) 决定何时执行 |
 | 系统安装器要不要装、失败后怎么恢复 | [installerx](installerx/) | [facades.go](facades.go) 转接 Manager 调用，[bridge.go](bridge.go) 与 [start.go](start.go) 绑定锁、重启与恢复顺序 |
 | KernelSU 启用、ramdisk 证明与 Next 模块 | [ksu](ksu/) | [facades.go](facades.go)、[afterboot_next.go](afterboot_next.go) 绑定本机校验、锁与试启动 |
 | Next 服务配置、回执与执行桥列表 | [nextbridge](nextbridge/) | [facades.go](facades.go)、[bridge_next_control.go](bridge_next_control.go) 绑定本轮启停与状态 |
-| linker64 别名、直接链接与准确 SIGSEGV | [guestlinker](guestlinker/)、[directchain](directchain/)、[nosigsegv](nosigsegv/) | [facades.go](facades.go) 绑定本轮客体连接与调用时机 |
-| 新引擎窗口为什么没起来或没退出 | [windowproc](windowproc/) | [window.go](window.go) 核对窗口所属的启动轮次 |
-| 开机读到哪份 modavd.toml，输入法要不要升级 | [instsettings](../instsettings/)、[guestime](guestime/) | [launch.go](launch.go)、[facades.go](facades.go) 绑定当前实例 |
+| 新引擎窗口进程、关窗事件、普通窗口排列与老板键 | [window](window/) | [window.go](window.go) 核对窗口所属的启动轮次，[facades.go](facades.go) 绑定排列与老板键 |
+| 安装 APK 与启动客体应用 | [appctl](appctl/) | [facades.go](facades.go) 绑定实例状态检查与客体连接 |
+| 开机读到哪份 modavd.toml | [instsettings](../instsettings/) | [launch.go](launch.go)、[facades.go](facades.go) 绑定当前实例 |
 
-## 功能包索引
+## 功能包索引（29 个）
 
 ### 创建与存储
 
-- [provision/](provision/README.md)：创建事务与实例编号。
+- [provision/](provision/README.md)：创建事务、实例编号与新建进度。
 - [clonetree/](clonetree/README.md)：实例文件树克隆。
-- [disk/](disk/README.md)：实例磁盘维护。
+- [disk/](disk/README.md)：实例磁盘维护、扩容与整理策略。
 - [reclaim/](reclaim/README.md)：客体空间回收。
 - [prefetch/](prefetch/README.md)：实例数据预读。
 
 ### 启动、关机与监控
 
+- [boot/](boot/README.md)：宿主进程归属、开机等待、进度换算、首启与后置设置、就绪判定与状态投影。
 - [hostlaunch/](hostlaunch/README.md)：经典/Next 启动参数、环境与截图路径。
 - [hostsched/](hostsched/README.md)：宿主 CPU 调度计划。
-- [bootprogress/](bootprogress/README.md)：开机进度与耗时。
-- [bootwait/](bootwait/README.md)：安卓开机探测、等待轮次、超时和中断。
-- [bootsetup/](bootsetup/README.md)：首启步骤、标记接续、进程复核与就绪提交。
-- [runtimeproc/](runtimeproc/README.md)：宿主进程归属与冲突识别。
-- [bootready/](bootready/README.md)：本轮启动是否就绪。
-- [inststatus/](inststatus/README.md)：实例状态快照与展示优先级。
 - [shutdown/](shutdown/README.md)：关机目标核验、回执、顺序和时间预算。
 - [watch/](watch/README.md)：实例守护与资源监视。
 - [diag/](diag/README.md)：诊断与日志。
 - [precheck/](precheck/README.md)：宿主与组件预检查。
 
-### 应用与客体功能
+### 执行桥与客体功能
 
-- [bridgeboot/](bridgeboot/README.md)：执行桥的跨重启事务与进度。
-- [guestime/](guestime/README.md)：宿主输入法的客体安装与选择。
-- [bridgepayload/](bridgepayload/README.md)：执行桥文件清单和摘要比对，不执行安装。
-- [bridgejournal/](bridgejournal/README.md)：执行桥恢复记录和重试判定，不做回滚。
-- [bridgebackup/](bridgebackup/README.md)：执行桥离线覆盖层备份、校验与回滚文件。
-- [bridgebacking/](bridgebacking/README.md)：执行桥覆盖层后备镜像记录、校验与 rebase。
-- [bridgegames/](bridgegames/README.md)：执行桥游戏名单属性、两步切换与报告。
+- [bridge/](bridge/README.md)：经典执行桥文件清单、跨重启事务、恢复记录、离线备份、后备镜像与游戏名单。
+- [nextbridge/](nextbridge/README.md)：Next 引擎服务配置、回执与执行桥列表规则。
+- [guestfix/](guestfix/README.md)：客体库补丁与烘焙规则、linker64 别名、直接链接与准确 SIGSEGV。
+- [guesttune/](guesttune/README.md)：开机后客体设置与 GLES 3.2 图形能力。
 - [guesthome/](guesthome/README.md)：客体桌面安装、迁移和校验。
-- [guestfix/](guestfix/README.md)：客体库补丁协议、挂载判定和覆盖层烘焙规则。
-- [guestlinker/](guestlinker/README.md)：API 37 linker64 符号名别名挂载与缓存记录。
-- [directchain/](directchain/README.md)：转译层直接链接属性与报告。
-- [nosigsegv/](nosigsegv/README.md)：每游戏准确 SIGSEGV 开关属性与回读。
+- [guestime/](guestime/README.md)：宿主输入法的客体安装与选择。
 - [installerx/](installerx/README.md)：系统安装器部署、校验与恢复状态机。
 - [ksu/](ksu/README.md)：KernelSU 启用、ramdisk 证明与 Next 模块。
-- [nextbridge/](nextbridge/README.md)：Next 服务配置、回执与执行桥列表规则。
-- [apkinstall/](apkinstall/README.md)：APK 安装。
-- [launchapp/](launchapp/README.md)：启动客体应用。
+- [appctl/](appctl/README.md)：APK 安装与启动客体应用。
 - [gameimport/](gameimport/README.md)：游戏导入。
-- [guesttune/](guesttune/README.md)：开机后客体设置。
 - [regional/](regional/README.md)：语言、区域和时区。
 - [appproxy/](appproxy/README.md)：应用网络代理。
 - [approot/](approot/README.md)：应用 root 设置。
-- [gles32/](gles32/README.md)：客体图形能力设置。
 - [playstore/](playstore/README.md)：Play 商店状态与配置。
 
 ### 窗口与共享格式
 
+- [window/](window/README.md)：新引擎窗口进程生命周期、Windows 关窗事件、普通窗口排列与老板键。
 - [overlay/](overlay/README.md)：启动覆盖窗口。
-- [windowproc/](windowproc/README.md)：新引擎窗口进程生命周期。
-- [windowctl/](windowctl/README.md)：普通窗口排列与老板键。
 - [contract/](contract/README.md)：模块间共享的数据格式。
 
 ## 依赖与测试

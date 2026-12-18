@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 
-	"modavd/internal/emu/bootwait"
+	emuboot "modavd/internal/emu/boot"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
@@ -75,7 +75,7 @@ func Spawn(ctx context.Context, runtime *root.Root, i int, plan SpawnPlan, fx Sp
 	}
 	// Lock acquisition and reading the selected keymap can both take time.
 	if fx.Stopped != nil && fx.Stopped() {
-		return host.Process{}, bootwait.ErrStopped
+		return host.Process{}, emuboot.ErrStopped
 	}
 	if err := ctxErr(ctx); err != nil {
 		return host.Process{}, err

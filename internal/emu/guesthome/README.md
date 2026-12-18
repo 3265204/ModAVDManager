@@ -1,5 +1,19 @@
-# Android 实例的 HOME 桌面
+# 客体桌面（HOME）
 
-Install 是首次初始化入口；EnsureClassic 和 EnsureNext 处理之后的冷启动。发现用户已选其他 HOME 或读取结果不明确时，维持既有判定，不替用户切换。这里保留轻量桌面安装、读回、版本和迁移记录，使用由启动流程绑定的同实例连接。
+负责在 Android 实例中安装、校验和迁移轻量 HOME 桌面，同时尊重用户已自行选择的第三方桌面。
 
-改桌面选择或迁移看 launcher.go，测试用假连接。开机何时允许做这一步、何时记为初始化完成，仍由首次开机流程决定。
+## 入口与文件
+
+- [launcher.go](launcher.go)：`Install` 负责首次初始化安装；`EnsureClassic` 与 `EnsureNext` 负责后续冷启动检查、版本读回和迁移记录。
+
+## 边界
+
+- 复用启动流程绑定的同实例连接；何时允许执行以及何时记为初始化完成，由 [boot](../boot/) 的首次初始化流程与根包 [afterboot.go](../afterboot.go) 决定。
+
+## 验证
+
+```bash
+go test ./internal/emu/guesthome
+```
+
+跨平台可直接运行，使用假设备连接。

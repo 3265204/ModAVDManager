@@ -3,9 +3,10 @@ package emu
 import (
 	"context"
 	"fmt"
+	emuwindow "modavd/internal/emu/window"
 
 	"modavd/internal/avd"
-	"modavd/internal/emu/bridgeboot"
+	emubridge "modavd/internal/emu/bridge"
 	"modavd/internal/emu/contract"
 	emuoverlay "modavd/internal/emu/overlay"
 	"modavd/internal/errs"
@@ -13,32 +14,32 @@ import (
 )
 
 const (
-	bridgeTaskLock = bridgeboot.TaskLock
-	bridgeBootLock = bridgeboot.RestartLock
+	bridgeTaskLock = emubridge.TaskLock
+	bridgeBootLock = emubridge.RestartLock
 )
 
 type bridgeBootContextKey struct{}
 type bridgeBootState = contract.BridgeBootState
 
 // The Manager retains the overlay and rollback references shared with Start and
-// bridge recovery. Only bridgeboot.Task publishes status or takes the restart lock.
+// bridge recovery. Only emubridge.Task publishes status or takes the restart lock.
 type bridgeBoot struct {
 	m *Manager
 	i int
-	*bridgeboot.Task
+	*emubridge.Task
 	overlay      *overlayHandle
 	backupLock   *host.FileLock
 	confirmQemu  *host.Process
 	releaseClose func()
 }
 
-func (m *Manager) bridgeBootStore() bridgeboot.Store {
-	return bridgeboot.Store{Root: m.Root, Log: m.Log, WriteAtomic: writeFileReplace,
+func (m *Manager) bridgeBootStore() emubridge.BootStore {
+	return emubridge.BootStore{Root: m.Root, Log: m.Log, WriteAtomic: writeFileReplace,
 		TaskHeld: func(i int) bool { return m.lockHeld(i, bridgeTaskLock) }}
 }
 
 func (m *Manager) newBridgeBoot(i int, state bridgeBootState, forward func(Progress)) *bridgeBoot {
-	job := bridgeboot.New(i, m.bridgeBootStore(), state, forward,
+	job := emubridge.NewTask(i, m.bridgeBootStore(), state, forward,
 		func() (*host.FileLock, bool, error) { return m.tryOperationLock(i, bridgeBootLock) },
 		func() (bool, error) { _, running, err := m.qemuOf(i); return running, err })
 	return &bridgeBoot{m: m, i: i, Task: job}
@@ -72,7 +73,7 @@ func (b *bridgeBoot) keepCloseEvent(q host.Process) {
 	if b == nil {
 		return
 	}
-	release := retainBootCloseEvent(q)
+	release := emuwindow.RetainBootCloseEvent(q)
 	if b.releaseClose != nil {
 		b.releaseClose()
 	}

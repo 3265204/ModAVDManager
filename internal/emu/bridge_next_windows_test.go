@@ -15,12 +15,8 @@ import (
 	"modavd/internal/adb"
 	"modavd/internal/appproxy"
 	"modavd/internal/avd"
-	"modavd/internal/emu/bootsetup"
-	"modavd/internal/emu/bootwait"
-	"modavd/internal/emu/bridgebackup"
-	"modavd/internal/emu/bridgeboot"
-	"modavd/internal/emu/bridgejournal"
-	"modavd/internal/emu/bridgepayload"
+	emuboot "modavd/internal/emu/boot"
+	emubridge "modavd/internal/emu/bridge"
 	emudisk "modavd/internal/emu/disk"
 	"modavd/internal/emu/guesttune"
 	"modavd/internal/engine"
@@ -943,7 +939,7 @@ func bridgeUpdateFixture(t *testing.T, m *Manager, i int) *StartResult {
 	if err := os.MkdirAll(m.bridgePayloadDir(), 0700); err != nil {
 		t.Fatal(err)
 	}
-	for _, f := range bridgepayload.Files() {
+	for _, f := range emubridge.PayloadFiles() {
 		if err := os.WriteFile(filepath.Join(m.bridgePayloadDir(), f.Name), []byte(f.Name), 0600); err != nil {
 			t.Fatal(err)
 		}
@@ -953,7 +949,7 @@ func bridgeUpdateFixture(t *testing.T, m *Manager, i int) *StartResult {
 			t.Fatal(err)
 		}
 	}
-	snap, err := bridgebackup.Capture(context.Background(), dir, m.bridgePayloadID(), hostDiskFree)
+	snap, err := emubridge.CaptureBackup(context.Background(), dir, m.bridgePayloadID(), hostDiskFree)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1016,7 +1012,7 @@ func TestRestoreBridgeAfterUpdateBootFailure(t *testing.T) {
 		return nil, errs.WithDetail(errs.New(errs.Timeout, "boot failed"), "boot_diag_dir", "diag")
 	})
 	_, err := m.updateBridge(ctx, i, StartOptions{}, res)
-	if errs.CodeOf(err) != errs.Timeout || errs.DetailsOf(err)[errs.Reason] != bridgejournal.RecoveryReason || errs.DetailsOf(err)["boot_diag_dir"] != "diag" || !strings.Contains(errs.As(err).Advice, "bridge.log") {
+	if errs.CodeOf(err) != errs.Timeout || errs.DetailsOf(err)[errs.Reason] != emubridge.RecoveryReason || errs.DetailsOf(err)["boot_diag_dir"] != "diag" || !strings.Contains(errs.As(err).Advice, "bridge.log") {
 		t.Fatal(err)
 	}
 	m = New(m.Root, nil) // the manager was reopened
@@ -1024,13 +1020,13 @@ func TestRestoreBridgeAfterUpdateBootFailure(t *testing.T) {
 	if !m.mustInfo(t, i).BridgeRecovery {
 		t.Fatal("missing recovery action")
 	}
-	if _, err = m.Start(ctx, i, StartOptions{NoBridge: true}); errs.DetailsOf(err)[errs.Reason] != bridgejournal.RecoveryReason {
+	if _, err = m.Start(ctx, i, StartOptions{NoBridge: true}); errs.DetailsOf(err)[errs.Reason] != emubridge.RecoveryReason {
 		t.Fatal(err)
 	}
-	if err = m.GLES32Check(i, "off"); errs.DetailsOf(err)[errs.Reason] != bridgejournal.RecoveryReason {
+	if err = m.GLES32Check(i, "off"); errs.DetailsOf(err)[errs.Reason] != emubridge.RecoveryReason {
 		t.Fatal(err)
 	}
-	if _, err = m.Bridge(ctx, i, "uninstall"); errs.DetailsOf(err)[errs.Reason] != bridgejournal.RecoveryReason {
+	if _, err = m.Bridge(ctx, i, "uninstall"); errs.DetailsOf(err)[errs.Reason] != emubridge.RecoveryReason {
 		t.Fatal(err)
 	}
 	for _, kind := range []string{"start", "stop", "bridge", "guest", "create", bridgeTaskLock, bridgeBootLock, "disk"} {
@@ -1083,11 +1079,11 @@ func TestRestoreBridgeAfterUpdateBootFailure(t *testing.T) {
 	if errs.CodeOf(err) != errs.Busy || !markerExists(bridgeMarker(m.Root, i)) || string(read(filepath.Join(dir, "system.img.qcow2"))) != "updated" {
 		t.Fatalf("live disk accepted: %v", err)
 	}
-	write(filepath.Join(bridgejournal.BackupDir, "vendor.img.qcow2"), "damaged")
+	write(filepath.Join(emubridge.BackupDir, "vendor.img.qcow2"), "damaged")
 	if _, err = m.RestoreBridge(ctx, i); errs.CodeOf(err) != errs.NotReady || string(read(filepath.Join(dir, "system.img.qcow2"))) != "updated" {
 		t.Fatal(err)
 	}
-	write(filepath.Join(bridgejournal.BackupDir, "vendor.img.qcow2"), "old vendor.img.qcow2")
+	write(filepath.Join(emubridge.BackupDir, "vendor.img.qcow2"), "old vendor.img.qcow2")
 	// A sharing violation after the marker was parked leaves a safe retry.
 	locked, err := host.OpenStableRead(filepath.Join(dir, "vendor.img.qcow2"))
 	if err != nil {
@@ -1118,7 +1114,7 @@ func TestRestoreBridgeAfterUpdateBootFailure(t *testing.T) {
 	// Keep one backup open for reading. The restore can copy it, but Windows
 	// refuses the cleanup until the handle closes. Do not race a just-deleted
 	// directory by recreating it to simulate a leftover backup.
-	leftover := filepath.Join(dir, bridgejournal.BackupDir, "system.img.qcow2")
+	leftover := filepath.Join(dir, emubridge.BackupDir, "system.img.qcow2")
 	pin, err := host.OpenStableRead(leftover)
 	if err != nil {
 		t.Fatal(err)
@@ -1142,10 +1138,10 @@ func TestRestoreBridgeAfterUpdateBootFailure(t *testing.T) {
 	if err != nil || installs != 1 || len(r.Warnings) != 0 {
 		t.Fatalf("failed payload retried: %d %+v %v", installs, r, err)
 	}
-	if entries, err := os.ReadDir(filepath.Join(dir, bridgejournal.BackupDir)); !os.IsNotExist(err) {
+	if entries, err := os.ReadDir(filepath.Join(dir, emubridge.BackupDir)); !os.IsNotExist(err) {
 		t.Fatalf("leftover backup after unlock: %v %v", entries, err)
 	}
-	if err = os.WriteFile(filepath.Join(m.bridgePayloadDir(), bridgepayload.Files()[0].Name), []byte("new"), 0600); err != nil {
+	if err = os.WriteFile(filepath.Join(m.bridgePayloadDir(), emubridge.PayloadFiles()[0].Name), []byte("new"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	b := m.newBridgeBoot(i, bridgeBootState{}, nil)
@@ -1158,7 +1154,7 @@ func TestRestoreBridgeAfterUpdateBootFailure(t *testing.T) {
 func TestBridgeUpdateBackupCleanup(t *testing.T) {
 	m, i := opsTestInstance(t)
 	bridgeUpdateFixture(t, m, i)
-	backup := filepath.Join(avd.Dir(m.Root, i), bridgejournal.BackupDir)
+	backup := filepath.Join(avd.Dir(m.Root, i), emubridge.BackupDir)
 	file := filepath.Join(backup, "system.img.qcow2")
 	pin, err := host.OpenStableRead(file)
 	if err != nil {
@@ -1174,7 +1170,7 @@ func TestBridgeUpdateBackupCleanup(t *testing.T) {
 			time.Sleep(time.Millisecond)
 		}
 	}()
-	bridgebackup.Discard(filepath.Dir(backup))
+	emubridge.DiscardBackup(filepath.Dir(backup))
 	<-done
 	if entries, err := os.ReadDir(backup); !os.IsNotExist(err) {
 		t.Fatalf("cleanup after brief sharing violation: %v %v", entries, err)
@@ -1187,7 +1183,7 @@ func TestBridgeUpdateBackupSpace(t *testing.T) {
 	b := m.newBridgeBoot(i, bridgeBootState{}, nil)
 	defer b.finish(nil, nil)
 	withVar(t, &hostDiskFree, func(string) (uint64, error) { return (minFreeDiskGBToBoot << 30) + 200<<20, nil })
-	if b.prepareBackup(context.Background()) != nil || markerExists(filepath.Join(avd.Dir(m.Root, i), bridgejournal.BackupDir)) || m.bridgeRecoveryPending(i) {
+	if b.prepareBackup(context.Background()) != nil || markerExists(filepath.Join(avd.Dir(m.Root, i), emubridge.BackupDir)) || m.bridgeRecoveryPending(i) {
 		t.Fatal("backup consumed boot headroom")
 	}
 }
@@ -1204,13 +1200,13 @@ func TestRestoreBridgeOldInstanceWithoutVendor(t *testing.T) {
 	if err := os.WriteFile(config, []byte(initial), 0600); err != nil {
 		t.Fatal(err)
 	}
-	snap, err := bridgebackup.Capture(context.Background(), dir, res.bridgeSnapshot.Payload, hostDiskFree)
+	snap, err := emubridge.CaptureBackup(context.Background(), dir, res.bridgeSnapshot.Payload, hostDiskFree)
 	if err != nil {
 		t.Fatal(err)
 	}
 	snap.Previous = oldBridgeID
 	data, _ := json.Marshal(snap)
-	if err := emudisk.WriteRecoveryRecord(filepath.Join(dir, bridgejournal.PendingFile), string(data)); err != nil {
+	if err := emudisk.WriteRecoveryRecord(filepath.Join(dir, emubridge.PendingFile), string(data)); err != nil {
 		t.Fatal(err)
 	}
 	withVar(t, &bridgeFindQemu, func(*Manager, int) (host.Process, bool, error) { return host.Process{}, false, nil })
@@ -1254,12 +1250,12 @@ func TestRestoreBridgeOldInstanceWithoutVendor(t *testing.T) {
 func TestBridgeUpdateAdviceTranslation(t *testing.T) {
 	for _, advice := range []string{"", "用完整的新包覆盖解压一次", "模拟器要用 ModAVD 的发布包：从 https://github.com/ModAVD/ModAVD/releases 下载 ModAVD-<版本>-win-x64.zip，整个解压到这个目录"} {
 		for _, log := range []string{"", "bridge.log"} {
-			e := bridgejournal.RecoveryError(3, errs.New(errs.LaunchFailed, "failed").WithAdvice(advice), log)
+			e := emubridge.RecoveryError(3, errs.New(errs.LaunchFailed, "failed").WithAdvice(advice), log)
 			en := i18n.Translate(i18n.English, e.Advice)
 			if i18n.HasHan(en) || !strings.Contains(en, "Restore the previous execution bridge") || !strings.Contains(en, "modavd bridge 3 restore") || !strings.Contains(en, log) {
 				t.Fatalf("untranslated: %q", en)
 			}
-			e = bridgejournal.RetryError(3, errs.New(errs.LaunchFailed, "failed").WithAdvice(advice), log)
+			e = emubridge.RetryError(3, errs.New(errs.LaunchFailed, "failed").WithAdvice(advice), log)
 			en = i18n.Translate(i18n.English, e.Advice)
 			if i18n.HasHan(en) || !strings.Contains(en, "modavd start 3") || !strings.Contains(en, "modavd bridge 3 restore") || !strings.Contains(en, log) {
 				t.Fatal(en)
@@ -1271,7 +1267,7 @@ func TestBridgeUpdateAdviceTranslation(t *testing.T) {
 func TestBridgeUpdateRecoveryKeepsBootError(t *testing.T) {
 	for _, reason := range []string{"port_in_use", errs.HypervisorAccessDenied, "stopped"} {
 		cause := errs.WithDetail(errs.New(errs.LaunchFailed, "boot").WithAdvice("check the port"), errs.Reason, reason)
-		err := bridgejournal.RecoveryError(3, cause, "")
+		err := emubridge.RecoveryError(3, cause, "")
 		if errs.DetailsOf(err)[errs.Reason] != reason || errs.DetailsOf(err)[errs.BridgeRecovery] != "true" ||
 			!strings.Contains(err.Advice, cause.Advice) || !strings.Contains(err.Advice, "更多操作") {
 			t.Fatal(err)
@@ -1316,7 +1312,7 @@ func TestBridgeUpdateKeepsUncertainChanges(t *testing.T) {
 			})
 			_, err := m.updateBridge(context.Background(), i, StartOptions{}, res)
 			if (err != nil) != tc.pending || m.bridgeRecoveryPending(i) != tc.pending ||
-				markerExists(filepath.Join(avd.Dir(m.Root, i), bridgejournal.BackupDir)) != tc.pending ||
+				markerExists(filepath.Join(avd.Dir(m.Root, i), emubridge.BackupDir)) != tc.pending ||
 				(boots == 1) != (tc.last == "updated") {
 				t.Fatalf("pending=%t, cold boots=%d, err=%v", m.bridgeRecoveryPending(i), boots, err)
 			}
@@ -1336,7 +1332,7 @@ func TestBridgeUpdateKeepsUncertainChanges(t *testing.T) {
 			if err != nil || snap == nil || snap.Retry || snap.Previous != oldBridgeID {
 				t.Fatalf("script interruption: %+v %v", snap, err)
 			}
-			if saved := bridgejournal.Read(avd.Dir(m.Root, i)); saved == nil || saved.Retry {
+			if saved := emubridge.Read(avd.Dir(m.Root, i)); saved == nil || saved.Retry {
 				t.Fatal("retry was not consumed")
 			}
 			if err := m.finishBridgeUpdate(i, snap.Previous); err != nil {
@@ -1344,7 +1340,7 @@ func TestBridgeUpdateKeepsUncertainChanges(t *testing.T) {
 			}
 			guest = oldBridgeID
 			bridgeScript = func(*Manager, context.Context, int, string, bool) (bridgeRun, error) {
-				saved := bridgejournal.Read(avd.Dir(m.Root, i))
+				saved := emubridge.Read(avd.Dir(m.Root, i))
 				if saved == nil || saved.Retry || saved.Previous != oldBridgeID {
 					t.Fatal("retry lost backup or rearmed")
 				}
@@ -1398,7 +1394,7 @@ func TestBridgeUpdateRetryAfterHostFailure(t *testing.T) {
 				if boots == 1 {
 					return nil, errs.WithDetail(errs.New(tc.code, "failure").WithAdvice("original"), errs.Reason, tc.reason)
 				}
-				saved := bridgejournal.Read(dir)
+				saved := emubridge.Read(dir)
 				if saved == nil || saved.Retry || saved.RetryBoot || saved.PreviousQemu != 20 || !m.lockHeld(i, "bridge") || !m.lockHeld(i, bridgeTaskLock) || !opt.NoBridge || !opt.bridgeRecovery || !opt.Window {
 					t.Fatalf("unguarded retry: %+v %+v", saved, opt)
 				}
@@ -1418,14 +1414,14 @@ func TestBridgeUpdateRetryAfterHostFailure(t *testing.T) {
 			}
 			_, err = m.Start(ctx, i, StartOptions{Window: true})
 			if !tc.retry {
-				if err == nil || boots != 1 || !m.bridgeRecoveryPending(i) || !markerExists(filepath.Join(dir, bridgejournal.BackupDir)) {
+				if err == nil || boots != 1 || !m.bridgeRecoveryPending(i) || !markerExists(filepath.Join(dir, emubridge.BackupDir)) {
 					t.Fatal(err, boots)
 				}
 				return
 			}
 			got, _ := os.ReadFile(filepath.Join(dir, "system.img.qcow2"))
-			checked, _ := os.ReadFile(filepath.Join(dir, bridgejournal.CheckedFile))
-			if err != nil || string(got) != "new" || string(checked) != guest || installs != 1 || boots != 2 || m.bridgeRecoveryPending(i) || markerExists(filepath.Join(dir, bridgejournal.BackupDir)) {
+			checked, _ := os.ReadFile(filepath.Join(dir, emubridge.CheckedFile))
+			if err != nil || string(got) != "new" || string(checked) != guest || installs != 1 || boots != 2 || m.bridgeRecoveryPending(i) || markerExists(filepath.Join(dir, emubridge.BackupDir)) {
 				t.Fatalf("boots=%d installs=%d overlay=%q checked=%q err=%v", boots, installs, got, checked, err)
 			}
 		})
@@ -1444,7 +1440,7 @@ func TestBridgeUpdateRetryVerification(t *testing.T) {
 	if errs.DetailsOf(e)[errs.Reason] != "stopped" || !strings.Contains(errs.As(e).Advice, "modavd start") {
 		t.Fatal(e)
 	}
-	if bridgejournal.RetryableBootFailure(errs.Wrap(errs.Canceled, context.DeadlineExceeded, "timeout")) {
+	if emubridge.RetryableBootFailure(errs.Wrap(errs.Canceled, context.DeadlineExceeded, "timeout")) {
 		t.Fatal("deadline is not a user cancellation")
 	}
 	guest := s.Payload
@@ -1476,7 +1472,7 @@ func TestBridgeUpdateRetryVerification(t *testing.T) {
 	start := func(ok bool, want int) {
 		t.Helper()
 		_, err := m.Start(ctx, i, StartOptions{})
-		if (err == nil) != ok || boots != want || m.bridgeRecoveryPending(i) == ok || markerExists(filepath.Join(dir, bridgejournal.BackupDir)) == ok {
+		if (err == nil) != ok || boots != want || m.bridgeRecoveryPending(i) == ok || markerExists(filepath.Join(dir, emubridge.BackupDir)) == ok {
 			t.Fatalf("boot %d want %d err=%v", boots, want, err)
 		}
 	}
@@ -1508,7 +1504,7 @@ func TestBridgeUpdateRetryVerification(t *testing.T) {
 	save()
 	stopOnRead = true
 	start(false, 6)
-	if got := bridgejournal.Read(dir); got == nil || !got.RetryBoot {
+	if got := emubridge.Read(dir); got == nil || !got.RetryBoot {
 		t.Fatal("stop during hash verification lost retry")
 	}
 	stopOnRead = false
@@ -1535,8 +1531,8 @@ func TestBridgeUpdateLateGuestGone(t *testing.T) {
 	withVar(t, &bridgeGuestIDHook, func(*Manager, context.Context, int, bool) string { return s.Payload })
 	withVar(t, &startFindQemu, func(*Manager, int) (host.Process, bool, error) { return host.Process{}, false, nil })
 	_, err := m.Start(context.Background(), i, StartOptions{})
-	saved := bridgejournal.Read(dir)
-	if errs.CodeOf(err) != errs.LaunchFailed || saved == nil || saved.RetryBoot || !markerExists(filepath.Join(dir, bridgejournal.BackupDir)) {
+	saved := emubridge.Read(dir)
+	if errs.CodeOf(err) != errs.LaunchFailed || saved == nil || saved.RetryBoot || !markerExists(filepath.Join(dir, emubridge.BackupDir)) {
 		t.Fatal(err, saved)
 	}
 }
@@ -1550,7 +1546,7 @@ func TestBridgeUpdateMissingBackup(t *testing.T) {
 	if err := s.Save(dir); err != nil {
 		t.Fatal(err)
 	}
-	bridgebackup.Discard(dir)
+	emubridge.DiscardBackup(dir)
 	if _, err := m.Bridge(ctx, i, "restore"); errs.CodeOf(err) != errs.NotReady || !strings.Contains(errs.As(err).Advice, "keep-current") {
 		t.Fatal(err)
 	}
@@ -1658,8 +1654,8 @@ func TestBridgeUpdateWindowCloseDuringProbe(t *testing.T) {
 				}
 				_, err = m.Start(ctx, i, StartOptions{Window: true})
 			}
-			saved := bridgejournal.Read(dir)
-			if saved == nil || saved.Retry || saved.RetryBoot != tc.close || reads != 1 || !markerExists(filepath.Join(dir, bridgejournal.BackupDir)) || ctx.Err() != nil {
+			saved := emubridge.Read(dir)
+			if saved == nil || saved.Retry || saved.RetryBoot != tc.close || reads != 1 || !markerExists(filepath.Join(dir, emubridge.BackupDir)) || ctx.Err() != nil {
 				t.Fatalf("pending after probe: %+v reads=%d error=%v", saved, reads, err)
 			}
 			if tc.close && (errs.CodeOf(err) != errs.Canceled || !strings.Contains(errs.As(err).Advice, "modavd start")) {
@@ -1674,7 +1670,7 @@ func TestBridgeUpdateWindowCloseDuringProbe(t *testing.T) {
 				}
 				return
 			}
-			checked, _ := os.ReadFile(filepath.Join(dir, bridgejournal.CheckedFile))
+			checked, _ := os.ReadFile(filepath.Join(dir, emubridge.CheckedFile))
 			if err != nil || installs != 1 || boots != before+1 || reads != 2 || string(checked) != saved.Payload || m.bridgeRecoveryPending(i) {
 				t.Fatalf("normal retry: installs=%d boots=%d reads=%d checked=%q error=%v", installs, boots, reads, checked, err)
 			}
@@ -1972,8 +1968,8 @@ func TestBridgeKeepsWindowMode(t *testing.T) {
 
 // TestBridgeGuestHashScript: the guest script names every installed file.
 func TestBridgeGuestHashScript(t *testing.T) {
-	s := bridgeGuestHashScript(bridgepayload.Targets())
-	for _, f := range bridgepayload.Files() {
+	s := bridgeGuestHashScript(emubridge.PayloadTargets())
+	for _, f := range emubridge.PayloadFiles() {
 		if !strings.Contains(s, " "+f.Target) {
 			t.Errorf("%s not in %q", f.Target, s)
 		}
@@ -2364,12 +2360,12 @@ func TestBridgeTaskProgressIsOneBar(t *testing.T) {
 			p.Total = progressTotal
 			task.Progress(p)
 		}
-		if last := seen[len(seen)-1]; last.Step != readyStepBoot || last.Done != progressIme*bridgeboot.PrepShare/progressTotal {
-			t.Errorf("the prep boot ended at %+v, want %d", last, progressIme*bridgeboot.PrepShare/progressTotal)
+		if last := seen[len(seen)-1]; last.Step != readyStepBoot || last.Done != progressIme*emubridge.PrepShare/progressTotal {
+			t.Errorf("the prep boot ended at %+v, want %d", last, progressIme*emubridge.PrepShare/progressTotal)
 		}
 		for _, p := range seen {
-			if p.Done >= bridgeboot.PrepShare {
-				t.Errorf("prep boot event %+v past its share %d", p, bridgeboot.PrepShare)
+			if p.Done >= emubridge.PrepShare {
+				t.Errorf("prep boot event %+v past its share %d", p, emubridge.PrepShare)
 			}
 		}
 		task.Progress(Progress{Step: "bridge", Total: progressTotal})
@@ -3875,7 +3871,7 @@ func TestNextCreatePrivateADB(t *testing.T) {
 	withVar(t, &bootPollInterval, time.Millisecond)
 	const i = 3
 	serial := r.Ports().Serial(i)
-	want := []string{"-P", strconv.Itoa(r.AdbServerPort()), "-s", serial, "shell", bootwait.USBProbe}
+	want := []string{"-P", strconv.Itoa(r.AdbServerPort()), "-s", serial, "shell", emuboot.USBProbe}
 	registers := 0
 	withVar(t, &registerBooted, func(_ context.Context, got *Manager, index int) bool {
 		if got != m || index != i {
@@ -4275,7 +4271,7 @@ func TestE25R3SameBootStartRetriesRequiredProxyReceipt(t *testing.T) {
 	// A temporary write failure on adoption must not eat the only copy
 	// of the launch intent, even when ordinary setup has already expired.
 	if err := m.writeSetupMarker(in.Index, setupMarker{QemuPID: q.PID, QemuCreated: q.Created,
-		ValidUntil: time.Now().Add(-time.Hour).Unix(), NextServices: &bootsetup.ServiceExpectation{Proxy: true}}); err != nil {
+		ValidUntil: time.Now().Add(-time.Hour).Unix(), NextServices: &emuboot.ServiceExpectation{Proxy: true}}); err != nil {
 		t.Fatal(err)
 	}
 	blocked := m.nextServiceBootPath(in.Index)
@@ -4294,7 +4290,7 @@ func TestE25R3SameBootStartRetriesRequiredProxyReceipt(t *testing.T) {
 	// The original launch wanted a proxy, but the settings for the next
 	// cold boot now say off. Re-reading metadata would silently drop the check.
 	if err := m.writeSetupMarker(in.Index, setupMarker{QemuPID: q.PID, QemuCreated: q.Created,
-		ValidUntil: time.Now().Add(time.Hour).Unix(), NextServices: &bootsetup.ServiceExpectation{Proxy: true}}); err != nil {
+		ValidUntil: time.Now().Add(time.Hour).Unix(), NextServices: &emuboot.ServiceExpectation{Proxy: true}}); err != nil {
 		t.Fatal(err)
 	}
 	start := func(wantFail bool) {
@@ -4403,7 +4399,7 @@ func TestNextProxyStatusRequiresReceiptForCurrentGuest(t *testing.T) {
 	// Expired tuning and no start lock: a failed first write has not
 	// transferred this boot's proxy requirement out of the marker yet.
 	mk := setupMarker{QemuPID: q.PID, QemuCreated: q.Created, ValidUntil: time.Now().Add(-time.Hour).Unix(),
-		NextServices: &bootsetup.ServiceExpectation{Proxy: true}}
+		NextServices: &emuboot.ServiceExpectation{Proxy: true}}
 	if err := m.writeSetupMarker(i, mk); err != nil {
 		t.Fatal(err)
 	}

@@ -19,7 +19,7 @@ import (
 	"modavd/internal/appproxy"
 	"modavd/internal/appproxy/testproxy"
 	"modavd/internal/avd"
-	"modavd/internal/emu/bootsetup"
+	emuboot "modavd/internal/emu/boot"
 	"modavd/internal/emu/guestfix"
 	"modavd/internal/emu/guestime"
 	"modavd/internal/emu/guesttune"
@@ -2520,7 +2520,7 @@ func TestMountGuestFixes(t *testing.T) {
 		bothRuns    = []string{vk, ndk}
 	)
 	until := time.Now().Add(20 * time.Minute)
-	retry := "在 " + bootsetup.ClockText(until, time.Now()) + " 前再 start 一次，过了这个时间就等下次开机自动挂"
+	retry := "在 " + emuboot.ClockText(until, time.Now()) + " 前再 start 一次，过了这个时间就等下次开机自动挂"
 	bothShort := []string{"Vulkan 驱动", "ARM 转译层"}
 	vkShort := []string{"Vulkan 驱动"}
 	cases := []struct {

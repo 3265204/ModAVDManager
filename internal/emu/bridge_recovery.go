@@ -2,33 +2,32 @@ package emu
 
 import (
 	"context"
-	"modavd/internal/emu/bridgebackup"
-	"modavd/internal/emu/bridgejournal"
+	emubridge "modavd/internal/emu/bridge"
+	emuwindow "modavd/internal/emu/window"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"modavd/internal/avd"
-	"modavd/internal/emu/bridgepayload"
 	emudisk "modavd/internal/emu/disk"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
 )
 
-type bridgeSnapshot = bridgejournal.Snapshot
+type bridgeSnapshot = emubridge.Snapshot
 
 func (m *Manager) bridgePayloadID() string {
-	hashes, ok := bridgepayload.HostHashes(m.bridgePayloadDir())
+	hashes, ok := emubridge.HostHashes(m.bridgePayloadDir())
 	if !ok {
 		return ""
 	}
-	return bridgepayload.ID(hashes)
+	return emubridge.PayloadID(hashes)
 }
 
 func (m *Manager) bridgeRecoveryPending(i int) bool {
-	return bridgejournal.Pending(avd.Dir(m.Root, i))
+	return emubridge.Pending(avd.Dir(m.Root, i))
 }
 
 func (m *Manager) bridgePendingError(i int) error {
@@ -36,10 +35,10 @@ func (m *Manager) bridgePendingError(i int) error {
 		return nil
 	}
 	err := errs.Newf(errs.NotReady, "实例 %d 的执行桥更新后尚未确认开机成功", i)
-	if s := bridgejournal.Read(avd.Dir(m.Root, i)); s != nil && s.RetryBoot {
-		return bridgejournal.RetryError(i, err, "")
+	if s := emubridge.Read(avd.Dir(m.Root, i)); s != nil && s.RetryBoot {
+		return emubridge.RetryError(i, err, "")
 	}
-	return bridgejournal.RecoveryError(i, err, "")
+	return emubridge.RecoveryError(i, err, "")
 }
 
 func (m *Manager) overlayPendingError(i int) error {
@@ -58,7 +57,7 @@ func (b *bridgeBoot) prepareBackup(ctx context.Context) *bridgeSnapshot {
 	if payload == "" {
 		return nil
 	}
-	checked, _ := os.ReadFile(filepath.Join(dir, bridgejournal.CheckedFile))
+	checked, _ := os.ReadFile(filepath.Join(dir, emubridge.CheckedFile))
 	if string(checked) == payload || string(checked) == "hold "+payload {
 		return nil
 	}
@@ -70,9 +69,9 @@ func (b *bridgeBoot) prepareBackup(ctx context.Context) *bridgeSnapshot {
 	if m.bridgeRecoveryPending(i) || m.installerXPending(i) {
 		return nil
 	}
-	snap, err := bridgebackup.Capture(ctx, dir, payload, hostDiskFree)
+	snap, err := emubridge.CaptureBackup(ctx, dir, payload, hostDiskFree)
 	if err != nil {
-		bridgebackup.Discard(dir)
+		emubridge.DiscardBackup(dir)
 		m.Log.Warnf("实例 %d 无法备份执行桥，暂缓自动更新：%v", i, err)
 		return nil
 	}
@@ -91,23 +90,23 @@ func (m *Manager) takeBridgeLock(i int, b *bridgeBoot) (*host.FileLock, bool, er
 
 func (m *Manager) discardUnusedBridgeBackup(i int) {
 	if !m.bridgeRecoveryPending(i) {
-		bridgebackup.Discard(avd.Dir(m.Root, i))
+		emubridge.DiscardBackup(avd.Dir(m.Root, i))
 	}
 }
 
 func (m *Manager) finishBridgeUpdate(i int, checked string) error {
 	dir := avd.Dir(m.Root, i)
-	if err := emudisk.WriteRecoveryRecord(filepath.Join(dir, bridgejournal.CheckedFile), checked); err != nil {
+	if err := emudisk.WriteRecoveryRecord(filepath.Join(dir, emubridge.CheckedFile), checked); err != nil {
 		return err
 	}
-	return os.Remove(filepath.Join(dir, bridgejournal.PendingFile))
+	return os.Remove(filepath.Join(dir, emubridge.PendingFile))
 }
 
 // The boot's own watcher has stopped by the time we verify the new files.
 // Keep watching through both adb reads. Only a matching stop or close is
 // proof of an intentional shutdown; a process exit alone is not.
 func (m *Manager) probeUpdatedBridge(ctx context.Context, i int, q host.Process) (string, error) {
-	defer retainBootCloseEvent(q)()
+	defer emuwindow.RetainBootCloseEvent(q)()
 	probe, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	m.watchBootProcess(probe, i, q, cancel, false)
@@ -115,7 +114,7 @@ func (m *Manager) probeUpdatedBridge(ctx context.Context, i int, q host.Process)
 	switch {
 	case context.Cause(probe) == errBootStopped || m.bootStopped(i, q):
 		return "", errBootStopped
-	case context.Cause(probe) == errBootClosing || bootWindowClosing(q):
+	case context.Cause(probe) == errBootClosing || emuwindow.BootWindowClosing(q):
 		return "", errBootClosing
 	}
 	return id, ctxErr(ctx)
@@ -128,8 +127,8 @@ func (m *Manager) confirmBridgeBoot(ctx context.Context, i int, opt StartOptions
 	dir := avd.Dir(m.Root, i)
 	ready := regularFile(bridgeMarker(m.Root, i)) && regularFile(filepath.Join(dir, "system.img.qcow2"))
 	var res *StartResult
-	err := bridgejournal.Confirm(ctx, i, dir, snap, ready, opt.bridgeBoot != nil, bridgejournal.ConfirmationEffects{
-		Boot: func(ctx context.Context) (bridgejournal.BootEvidence, error) {
+	err := emubridge.Confirm(ctx, i, dir, snap, ready, opt.bridgeBoot != nil, emubridge.ConfirmationEffects{
+		Boot: func(ctx context.Context) (emubridge.BootEvidence, error) {
 			var err error
 			res, err = bridgeStart(m, ctx, i, StartOptions{Window: opt.Window, Headless: opt.Headless, Timeout: opt.Timeout,
 				Progress: opt.Progress, bridgeBoot: opt.bridgeBoot, NoBridge: true, bridgeLocked: true, bridgeRecovery: true,
@@ -147,11 +146,11 @@ func (m *Manager) confirmBridgeBoot(ctx context.Context, i int, opt StartOptions
 	return res, nil
 }
 
-func bridgeBootEvidence(sr *StartResult) bridgejournal.BootEvidence {
+func bridgeBootEvidence(sr *StartResult) emubridge.BootEvidence {
 	if sr == nil {
-		return bridgejournal.BootEvidence{}
+		return emubridge.BootEvidence{}
 	}
-	return bridgejournal.BootEvidence{Launched: sr.Launched, Process: sr.qemu}
+	return emubridge.BootEvidence{Launched: sr.Launched, Process: sr.qemu}
 }
 
 // RestoreBridge is an explicit manager action on a stopped instance. Never stop a running
@@ -210,7 +209,7 @@ func (m *Manager) recoverBridge(ctx context.Context, i int, keep bool) (*StartRe
 		} else if running {
 			return nil, errs.Newf(errs.Busy, "请先正常关闭实例 %d，再开机核对更新后的执行桥", i)
 		}
-		snap := bridgejournal.Read(dir)
+		snap := emubridge.Read(dir)
 		if snap == nil {
 			return nil, errs.New(errs.NotReady, "执行桥恢复记录损坏，请从实例备份恢复")
 		}
@@ -221,15 +220,15 @@ func (m *Manager) recoverBridge(ctx context.Context, i int, keep bool) (*StartRe
 		return nil, err
 	}
 	var res *StartResult
-	err = bridgejournal.ConfirmRestored(ctx, i, snap, bridgejournal.RestoreConfirmation{
-		Boot: func(ctx context.Context) (bridgejournal.BootEvidence, error) {
+	err = emubridge.ConfirmRestored(ctx, i, snap, emubridge.RestoreConfirmation{
+		Boot: func(ctx context.Context) (emubridge.BootEvidence, error) {
 			var err error
 			res, err = bridgeStart(m, ctx, i, StartOptions{Window: true, NoBridge: true, bridgeLocked: true, bridgeRecovery: true})
 			return bridgeBootEvidence(res), err
 		},
 		ReadPrevious:  func(ctx context.Context) string { return bridgeGuestIDHook(m, ctx, i, false) },
 		Commit:        func(checked string) error { return m.finishBridgeUpdate(i, checked) },
-		DiscardBackup: func() { bridgebackup.Discard(dir) },
+		DiscardBackup: func() { emubridge.DiscardBackup(dir) },
 	})
 	if err != nil {
 		return nil, err
@@ -275,7 +274,7 @@ func (b *bridgeBoot) resumeUpdate(ctx context.Context) (*bridgeSnapshot, error) 
 		return nil, err
 	}
 	dir := avd.Dir(m.Root, i)
-	if snap := bridgejournal.Read(dir); snap != nil && !snap.Retry {
+	if snap := emubridge.Read(dir); snap != nil && !snap.Retry {
 		if snap.RetryBoot {
 			return snap, nil
 		}
@@ -288,8 +287,8 @@ func (b *bridgeBoot) resumeUpdate(ctx context.Context) (*bridgeSnapshot, error) 
 			}
 			if running && q.Created > snap.PreviousQemu {
 				if up, _, _ := m.guestBoot(ctx, i, true); up && bridgeGuestIDHook(m, ctx, i, true) == snap.Payload {
-					if m.bootStopped(i, q) || bootWindowClosing(q) {
-						return nil, bridgejournal.RecoveryError(i, errBootStopped, "")
+					if m.bootStopped(i, q) || emuwindow.BootWindowClosing(q) {
+						return nil, emubridge.RecoveryError(i, errBootStopped, "")
 					}
 					b.confirmQemu = &q
 					snap.RetryBoot = true
@@ -321,7 +320,7 @@ func (m *Manager) restoreBridgeFiles(ctx context.Context, i int, dir string, aut
 	if err := ctxErr(ctx); err != nil {
 		return nil, err
 	}
-	return bridgebackup.Restore(ctx, i, dir, automatic,
+	return emubridge.RestoreBackup(ctx, i, dir, automatic,
 		func() error { return m.bridgePendingError(i) },
 		func() error { return m.restoreBridgeTransport(i, dir) })
 }
@@ -346,11 +345,11 @@ func (m *Manager) guestBridgeID(ctx context.Context, i int, requireAll bool) str
 	if !regularFile(bridgeMarker(m.Root, i)) || m.guestBridge(ctx, i) != bridgeProp {
 		return ""
 	}
-	res := m.shell(ctx, i, bridgeGuestHashScript(bridgepayload.Targets()), bridgeGuestHashTimeout)
+	res := m.shell(ctx, i, bridgeGuestHashScript(emubridge.PayloadTargets()), bridgeGuestHashTimeout)
 	if res.Code != 0 {
 		return ""
 	}
-	return bridgepayload.GuestID(res.Out, requireAll)
+	return emubridge.GuestID(res.Out, requireAll)
 }
 
-func isSHA256Hex(s string) bool { return bridgepayload.IsDigest(s) }
+func isSHA256Hex(s string) bool { return emubridge.IsDigest(s) }

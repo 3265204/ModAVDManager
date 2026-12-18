@@ -1,4 +1,4 @@
-// 合并自：appproxy_facade.go、approot_facade.go、diag_facade.go、disk_facade.go、gameimport_facade.go、gles32_facade.go、overlay_facade.go、playstore_facade.go、precheck_facade.go、prefetch_facade.go、provision_facade.go、reclaim_facade.go、regional_facade.go、trace_facade.go、watch_facade.go、windowctl_facade.go、kernelsu_facade.go、installerx_facade.go、guestlinker.go、bridgegames.go、bridge_backing.go、directchain.go、nosigsegv.go、ime.go、next_services.go、next_service_boot.go、bridge_next_lists.go、guestsetup.go、apps.go
+// 合并自：appproxy_facade.go、approot_facade.go、diag_facade.go、disk_facade.go、gameimport_facade.go、gles32_facade.go、overlay_facade.go、playstore_facade.go、precheck_facade.go、prefetch_facade.go、provision_facade.go、reclaim_facade.go、regional_facade.go、trace_facade.go、watch_facade.go、windowctl_facade.go、kernelsu_facade.go、installerx_facade.go、guestfix.go、emubridge.go、bridge_backing.go、guestfix.go、guestfix.go、ime.go、next_services.go、next_service_boot.go、bridge_next_lists.go、guestsetup.go、apps.go
 
 package emu
 
@@ -11,27 +11,22 @@ import (
 	"modavd/internal/avd"
 	"modavd/internal/components"
 	"modavd/internal/diagnostics"
-	"modavd/internal/emu/apkinstall"
+	"modavd/internal/emu/appctl"
 	emuappproxy "modavd/internal/emu/appproxy"
 	"modavd/internal/emu/approot"
-	"modavd/internal/emu/bootsetup"
-	emubridgebacking "modavd/internal/emu/bridgebacking"
-	emubridgegames "modavd/internal/emu/bridgegames"
+	emuboot "modavd/internal/emu/boot"
+	emubridge "modavd/internal/emu/bridge"
 	"modavd/internal/emu/contract"
 	emudiag "modavd/internal/emu/diag"
-	"modavd/internal/emu/directchain"
 	emudisk "modavd/internal/emu/disk"
 	"modavd/internal/emu/gameimport"
-	"modavd/internal/emu/gles32"
+	"modavd/internal/emu/guestfix"
 	"modavd/internal/emu/guesthome"
 	"modavd/internal/emu/guestime"
-	"modavd/internal/emu/guestlinker"
 	"modavd/internal/emu/guesttune"
 	emuinstallerx "modavd/internal/emu/installerx"
 	"modavd/internal/emu/ksu"
-	"modavd/internal/emu/launchapp"
 	"modavd/internal/emu/nextbridge"
-	"modavd/internal/emu/nosigsegv"
 	emuoverlay "modavd/internal/emu/overlay"
 	emuplaystore "modavd/internal/emu/playstore"
 	"modavd/internal/emu/precheck"
@@ -40,7 +35,7 @@ import (
 	emureclaim "modavd/internal/emu/reclaim"
 	emuregional "modavd/internal/emu/regional"
 	emuwatch "modavd/internal/emu/watch"
-	"modavd/internal/emu/windowctl"
+	emuwindow "modavd/internal/emu/window"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/gamesource"
@@ -863,26 +858,26 @@ func (m *Manager) EstimateImportGames(ctx context.Context, target int, source ga
 }
 
 // ==================== gles32_facade.go ====================
-// Thin facade forwarding GLES 3.2 switch APIs to internal/emu/gles32.
+// Thin facade forwarding GLES 3.2 switch APIs to internal/emu/guesttune.
 const (
-	gles32MetaKey          = gles32.MetaKey
-	gles32ResultOn         = gles32.ResultOn
-	gles32ResultOff        = gles32.ResultOff
-	gles32ResultPendingOn  = gles32.ResultPendingOn
-	gles32ResultPendingOff = gles32.ResultPendingOff
-	gles32ResultReboot     = gles32.ResultReboot
-	gles32ResultAlready    = gles32.ResultAlready
-	gles32ResultNotWriting = gles32.ResultNotWriting
-	GLES32ReasonNoBridge   = gles32.ReasonNoBridge
-	GLES32PlayStoreNote    = gles32.PlayStoreNote
+	gles32MetaKey          = guesttune.MetaKey
+	gles32ResultOn         = guesttune.ResultOn
+	gles32ResultOff        = guesttune.ResultOff
+	gles32ResultPendingOn  = guesttune.ResultPendingOn
+	gles32ResultPendingOff = guesttune.ResultPendingOff
+	gles32ResultReboot     = guesttune.ResultReboot
+	gles32ResultAlready    = guesttune.ResultAlready
+	gles32ResultNotWriting = guesttune.ResultNotWriting
+	GLES32ReasonNoBridge   = guesttune.GLES32ReasonNoBridge
+	GLES32PlayStoreNote    = guesttune.GLES32PlayStoreNote
 )
 
-type GLES32Result = gles32.Result
+type GLES32Result = guesttune.GLES32Result
 
 // gles32Script is one run of the guest script (a hook for the tests).
 var gles32Script = (*Manager).runGLES32Script
 
-func gles32Record(meta *jsonord.Obj) bool { return gles32.Record(meta) }
+func gles32Record(meta *jsonord.Obj) bool { return guesttune.GLES32Record(meta) }
 
 func (m *Manager) gles32Wanted(i int) bool { return m.gles32Service().Wanted(i) }
 
@@ -909,8 +904,8 @@ func (m *Manager) runGLES32Script(ctx context.Context, i int, action string) (pl
 	return playStoreRun{Ran: run.Ran, Result: run.Result, Lines: run.Lines}, err
 }
 
-func (m *Manager) gles32BaseService() *gles32.Service {
-	return &gles32.Service{
+func (m *Manager) gles32BaseService() *guesttune.GLES32Service {
+	return &guesttune.GLES32Service{
 		Root:                m.Root,
 		Log:                 m.Log,
 		ADB:                 m.ADB,
@@ -934,18 +929,18 @@ func (m *Manager) gles32BaseService() *gles32.Service {
 		StopInstance:            func(ctx context.Context, i int) ([]string, error) { return playStoreStop(m, ctx, i) },
 		InstallerXNeedsRecovery: installerXNeedsRecovery,
 		PlayStoreWanted:         m.playStoreWanted,
-		ParseRun: func(out string) gles32.ScriptRun {
+		ParseRun: func(out string) guesttune.GLES32ScriptRun {
 			r := parsePlayStoreRun(out)
-			return gles32.ScriptRun{Ran: r.Ran, Result: r.Result, Lines: r.Lines}
+			return guesttune.GLES32ScriptRun{Ran: r.Ran, Result: r.Result, Lines: r.Lines}
 		},
 	}
 }
 
-func (m *Manager) gles32Service() *gles32.Service {
+func (m *Manager) gles32Service() *guesttune.GLES32Service {
 	s := m.gles32BaseService()
-	s.RunScriptOverride = func(ctx context.Context, i int, action string) (gles32.ScriptRun, error) {
+	s.RunScriptOverride = func(ctx context.Context, i int, action string) (guesttune.GLES32ScriptRun, error) {
 		r, err := gles32Script(m, ctx, i, action)
-		return gles32.ScriptRun{Ran: r.Ran, Result: r.Result, Lines: r.Lines}, err
+		return guesttune.GLES32ScriptRun{Ran: r.Ran, Result: r.Result, Lines: r.Lines}, err
 	}
 	return s
 }
@@ -1759,14 +1754,14 @@ func (w *bootWatch) tick(ctx context.Context, now time.Time) {
 }
 
 // ==================== windowctl_facade.go ====================
-// Thin facade forwarding boss key and window arrangement APIs to internal/emu/windowctl.
+// Thin facade forwarding boss key and window arrangement APIs to internal/emu/emuwindow.
 type (
-	BossKeyTarget = windowctl.BossKeyTarget
-	BossKeyToggle = windowctl.BossKeyToggle
+	BossKeyTarget = emuwindow.BossKeyTarget
+	BossKeyToggle = emuwindow.BossKeyToggle
 )
 
-func (m *Manager) windowController() *windowctl.Service {
-	return &windowctl.Service{
+func (m *Manager) windowController() *emuwindow.ControlService {
+	return &emuwindow.ControlService{
 		Root:  m.Root,
 		Log:   m.Log,
 		Qemus: m.qemus,
@@ -2682,29 +2677,29 @@ func cloneStrings(in []string) []string {
 	return out
 }
 
-// ==================== guestlinker.go ====================
-// Thin facade forwarding the linker64 alias step to internal/emu/guestlinker.
+// ==================== guestfix.go ====================
+// Thin facade forwarding the linker64 alias step to internal/emu/guestfix.
 const (
-	linkerImagePath       = guestlinker.ImagePath
-	linkerAliasPath       = guestlinker.AliasPath
-	linkerAliasCacheName  = guestlinker.CacheName
-	linkerAliasRecordName = guestlinker.RecordName
-	linkerAliasTimeout    = guestlinker.Timeout
-	linkerProbeScript     = guestlinker.ProbeScript
-	linkerStateScript     = guestlinker.StateScript
-	linkerLabelCommand    = guestlinker.LabelCommand
+	linkerImagePath       = guestfix.ImagePath
+	linkerAliasPath       = guestfix.AliasPath
+	linkerAliasCacheName  = guestfix.CacheName
+	linkerAliasRecordName = guestfix.RecordName
+	linkerAliasTimeout    = guestfix.Timeout
+	linkerProbeScript     = guestfix.LinkerProbeScript
+	linkerStateScript     = guestfix.LinkerStateScript
+	linkerLabelCommand    = guestfix.LinkerLabelCommand
 )
 
 type (
-	linkerAliasRecord = guestlinker.Record
-	linkerProbe       = guestlinker.Probe
-	linkerAliasState  = guestlinker.State
+	linkerAliasRecord = guestfix.LinkerRecord
+	linkerProbe       = guestfix.LinkerProbe
+	linkerAliasState  = guestfix.LinkerState
 )
 
 const (
-	linkerAliasNotMounted = guestlinker.NotMounted
-	linkerAliasMounted    = guestlinker.Mounted
-	linkerAliasUnknown    = guestlinker.Unknown
+	linkerAliasNotMounted = guestfix.NotMounted
+	linkerAliasMounted    = guestfix.Mounted
+	linkerAliasUnknown    = guestfix.Unknown
 )
 
 // linkerAliasIO is what mountLinkerAlias works through: the instance's adb in Manager, a fake guest in tests. cache is
@@ -2716,22 +2711,22 @@ type linkerAliasIO struct {
 	play   *linkerAliasRecord // verified host alias for the Play namespace fallback
 }
 
-func (fx linkerAliasIO) guestlinkerIO() guestlinker.AliasIO {
-	return guestlinker.AliasIO{
-		IO:     guestlinker.IO{Shell: fx.shell, ADB: fx.adb},
-		Cache:  fx.cache,
-		Record: fx.record,
-		Play:   fx.play,
+func (fx linkerAliasIO) guestlinkerIO() guestfix.AliasIO {
+	return guestfix.AliasIO{
+		LinkerIO: guestfix.LinkerIO{Shell: fx.shell, ADB: fx.adb},
+		Cache:    fx.cache,
+		Record:   fx.record,
+		Play:     fx.play,
 	}
 }
 
-func (m *Manager) linkerService() guestlinker.Service {
-	return guestlinker.Service{
+func (m *Manager) linkerService() guestfix.LinkerService {
+	return guestfix.LinkerService{
 		Root: m.Root,
 		Log:  m.Log,
-		GuestAt: func(ctx context.Context, i int) guestlinker.IO {
+		GuestAt: func(ctx context.Context, i int) guestfix.LinkerIO {
 			g := m.guestIO(ctx, i)
-			return guestlinker.IO{Shell: g.shell, ADB: g.adb}
+			return guestfix.LinkerIO{Shell: g.shell, ADB: g.adb}
 		},
 	}
 }
@@ -2754,27 +2749,27 @@ func (m *Manager) linkerIO(ctx context.Context, inst *avd.Instance) linkerAliasI
 
 // linkerAliasApplies: the API 37 x86_64 image, the only one whose linker has the renamed solist names.
 func linkerAliasApplies(inst *avd.Instance) bool {
-	return guestlinker.Applies(inst)
+	return guestfix.LinkerApplies(inst)
 }
 
 // readLinkerAliasRecord reads path; ok=false when it is missing or not a complete record.
 func readLinkerAliasRecord(path string) (r linkerAliasRecord, ok bool) {
-	return guestlinker.ReadRecord(path)
+	return guestfix.ReadRecord(path)
 }
 
 // writeLinkerAliasRecord writes r to path (the next boot's reuse).
 func writeLinkerAliasRecord(path string, r linkerAliasRecord) error {
-	return guestlinker.WriteRecord(path, r)
+	return guestfix.WriteRecord(path, r)
 }
 
 // parseLinkerProbe reads linkerProbeScript's tagged lines.
 func parseLinkerProbe(out string) linkerProbe {
-	return guestlinker.ParseProbe(out)
+	return guestfix.ParseProbe(out)
 }
 
 // parseLinkerState reads linkerStateScript's two hashes ("" for a missing copy).
 func parseLinkerState(out string) (orig, alias string) {
-	return guestlinker.ParseState(out)
+	return guestfix.ParseState(out)
 }
 
 func (m *Manager) mountLinkerAlias(ctx context.Context, i int, fx linkerAliasIO) linkerAliasState {
@@ -2790,16 +2785,16 @@ func (m *Manager) buildLinkerAlias(i int, fx linkerAliasIO, orig string) (fix st
 	return m.linkerService().Build(i, fx.guestlinkerIO(), orig)
 }
 
-// ==================== directchain.go ====================
-// Thin facade forwarding direct chaining rules and guest wiring to internal/emu/directchain.
+// ==================== guestfix.go ====================
+// Thin facade forwarding direct chaining rules and guest wiring to internal/emu/guestfix.
 const (
-	directChainProp       = directchain.Prop
-	directChainStageProp  = directchain.StageProp
-	directChainTargetProp = directchain.TargetProp
-	directChainZygoteProp = directchain.ZygoteProp
-	directChainStage      = directchain.Stage
-	directChainTargetMax  = directchain.TargetMax
-	directChainProbe      = directchain.Probe
+	directChainProp       = guestfix.Prop
+	directChainStageProp  = guestfix.StageProp
+	directChainTargetProp = guestfix.TargetProp
+	directChainZygoteProp = guestfix.ZygoteProp
+	directChainStage      = guestfix.Stage
+	directChainTargetMax  = guestfix.TargetMax
+	directChainProbe      = guestfix.DirectChainProbe
 )
 
 // directChainState is what directChainProbe read.
@@ -2811,8 +2806,8 @@ type directChainState struct {
 	bridge        string // ro.dalvik.vm.native.bridge
 }
 
-func (s directChainState) directchainState() directchain.State {
-	return directchain.State{
+func (s directChainState) directchainState() guestfix.DirectChainState {
+	return guestfix.DirectChainState{
 		On:     s.on,
 		Stage:  s.stage,
 		Target: s.target,
@@ -2822,7 +2817,7 @@ func (s directChainState) directchainState() directchain.State {
 	}
 }
 
-func directChainStateFrom(s directchain.State) directChainState {
+func directChainStateFrom(s guestfix.DirectChainState) directChainState {
 	return directChainState{
 		on:     s.On,
 		stage:  s.Stage,
@@ -2834,21 +2829,21 @@ func directChainStateFrom(s directchain.State) directChainState {
 }
 
 func readDirectChainState(out string) directChainState {
-	return directChainStateFrom(directchain.ReadState(out))
+	return directChainStateFrom(guestfix.ReadDirectChainState(out))
 }
 
-func isDigits(s string) bool { return directchain.IsDigits(s) }
+func isDigits(s string) bool { return guestfix.IsDigits(s) }
 
 func directChainTargets(want []string) (target string, kept, dropped []string) {
-	return directchain.Targets(want)
+	return guestfix.DirectChainTargets(want)
 }
 
 func directChainScript(s directChainState, target string) string {
-	return directchain.Script(s.directchainState(), target)
+	return guestfix.DirectChainScript(s.directchainState(), target)
 }
 
-func (m *Manager) directChainService() directchain.Service {
-	return directchain.Service{
+func (m *Manager) directChainService() guestfix.DirectChainService {
+	return guestfix.DirectChainService{
 		Log:        m.Log,
 		Shell:      m.shell,
 		Su:         m.su,
@@ -2873,35 +2868,35 @@ func (m *Manager) reportDirectChain(ctx context.Context, inst *avd.Instance, set
 // without the execution bridge (`start --no-bridge` chose that). The message says the list was written, never that
 // the games run chained: only a bridge with the chainer does that, and its logcat lines are the proof.
 func directChainReport(i int, want []string, before, now directChainState, userSet bool) (warn bool, msg string) {
-	return directchain.Report(i, want, before.directchainState(), now.directchainState(), userSet, bridgeProp)
+	return guestfix.DirectChainReport(i, want, before.directchainState(), now.directchainState(), userSet, bridgeProp)
 }
 
 // boolText is "1" for on and "" for off, as a getprop of an unset or other value reads to us.
-func boolText(on bool) string { return directchain.BoolText(on) }
+func boolText(on bool) string { return guestfix.DirectChainBoolText(on) }
 
-// ==================== nosigsegv.go ====================
-// Thin facade forwarding the accurate-sigsegv list to internal/emu/nosigsegv.
-const noSigsegvPrefix = nosigsegv.Prefix
+// ==================== guestfix.go ====================
+// Thin facade forwarding the accurate-sigsegv list to internal/emu/guestfix.
+const noSigsegvPrefix = guestfix.NoSigsegvPrefix
 
 // noSigsegvState reads `getprop`: the packages whose property is 1, sorted, and the native bridge library.
 func noSigsegvState(out string) (on []string, bridge string) {
-	return nosigsegv.ReadState(out)
+	return guestfix.ReadNoSigsegvState(out)
 }
 
 // getpropLine splits one line of `getprop`, "[name]: [value]".
 func getpropLine(line string) (name, value string, ok bool) {
-	return nosigsegv.GetpropLine(line)
+	return guestfix.NoSigsegvGetpropLine(line)
 }
 
 // noSigsegvScript sets the properties from what is on (noSigsegvState) to want: 0 for those on and not wanted, 1 for
 // those wanted and not on. "" when nothing changes. want holds valid package names only (instsettings), so they go into
 // the script as they are.
 func noSigsegvScript(on, want []string) string {
-	return nosigsegv.Script(on, want)
+	return guestfix.NoSigsegvScript(on, want)
 }
 
-func (m *Manager) noSigsegvService() nosigsegv.Service {
-	return nosigsegv.Service{
+func (m *Manager) noSigsegvService() guestfix.NoSigsegvService {
+	return guestfix.NoSigsegvService{
 		Log:        m.Log,
 		Shell:      m.shell,
 		Su:         m.su,
@@ -2922,11 +2917,11 @@ func (m *Manager) setupNoSigsegv(ctx context.Context, inst *avd.Instance, settin
 // says the list was written, never that the games run without the flag: only a shim that reads the properties does
 // that, and its logcat line is the proof.
 func noSigsegvReport(i int, want, before, on []string, bridge string, userSet bool) (warn bool, msg string) {
-	return nosigsegv.Report(i, want, before, on, bridge, userSet, bridgeProp)
+	return guestfix.NoSigsegvReport(i, want, before, on, bridge, userSet, bridgeProp)
 }
 
 func pkgsText(pkgs []string) string {
-	return nosigsegv.PkgsText(pkgs)
+	return guestfix.NoSigsegvPkgsText(pkgs)
 }
 
 // ==================== ime.go ====================
@@ -3324,7 +3319,7 @@ func (m *Manager) setupOrientation(ctx context.Context, inst *avd.Instance, orie
 
 // firstBootInit binds the Classic initialization to the already selected guest.
 func (m *Manager) firstBootInit(ctx context.Context, i int) {
-	bootsetup.InitializeClassic(ctx, m.Root, i, m.Log, bootsetup.ClassicInitialization{
+	emuboot.InitializeClassic(ctx, m.Root, i, m.Log, emuboot.ClassicInitialization{
 		Basic: func() adb.Result {
 			return m.shell(ctx, i, "svc bluetooth disable ; settings put secure immersive_mode_confirmations confirmed", 0)
 		},
@@ -3343,15 +3338,15 @@ func (m *Manager) guestHome() guesthome.Service {
 }
 
 // ==================== apps.go ====================
-type InstallResult = apkinstall.Result
+type InstallResult = appctl.InstallResult
 
 var (
 	installGuestLockWait = 30 * time.Second
 	installGuestLockPoll = 200 * time.Millisecond
 )
 
-func (m *Manager) apkInstallService() *apkinstall.Service {
-	return &apkinstall.Service{
+func (m *Manager) apkInstallService() *appctl.InstallService {
+	return &appctl.InstallService{
 		Root: m.Root,
 		Log:  m.Log,
 		ADB:  m.ADB,
@@ -3378,23 +3373,23 @@ func (m *Manager) lockGuestForInstall(ctx context.Context, i int) (*host.FileLoc
 	return m.apkInstallService().LockGuest(ctx, i)
 }
 
-// Thin facade forwarding app launch APIs to internal/emu/launchapp.
+// Thin facade forwarding app launch APIs to internal/emu/appctl.
 const (
-	AppLaunchTimeout    = launchapp.AppLaunchTimeout
-	AppLaunched         = launchapp.AppLaunched
-	AppResumed          = launchapp.AppResumed
-	AppAlreadyRunning   = launchapp.AppAlreadyRunning
-	foregroundTopScript = launchapp.ForegroundTopScript
+	AppLaunchTimeout    = appctl.AppLaunchTimeout
+	AppLaunched         = appctl.AppLaunched
+	AppResumed          = appctl.AppResumed
+	AppAlreadyRunning   = appctl.AppAlreadyRunning
+	foregroundTopScript = appctl.ForegroundTopScript
 )
 
 type (
-	AppTarget    = launchapp.AppTarget
-	AppLaunch    = launchapp.AppLaunch
-	LaunchResult = launchapp.LaunchResult
-	appGuest     = launchapp.Guest
+	AppTarget    = appctl.AppTarget
+	AppLaunch    = appctl.AppLaunch
+	LaunchResult = appctl.LaunchResult
+	appGuest     = appctl.Guest
 )
 
-func ParseAppTarget(s string) (AppTarget, error) { return launchapp.ParseAppTarget(s) }
+func ParseAppTarget(s string) (AppTarget, error) { return appctl.ParseAppTarget(s) }
 
 // appGuestOf is how openApp reaches the guest; tests replace it with a fake guest.
 var appGuestOf = (*Manager).appGuest
@@ -3408,8 +3403,8 @@ func (m *Manager) appGuest(i int) appGuest {
 	}
 }
 
-func (m *Manager) appLauncher() *launchapp.Service {
-	return &launchapp.Service{
+func (m *Manager) appLauncher() *appctl.LaunchService {
+	return &appctl.LaunchService{
 		Log: m.Log,
 		CheckTarget: func(i int) error {
 			_, err := m.instance(i)
@@ -3423,7 +3418,7 @@ func (m *Manager) appLauncher() *launchapp.Service {
 			return running, err
 		},
 		NotCreated: m.creationAttempt().RequireReady,
-		GuestOf:    func(i int) launchapp.Guest { return appGuestOf(m, i) },
+		GuestOf:    func(i int) appctl.Guest { return appGuestOf(m, i) },
 	}
 }
 
@@ -3435,32 +3430,32 @@ func (m *Manager) LaunchApp(ctx context.Context, i int, t AppTarget) (*LaunchRes
 	return m.appLauncher().LaunchApp(ctx, i, t)
 }
 
-// ==================== bridgegames.go ====================
-// Thin facade forwarding the execution bridge game gate list to internal/emu/bridgegames.
+// ==================== emubridge.go ====================
+// Thin facade forwarding the execution bridge game gate list to internal/emu/emubridge.
 const (
-	gateManagedProp = emubridgegames.GateManagedProp
-	gateOnPrefix    = emubridgegames.GateOnPrefix
-	gateTargetProp  = emubridgegames.GateTargetProp
+	gateManagedProp = emubridge.GateManagedProp
+	gateOnPrefix    = emubridge.GateOnPrefix
+	gateTargetProp  = emubridge.GateTargetProp
 )
 
-type bridgeGamesState = emubridgegames.State
+type bridgeGamesState = emubridge.GamesState
 
-func readBridgeGamesState(out string) bridgeGamesState { return emubridgegames.ReadState(out) }
+func readBridgeGamesState(out string) bridgeGamesState { return emubridge.ReadGamesState(out) }
 
 func bridgeGamesScript(s bridgeGamesState, want []string) string {
-	return emubridgegames.Script(s, want)
+	return emubridge.GamesScript(s, want)
 }
 
-func bridgeGamesOff(s bridgeGamesState, want []string) []string { return emubridgegames.Off(s, want) }
+func bridgeGamesOff(s bridgeGamesState, want []string) []string { return emubridge.GamesOff(s, want) }
 
-func bridgeGamesOn(s bridgeGamesState, want []string) []string { return emubridgegames.On(s, want) }
+func bridgeGamesOn(s bridgeGamesState, want []string) []string { return emubridge.GamesOn(s, want) }
 
 func bridgeGamesReport(i int, want []string, desc string, now bridgeGamesState) (warn bool, msg string) {
-	return emubridgegames.Report(i, want, desc, now)
+	return emubridge.GamesReport(i, want, desc, now)
 }
 
-func (m *Manager) bridgeGamesService() emubridgegames.Service {
-	return emubridgegames.Service{
+func (m *Manager) bridgeGamesService() emubridge.GamesService {
+	return emubridge.GamesService{
 		Log:        m.Log,
 		Shell:      m.shell,
 		Su:         m.su,
@@ -3477,16 +3472,16 @@ func (m *Manager) setupBridgeGames(ctx context.Context, inst *avd.Instance, sett
 }
 
 // ==================== bridge_backing.go ====================
-// Thin facade forwarding executable-bridge overlay backing checks to internal/emu/bridgebacking.
-const bridgeBackingFile = emubridgebacking.BackingFile
+// Thin facade forwarding executable-bridge overlay backing checks to internal/emu/emubridge.
+const bridgeBackingFile = emubridge.BackingFile
 
 type (
-	backingProof = emubridgebacking.Proof
-	backingDisk  = emubridgebacking.Disk
+	backingProof = emubridge.Proof
+	backingDisk  = emubridge.Disk
 )
 
-func (m *Manager) bridgeBackingService() emubridgebacking.Service {
-	return emubridgebacking.Service{
+func (m *Manager) bridgeBackingService() emubridge.BackingService {
+	return emubridge.BackingService{
 		Root:        m.Root,
 		Log:         m.Log,
 		QemuImgInfo: m.qemuImgInfo,

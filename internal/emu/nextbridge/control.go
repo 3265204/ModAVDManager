@@ -4,7 +4,7 @@ import (
 	"fmt"
 
 	"modavd/internal/avd"
-	"modavd/internal/emu/bootwait"
+	emuboot "modavd/internal/emu/boot"
 	"modavd/internal/emu/contract"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
@@ -105,8 +105,8 @@ func UnverifiedQemuError(i int, pid uint32, cause error) error {
 	message := fmt.Sprintf("无法核对实例 %d 的 QEMU（PID %d）创建时间，未自动关机", i, pid)
 	switch cause {
 	case nil:
-		cause = bootwait.ErrStopped
-	case bootwait.ErrStopped:
+		cause = emuboot.ErrStopped
+	case emuboot.ErrStopped:
 		// The automatic stop was refused; the running guest did not shut down.
 	default:
 		message = fmt.Sprintf("无法核对实例 %d 的 QEMU（PID %d）创建时间，未自动关机：%s", i, pid, errs.As(cause).Message)

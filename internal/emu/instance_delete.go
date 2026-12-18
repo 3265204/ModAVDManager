@@ -42,7 +42,7 @@ func (m *Manager) Delete(ctx context.Context, i int) (*DeleteResult, error) {
 	} else if err != nil {
 		return nil, err
 	}
-	// a start's bridge task (bridgeboot.go): between the boots it restarts, no other lock is held
+	// a start's bridge task (emubridge.go): between the boots it restarts, no other lock is held
 	taskLock, err := m.tryInstanceLock(i, bridgeTaskLock, "正在启动")
 	if err != nil {
 		return nil, err

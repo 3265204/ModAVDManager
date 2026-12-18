@@ -10,7 +10,7 @@ import (
 	"strings"
 
 	"modavd/internal/avd"
-	"modavd/internal/emu/bridgeboot"
+	emubridge "modavd/internal/emu/bridge"
 	"modavd/internal/emu/contract"
 	emudisk "modavd/internal/emu/disk"
 	"modavd/internal/emu/overlay"
@@ -75,7 +75,7 @@ func (s Service) KeepsStock(i int) bool {
 // ArchiveOverlays runs with the bridge lock held. The pending marker stays in place across every move and through the
 // stock boot, so an interruption can be retried without booting a partial archive.
 func (s Service) ArchiveOverlays(ctx context.Context, i int) (string, error) {
-	for _, kind := range []string{bridgeboot.TaskLock, "start", "stop", "create"} {
+	for _, kind := range []string{emubridge.TaskLock, "start", "stop", "create"} {
 		unlock, ok, err := s.TryOperationLock(i, kind)
 		if err != nil {
 			return "", err

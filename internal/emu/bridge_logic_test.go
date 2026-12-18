@@ -13,7 +13,7 @@ import (
 	"maps"
 	"modavd/internal/adb"
 	"modavd/internal/avd"
-	"modavd/internal/emu/bridgepayload"
+	emubridge "modavd/internal/emu/bridge"
 	"modavd/internal/emu/hostlaunch"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
@@ -573,7 +573,7 @@ func TestBridgeGuestHashScriptSh(t *testing.T) {
 		if err != nil {
 			t.Fatalf("sh: %v\n%s", err, out)
 		}
-		got := bridgepayload.ParseHashes(targets, string(out))
+		got := emubridge.ParseHashes(targets, string(out))
 		return got != nil && !maps.Equal(want, got), got != nil, string(out)
 	}
 

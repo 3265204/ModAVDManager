@@ -4,17 +4,17 @@ import (
 	"sync"
 	"time"
 
-	"modavd/internal/emu/bootprogress"
+	emuboot "modavd/internal/emu/boot"
 	"modavd/internal/emu/contract"
 )
 
 // Progress values: one scale for the whole call so they only ever grow (MCP requires strictly increasing progress).
-// The boot wait spreads over bootProgressFrom..bootProgressTo by the instance's recent boot times (bootprogress.WaitDone).
+// The boot wait spreads over bootProgressFrom..bootProgressTo by the instance's recent boot times (emuboot.WaitDone).
 const (
 	progressTotal      = contract.ProgressTotal
 	progressLaunch     = 50
-	bootProgressFrom   = bootprogress.WaitFrom
-	bootProgressTo     = bootprogress.WaitTo
+	bootProgressFrom   = emuboot.WaitFrom
+	bootProgressTo     = emuboot.WaitTo
 	progressBooted     = 610
 	progressVulkanFix  = 615
 	progressTune       = 620
@@ -38,10 +38,10 @@ type progressor struct {
 	ready     *readyTracker
 	lazyReady func() *readyTracker
 	lastStep  string // the last of those steps that was emitted
-	// pub, when set, publishes every value sent (bootprogress.go: the boot screen and status show the same bar), also
+	// pub, when set, publishes every value sent (emuboot.go: the boot screen and status show the same bar), also
 	// when fn is nil
 	pub func(step string, done int)
-	// bootExpect: how long the boot wait is expected to take (bootprogress.WaitDone); zero: the default estimate
+	// bootExpect: how long the boot wait is expected to take (emuboot.WaitDone); zero: the default estimate
 	bootExpect time.Duration
 	// bootTick: how often the boot wait moves the bar; zero: bootTickInterval
 	bootTick time.Duration

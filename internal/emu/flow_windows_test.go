@@ -12,14 +12,13 @@ import (
 	"io"
 	"modavd/internal/adb"
 	"modavd/internal/avd"
-	"modavd/internal/emu/bootprogress"
+	emuboot "modavd/internal/emu/boot"
 	"modavd/internal/emu/guesthome"
 	"modavd/internal/emu/guesttune"
 	"modavd/internal/emu/hostlaunch"
 	"modavd/internal/emu/precheck"
-	"modavd/internal/emu/runtimeproc"
 	emuwatch "modavd/internal/emu/watch"
-	"modavd/internal/emu/windowproc"
+	emuwindow "modavd/internal/emu/window"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/guestpatch"
@@ -3269,8 +3268,8 @@ func TestWaitBootBarFollowsTheEstimate(t *testing.T) {
 		}
 	}
 	// about 3 s of a 4 s estimate; by the old rule (3 s of the 60 s timeout) it would be near 125
-	if last := sent[len(sent)-1].Done; last < bootprogress.WaitDone(2*time.Second, 4*time.Second) {
-		t.Errorf("the bar after the wait: %d, want at least %d", last, bootprogress.WaitDone(2*time.Second, 4*time.Second))
+	if last := sent[len(sent)-1].Done; last < emuboot.WaitDone(2*time.Second, 4*time.Second) {
+		t.Errorf("the bar after the wait: %d, want at least %d", last, emuboot.WaitDone(2*time.Second, 4*time.Second))
 	}
 }
 
@@ -5691,8 +5690,8 @@ func TestE33RootCheckWindowLayouts(t *testing.T) {
 		if it := c.byID["emulator"]; it.OK == nil || !*it.OK {
 			t.Fatalf("classic engine check: %+v", it)
 		}
-		if w := windowrec.Exe(r); w != filepath.Join(legacy, root.WindowProgramName) || windowproc.Problem(r) != nil {
-			t.Fatalf("legacy window selection: %q, %v", w, windowproc.Problem(r))
+		if w := windowrec.Exe(r); w != filepath.Join(legacy, root.WindowProgramName) || emuwindow.Problem(r) != nil {
+			t.Fatalf("legacy window selection: %q, %v", w, emuwindow.Problem(r))
 		}
 	})
 	t.Run("Next only with standalone window", func(t *testing.T) {
@@ -5731,10 +5730,10 @@ func TestE33RootCheckWindowLayouts(t *testing.T) {
 			c.res.NextBuildID != "0.50.1" || l.NextBuildID != c.res.NextBuildID {
 			t.Fatalf("pure Next root metadata: check=%+v list=%+v", c.res.RootInfo, l.RootInfo)
 		}
-		if w := windowrec.Exe(r); w != filepath.Join(dir, root.WindowProgramName) || windowproc.Problem(r) != nil {
-			t.Fatalf("standalone window selection: %q, %v", w, windowproc.Problem(r))
+		if w := windowrec.Exe(r); w != filepath.Join(dir, root.WindowProgramName) || emuwindow.Problem(r) != nil {
+			t.Fatalf("standalone window selection: %q, %v", w, emuwindow.Problem(r))
 		}
-		env := strings.Join(windowproc.RuntimeEnv(r, []string{"PATH=C:\\Windows"}), "\n")
+		env := strings.Join(emuwindow.RuntimeEnv(r, []string{"PATH=C:\\Windows"}), "\n")
 		if !strings.Contains(env, "PATH="+dir+";") || !strings.Contains(env, "QT_PLUGIN_PATH="+filepath.Join(dir, "lib64", "qt", "plugins")) {
 			t.Fatalf("window environment does not use its runtime: %s", env)
 		}
@@ -5744,7 +5743,7 @@ func TestE33RootCheckWindowLayouts(t *testing.T) {
 		}
 		c = runImageCheck(t, m)
 		it := c.byID["components"]
-		if err := windowproc.Problem(r); it.OK == nil || !*it.OK || err == nil || !strings.Contains(err.Error(), "qwindowsAndroidEmu.dll") {
+		if err := emuwindow.Problem(r); it.OK == nil || !*it.OK || err == nil || !strings.Contains(err.Error(), "qwindowsAndroidEmu.dll") {
 			t.Fatalf("missing window must not block headless but must be diagnosed: %+v", c.res)
 		}
 		for _, item := range c.res.Components {
@@ -5784,7 +5783,7 @@ func TestE33RootCheckWindowLayouts(t *testing.T) {
 		e33FakeWindow(t, legacy, false)
 		e33LayoutDeclaration(t, r, true)
 		want := filepath.Join(legacy, root.StandaloneWindowDir, root.WindowProgramName)
-		if got, err := windowrec.Exe(r), windowproc.Problem(r); got != want || err == nil || !strings.Contains(err.Error(), want) {
+		if got, err := windowrec.Exe(r), emuwindow.Problem(r); got != want || err == nil || !strings.Contains(err.Error(), want) {
 			t.Fatalf("missing new layout must not fall through: %q, %v", got, err)
 		}
 		c := runImageCheck(t, m)
@@ -6155,7 +6154,7 @@ func TestWindowProgramRotationRejected(t *testing.T) {
 			name: "another instance",
 			edit: func(m *Manager, i int, _ *host.Process, _ *host.Process, _ *windowRecord, f *windowFakes) {
 				f.cmdline = func(host.Process) ([]string, error) {
-					return windowproc.Args(root.AvdName(i+1), m.Root.Ports().Console(i), 20391), nil
+					return emuwindow.Args(root.AvdName(i+1), m.Root.Ports().Console(i), 20391), nil
 				}
 			},
 			want: "命令行",
@@ -6164,7 +6163,7 @@ func TestWindowProgramRotationRejected(t *testing.T) {
 			name: "another console",
 			edit: func(m *Manager, i int, _ *host.Process, _ *host.Process, _ *windowRecord, f *windowFakes) {
 				f.cmdline = func(host.Process) ([]string, error) {
-					return windowproc.Args(root.AvdName(i), m.Root.Ports().Console(i)+1, 20391), nil
+					return emuwindow.Args(root.AvdName(i), m.Root.Ports().Console(i)+1, 20391), nil
 				}
 			},
 			want: "命令行",
@@ -6610,7 +6609,7 @@ func TestOtherRootInstanceFreshRoot(t *testing.T) {
 			continue
 		}
 		cmdline, err := p.CommandLine()
-		if !runtimeproc.IsQemu(p.Name) || where == "" || (err == nil && !runtimeproc.CommandNamesInstance(cmdline, root.AvdName(i), plan.Console(i))) {
+		if !emuboot.IsQemu(p.Name) || where == "" || (err == nil && !emuboot.CommandNamesInstance(cmdline, root.AvdName(i), plan.Console(i))) {
 			t.Errorf("instance %d: reported %+v (%s)", i, p, where)
 		}
 		t.Logf("instance %d: another root's qemu pid %d at %s", i, p.PID, where)
@@ -6920,14 +6919,14 @@ func validWindowRecord(t *testing.T, m *Manager, i int, p host.Process, console 
 		QemuPID: q.PID, QemuCreated: q.Created}); err != nil {
 		t.Fatal(err)
 	}
-	exe := windowproc.Exe(m.Root)
+	exe := emuwindow.Exe(m.Root)
 	if err := os.MkdirAll(filepath.Dir(exe), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(exe, []byte("fake"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	args := windowproc.Args(root.AvdName(i), console, 20391)
+	args := emuwindow.Args(root.AvdName(i), console, 20391)
 	f := &windowFakes{
 		find:    func(pid uint32) (host.Process, bool) { return p, pid == p.PID },
 		image:   func(host.Process) (string, error) { return exe, nil },
@@ -6970,12 +6969,12 @@ func TestWindowProgramVerification(t *testing.T) {
 		}},
 		{name: "another avd", edit: func(_ *Manager, i int, _ host.Process, _ *windowRecord, f *windowFakes) {
 			f.cmdline = func(host.Process) ([]string, error) {
-				return windowproc.Args(root.AvdName(i+1), 21060, 20391), nil
+				return emuwindow.Args(root.AvdName(i+1), 21060, 20391), nil
 			}
 		}},
 		{name: "another console", edit: func(_ *Manager, i int, _ host.Process, _ *windowRecord, f *windowFakes) {
 			f.cmdline = func(host.Process) ([]string, error) {
-				return windowproc.Args(root.AvdName(i), 21099, 20391), nil
+				return emuwindow.Args(root.AvdName(i), 21099, 20391), nil
 			}
 		}},
 		{name: "unreadable command line", edit: func(_ *Manager, _ int, _ host.Process, _ *windowRecord, f *windowFakes) {
@@ -6991,8 +6990,8 @@ func TestWindowProgramVerification(t *testing.T) {
 			rec, _ := m.readWindowRecord(i)
 			f := &windowFakes{
 				find:    func(uint32) (host.Process, bool) { return p, true },
-				image:   func(host.Process) (string, error) { return windowproc.Exe(m.Root), nil },
-				cmdline: func(host.Process) ([]string, error) { return windowproc.Args(root.AvdName(i), console, 20391), nil },
+				image:   func(host.Process) (string, error) { return emuwindow.Exe(m.Root), nil },
+				cmdline: func(host.Process) ([]string, error) { return emuwindow.Args(root.AvdName(i), console, 20391), nil },
 			}
 			if tc.edit != nil {
 				tc.edit(m, i, p, &rec, f)
@@ -7036,7 +7035,7 @@ func TestWindowedBootStartsWindowProgram(t *testing.T) {
 	p := windowProgramFor(i, time.Now())
 	writeWindowProgramExe(t, m)
 	writeWindowProgramLibs(t, m)
-	exe := windowproc.Exe(m.Root)
+	exe := emuwindow.Exe(m.Root)
 	want := []string{"@mas_6", "-fishtank", strconv.Itoa(m.Root.Ports().Console(i)), "-adb-server-port", "20391", "-verbose"}
 	f := &windowFakes{
 		find:    func(uint32) (host.Process, bool) { return host.Process{}, false },
@@ -7067,8 +7066,8 @@ func TestWindowedBootStartsWindowProgram(t *testing.T) {
 	if !slices.Equal(gotArgs, want) {
 		t.Errorf("args = %q, want %q", gotArgs, want)
 	}
-	if gotOpts.Dir != windowproc.Dir(m.Root) {
-		t.Errorf("working directory = %q, want the engine directory %q", gotOpts.Dir, windowproc.Dir(m.Root))
+	if gotOpts.Dir != emuwindow.Dir(m.Root) {
+		t.Errorf("working directory = %q, want the engine directory %q", gotOpts.Dir, emuwindow.Dir(m.Root))
 	}
 	if !gotOpts.NoErrorDialogs {
 		t.Error("the window program was started without NoErrorDialogs")
@@ -7200,7 +7199,7 @@ func TestWindowProgramEarlyExitQuotesOnlyThisLaunch(t *testing.T) {
 
 func writeWindowProgramExe(t *testing.T, m *Manager) {
 	t.Helper()
-	writeTestFile(t, windowproc.Exe(m.Root), "fake")
+	writeTestFile(t, emuwindow.Exe(m.Root), "fake")
 }
 
 // writeWindowProgramLibs creates every DLL the window program imports directly at the place the
@@ -7208,7 +7207,7 @@ func writeWindowProgramExe(t *testing.T, m *Manager) {
 func writeWindowProgramLibs(t *testing.T, m *Manager) {
 	t.Helper()
 	for _, rel := range m.Root.WindowProgramLayout().RequiredFiles()[1:] {
-		writeTestFile(t, filepath.Join(windowproc.Dir(m.Root), filepath.FromSlash(rel)), "fake")
+		writeTestFile(t, filepath.Join(emuwindow.Dir(m.Root), filepath.FromSlash(rel)), "fake")
 	}
 }
 
@@ -7217,7 +7216,7 @@ func dropWindowProgramLib(t *testing.T, m *Manager, name string) {
 	t.Helper()
 	for _, rel := range m.Root.WindowProgramLayout().RequiredFiles()[1:] {
 		if filepath.Base(rel) == name {
-			if err := os.Remove(filepath.Join(windowproc.Dir(m.Root), filepath.FromSlash(rel))); err != nil {
+			if err := os.Remove(filepath.Join(emuwindow.Dir(m.Root), filepath.FromSlash(rel))); err != nil {
 				t.Fatal(err)
 			}
 			return
@@ -7238,8 +7237,8 @@ func TestAttachWindowToRunningNext(t *testing.T) {
 
 	p := windowProgramFor(i, time.Now())
 	console := m.Root.Ports().Console(i)
-	exe := windowproc.Exe(m.Root)
-	wantArgs := windowproc.Args(root.AvdName(i), console, 20391)
+	exe := emuwindow.Exe(m.Root)
+	wantArgs := emuwindow.Args(root.AvdName(i), console, 20391)
 	var spawns int
 	f := &windowFakes{
 		find:    func(uint32) (host.Process, bool) { return host.Process{}, false },
@@ -7631,7 +7630,7 @@ func TestWindowProgramCheck(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			m, _ := opsTestManager(t)
 			tc.setup(t, m)
-			err := windowproc.Problem(m.Root)
+			err := emuwindow.Problem(m.Root)
 			if tc.want == "" {
 				if err != nil {
 					t.Fatal(err)
@@ -7701,7 +7700,7 @@ func TestWindowProgramEnv(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir := windowproc.Dir(m.Root)
+	dir := emuwindow.Dir(m.Root)
 	wantPath := strings.Join([]string{dir, filepath.Join(dir, "lib64"), filepath.Join(dir, "lib64", "qt", "lib")}, ";") +
 		";" + origPath
 	if got, ok := lastEnv(env, "PATH"); !ok || got != wantPath {

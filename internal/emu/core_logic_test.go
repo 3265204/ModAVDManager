@@ -13,8 +13,7 @@ import (
 	"io"
 	"modavd/internal/adb"
 	"modavd/internal/avd"
-	"modavd/internal/emu/bootprogress"
-	"modavd/internal/emu/bootsetup"
+	emuboot "modavd/internal/emu/boot"
 	"modavd/internal/emu/contract"
 	"modavd/internal/emu/guestfix"
 	"modavd/internal/emu/guesttune"
@@ -77,7 +76,7 @@ func TestProgressorPublishes(t *testing.T) {
 	p := &progressor{fn: func(pr Progress) { sent = append(sent, ev{pr.Step, pr.Done}) },
 		pub: func(step string, done int) { pub = append(pub, ev{step, done}) }}
 	p.emit("launch", "a", progressLaunch)
-	p.emit("boot", "b", bootprogress.WaitDone(5*time.Second, 20*time.Second))
+	p.emit("boot", "b", emuboot.WaitDone(5*time.Second, 20*time.Second))
 	p.emit("boot", "c", 10) // lower than before
 	p.emit("boot", "d", progressBooted)
 	p.emit("tune", "e", progressTotal+3)
@@ -1135,7 +1134,7 @@ func usePictures(t *testing.T, dir string) {
 
 // writeInitMetaFixture seeds the ordinary first-boot record for integration tests.
 func writeInitMetaFixture(r *root.Root, i int, ok bool, launcher, renderer string, software bool, gpuMode string, failures []string) error {
-	return bootsetup.RecordInitialization(r, i, ok, launcher, renderer, software, gpuMode, failures)
+	return emuboot.RecordInitialization(r, i, ok, launcher, renderer, software, gpuMode, failures)
 }
 
 func jsonTruthy(v *jsonord.Value) bool { return contract.JSONTruthy(v) }

@@ -1,18 +1,25 @@
-# 宿主启动环境
+# 宿主启动参数与环境
 
-**入口：** [cst.go](cst.go)。处理启动所需的 CST 表、GPU 环境和日志路径；分别修改 cst.go、gpuenv_*.go、savepath_*.go。
+负责构造经典引擎和 Next 引擎的启动命令行、进程环境变量、显示/帧率/声音配置，以及拉起进程前的最后核对。
 
-**边界：** 不决定启动轮次；CPU 调度策略独立在 hostsched。
+## 入口与文件
 
-**验证：** 本包测试从 [cst_test.go](cst_test.go) 开始。 在仓库根目录运行 `go test ./internal/emu/hostlaunch`；Windows 专属测试需在 Windows 运行。
+- [args.go](args.go)：`ClassicArgs` / `NextArgs` 构造两代引擎的启动参数（受黄金测试严格约束）。
+- [environment.go](environment.go) / [gpuenv_darwin.go](gpuenv_darwin.go) / [gpuenv_other.go](gpuenv_other.go) / [keymap.go](keymap.go)：组合私有 ADB、引擎数据目录、宿主 GPU 环境及窗口键位回调环境变量（`KeymapEnv`）。
+- [presentation.go](presentation.go)：根据启动方式写入显示、帧率和声卡配置，并生成一致的启动参数与日志。
+- [spawn.go](spawn.go)：在配置锁内检查窗口键位、准备启动目录，并在真正拉起进程前做最后一次停止核对。
+- [cst.go](cst.go) / [syncio_windows_args.go](syncio_windows_args.go)：WHPX 同步磁盘参数与 `_CST` 表配置。
+- [screenshots.go](screenshots.go) / [savepath_windows.go](savepath_windows.go) / [savepath_other.go](savepath_other.go)：截图与日志保存路径选择与创建。
 
+## 边界
 
-进程环境见 environment.go：由私有 ADB 环境、引擎自身数据目录、宿主图形设置和每次启动的额外选项组合。KeymapEnv 负责把窗口回调绑定到实例，不决定是否应该启用按键映射。
+- 不决定启动轮次、不持有实例锁；CPU 调度策略独立在 [hostsched](../hostsched/)，遗留共享内存诊断在 [diag](../diag/)。
+- 实际拉起时机、实例锁与进程归属由根包 [launch.go](../launch.go) 和 [start.go](../start.go) 控制。
 
-截图目录的选择与创建见 screenshots.go；WHPX 同步磁盘参数和 _CST 表由 syncio_windows_args.go 决定。诊断上一次启动遗留的共享内存属于 diag。
+## 验证
 
-ClassicArgs 和 NextArgs 构造各自引擎的命令行，接受明确的启动选项；黄金测试约束现有参数不变。进程能否归属某实例和何时启动仍由各自的入口处理。
+```bash
+go test ./internal/emu/hostlaunch
+```
 
-[spawn.go](spawn.go) 负责配置锁内的窗口键位检查、启动目录和直接拉起进程前最后一次停止核对。实例锁、启动选项和当前私有 ADB 环境仍由调用方传入。独立测试用假的拉起函数，不启动模拟器。
-
-[presentation.go](presentation.go) 根据启动方式写入显示、帧率和声卡配置，使用同一份结果生成参数与启动日志。仅真实显示配置错误阻止启动，帧率和声音写入保持原有的警告/回退规则，且不会接管引擎选择或特权参数。
+包含 Windows 专属测试（`*_windows_test.go`），其中两代引擎参数的黄金测试需在 Windows 运行。

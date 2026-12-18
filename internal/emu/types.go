@@ -4,8 +4,8 @@ import (
 	"time"
 
 	"modavd/internal/avd"
+	emuboot "modavd/internal/emu/boot"
 	"modavd/internal/emu/contract"
-	"modavd/internal/emu/inststatus"
 	"modavd/internal/engine"
 	"modavd/internal/host"
 )
@@ -16,11 +16,11 @@ import (
 type Status string
 
 const (
-	StatusOffline      Status = Status(inststatus.Offline)      // no qemu process for this instance
-	StatusStarting     Status = Status(inststatus.Starting)     // qemu runs, Android has not finished booting (sys.boot_completed != 1), or its after-boot setup is not done
-	StatusOnline       Status = Status(inststatus.Online)       // booted and set up (or 60 s after a start began setting it up)
-	StatusCreating     Status = Status(inststatus.Creating)     // create is running its first headless boot
-	StatusCreateFailed Status = Status(inststatus.CreateFailed) // create stopped with an error; resume or delete is allowed
+	StatusOffline      Status = Status(emuboot.Offline)      // no qemu process for this instance
+	StatusStarting     Status = Status(emuboot.Starting)     // qemu runs, Android has not finished booting (sys.boot_completed != 1), or its after-boot setup is not done
+	StatusOnline       Status = Status(emuboot.Online)       // booted and set up (or 60 s after a start began setting it up)
+	StatusCreating     Status = Status(emuboot.Creating)     // create is running its first headless boot
+	StatusCreateFailed Status = Status(emuboot.CreateFailed) // create stopped with an error; resume or delete is allowed
 )
 
 type Ports struct {
@@ -113,7 +113,7 @@ type InstanceInfo struct {
 	// cleared by uninstall; kernelsu.go). Read from that record only; `ksu <i> status` asks the guest.
 	KernelSU        bool `json:"kernelsu"`
 	KernelSUPartial bool `json:"kernelsu_partial,omitempty"`
-	// GLES32: the guest is told to report OpenGL ES 3.2 (instances.<i>.gles32, set by `gles32 <i> on`; gles32.go).
+	// GLES32: the guest is told to report OpenGL ES 3.2 (instances.<i>.gles32, set by `gles32 <i> on`; guesttune.go).
 	// Read from that record only; `gles32 <i> status` asks the guest.
 	GLES32 bool `json:"gles32"`
 	// Creation is "creating" while create sets the instance up (its headless first boot), "failed" when that stopped
@@ -126,10 +126,10 @@ type InstanceInfo struct {
 	CreationProgress int       `json:"creation_progress"`
 	CreateETA        CreateETA `json:"create_eta,omitzero"`
 	// SetupStep and SetupProgress: while status is "starting" only because the after-boot setup of the booted guest
-	// is not done (status is online once it is, or once 60 s have passed since a start began it; see bootready.go).
+	// is not done (status is online once it is, or once 60 s have passed since a start began it; see emuboot.go).
 	// SetupStep is the step it is at: "boot" (just started), "vulkan_fix", "tune", "ime", "first_boot" or "sdcard";
 	// SetupProgress is 0–100, counted by the steps done, not by time. "" and 0 otherwise.
-	// Also while a start's execution bridge task goes on after its first boot is set up (bridgeboot.go): status stays
+	// Also while a start's execution bridge task goes on after its first boot is set up (emubridge.go): status stays
 	// "starting" until the task ends, SetupStep is "boot" (finishing), "bridge" (installing or updating the bridge),
 	// "bridge-restart" (shut down and booting again for it, with or without qemu) or a step of the boot after that,
 	// and SetupProgress is the task's one bar (0–99, never going back) instead of the setup's steps.

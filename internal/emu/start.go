@@ -3,15 +3,14 @@ package emu
 import (
 	"context"
 	"fmt"
-	"modavd/internal/emu/bootsetup"
-	"modavd/internal/emu/bootwait"
-	"modavd/internal/emu/bridgejournal"
+	emuboot "modavd/internal/emu/boot"
+	emubridge "modavd/internal/emu/bridge"
 	emudiag "modavd/internal/emu/diag"
 	"path/filepath"
 	"time"
 
 	"modavd/internal/avd"
-	"modavd/internal/emu/windowproc"
+	emuwindow "modavd/internal/emu/window"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
@@ -51,7 +50,7 @@ var spawnBootProcess = host.StartOrphan
 // the guest reboots on its own (qemu stays), the watch runs this start again, and so does any start that finds the
 // recorded boot_id changed. The per-boot steps then run again and the guest library fixes are owed as above.
 //
-// With opt.Launch, the app is opened once all of that is done (launchapp.go). The name is checked first, so a bad one
+// With opt.Launch, the app is opened once all of that is done (appctl.go). The name is checked first, so a bad one
 // boots nothing; an app that cannot be opened leaves the instance up and is reported in StartResult.App.
 func (m *Manager) Start(ctx context.Context, i int, opt StartOptions) (*StartResult, error) {
 	if opt.Launch != nil {
@@ -131,7 +130,7 @@ func (m *Manager) startBooted(ctx context.Context, i int, opt StartOptions) (res
 	bridge := startBridgeWanted(inst, opt)
 	var ownTask *bridgeBoot // the task this start owns (not one it runs a boot of)
 	if ownsBridgeTask(opt) && (bridge || m.lockHeld(i, bridgeTaskLock)) {
-		// One startup task per instance (bridgeboot.go): a start waits for another one's task (its restarts, its boot
+		// One startup task per instance (emubridge.go): a start waits for another one's task (its restarts, its boot
 		// screen) to end. Only the task's own lock: a stop is not held up by it.
 		lock, err := m.lock(ctx, i, bridgeTaskLock, startLockWait, "另一次开机任务尚未结束")
 		if err != nil {
@@ -159,7 +158,7 @@ func (m *Manager) startBooted(ctx context.Context, i int, opt StartOptions) (res
 		opt.retrySnapshot, err = ownTask.resumeUpdate(ctx)
 		if err != nil {
 			if ctx.Err() != nil && m.bridgeRecoveryPending(i) && !m.installerXPending(i) && errs.DetailsOf(err)[errs.BridgeRecovery] == "" {
-				return nil, bridgejournal.RecoveryError(i, err, "")
+				return nil, emubridge.RecoveryError(i, err, "")
 			}
 			return nil, err
 		}
@@ -179,7 +178,7 @@ func (m *Manager) startBooted(ctx context.Context, i int, opt StartOptions) (res
 	opt.bootTraceReason = ""
 	if err != nil {
 		if opt.retrySnapshot != nil {
-			return launchedResult(res), bridgejournal.RecoveryError(i, err, "")
+			return launchedResult(res), emubridge.RecoveryError(i, err, "")
 		}
 		return launchedResult(res), err
 	}
@@ -188,7 +187,7 @@ func (m *Manager) startBooted(ctx context.Context, i int, opt StartOptions) (res
 			return nil, m.bridgePendingError(i)
 		}
 		if err := m.finishBridgeUpdate(i, snap.Previous); err != nil {
-			return nil, bridgejournal.RecoveryError(i, err, "")
+			return nil, emubridge.RecoveryError(i, err, "")
 		}
 		snap.Payload = m.bridgePayloadID()
 	}
@@ -242,7 +241,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 		timeout = DefaultBootTimeout
 	}
 	// how long after qemu started a marker this start writes stays good (a long timeout_s gives a later deadline)
-	window := bootsetup.Window(timeout)
+	window := emuboot.Window(timeout)
 	prog := &progressor{fn: opt.Progress}
 	var stopBefore bootRecord
 
@@ -316,7 +315,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 		if marker == nil {
 			return err
 		}
-		return bootsetup.WithAdvice(err, bootsetup.Advice(marker.Until(), time.Now()))
+		return emuboot.WithAdvice(err, emuboot.Advice(marker.Until(), time.Now()))
 	}
 	onQemu := func(q host.Process) {
 		bootRound.watch(q)
@@ -326,7 +325,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	endDataPrefetch := func() {}
 	defer func() { endDataPrefetch() }()
 	var nextIntent *nextServiceExpect
-	attempt, err := bootwait.StartRounds(opt.bootTraceReason, shutdownExitWait, func(reason string) (bootwait.Attempt, error) {
+	attempt, err := emuboot.StartRounds(opt.bootTraceReason, shutdownExitWait, func(reason string) (emuboot.Attempt, error) {
 		trace.EnterRound()
 		nextIntent = nil
 		res, launchedAt, marker, mode = &StartResult{}, time.Time{}, nil, setupAdopted
@@ -335,12 +334,12 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 		var adoptedAt time.Time
 		p, running, err := startFindQemu(m, i)
 		if err != nil {
-			return bootwait.Attempt{}, err
+			return emuboot.Attempt{}, err
 		}
 		if running && opt.watchQemu == nil && m.guestShuttingDown(ctx, i) {
 			var err error
 			if p, running, err = m.waitShutdown(ctx, i, p, prog); err != nil {
-				return bootwait.Attempt{}, err
+				return emuboot.Attempt{}, err
 			}
 		}
 		// A boot watch and a late verification after a timeout can only adopt
@@ -350,7 +349,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			only = opt.bridgeBoot.confirmQemu
 		}
 		if only != nil && (!running || p.PID != only.PID || p.Created != only.Created) {
-			return bootwait.Attempt{}, errs.Newf(errs.LaunchFailed, "实例 %d 的模拟器（pid %d）已不在运行", i, only.PID)
+			return emuboot.Attempt{}, errs.Newf(errs.LaunchFailed, "实例 %d 的模拟器（pid %d）已不在运行", i, only.PID)
 		}
 		// no switch between window and headless while it runs (StartOptions.Window); when that cannot be told, it is
 		// adopted as it runs
@@ -360,8 +359,8 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 					// The new engine's window is a separate program: it can be added to a
 					// running headless instance, no restart needed.
 					m.attachWindow(ctx, inst, p)
-				} else if err := windowproc.AdoptionConflict(i, windowproc.ModeRequest{Window: opt.Window, Headless: opt.Headless}, windowed); err != nil {
-					return bootwait.Attempt{}, err
+				} else if err := emuwindow.AdoptionConflict(i, emuwindow.ModeRequest{Window: opt.Window, Headless: opt.Headless}, windowed); err != nil {
+					return emuboot.Attempt{}, err
 				}
 			}
 		}
@@ -386,11 +385,11 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			}
 		} else {
 			if newStop() {
-				return bootwait.Attempt{}, errBootStopped
+				return emuboot.Attempt{}, errBootStopped
 			}
 			if opt.installerXStockRecovery && !m.installerXStockRecoveryReady(i) ||
 				!opt.installerXStockRecovery && m.installerXPending(i) {
-				return bootwait.Attempt{}, installerXRecoveryError(i, "false", errInstallerXUnsafe)
+				return emuboot.Attempt{}, installerXRecoveryError(i, "false", errInstallerXUnsafe)
 			}
 			// no qemu: a marker left here names a boot that is over
 			m.removeSetupMarker(i)
@@ -418,10 +417,10 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			plan, err := startPrepareLaunch(m, ctx, inst, settings, launchWindow, opt.kernelSURamdisk)
 			prepare.Finish(err)
 			if err != nil {
-				return bootwait.Attempt{}, err
+				return emuboot.Attempt{}, err
 			}
 			if err := plan.addNextBridgeBootArgs(inst, opt.nextBridgeWanted, &settings); err != nil {
-				return bootwait.Attempt{}, err
+				return emuboot.Attempt{}, err
 			}
 			if opt.retrySnapshot != nil {
 				res.bridgeSnapshot = opt.retrySnapshot
@@ -429,15 +428,15 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 				res.bridgeSnapshot = opt.bridgeBoot.prepareBackup(ctx)
 			}
 			if err := ctxErr(ctx); err != nil {
-				return bootwait.Attempt{}, err
+				return emuboot.Attempt{}, err
 			}
 			if newStop() {
-				return bootwait.Attempt{}, errBootStopped
+				return emuboot.Attempt{}, errBootStopped
 			}
 			// From here until Android has booted no modavd process re-registers it with the private server: the
 			// emulator registers itself at the end of its boot (status polls would otherwise wait 5 s and warn).
 			if bootLock, err = m.lock(ctx, i, "boot", bootLockWait, "正在开机"); err != nil {
-				return bootwait.Attempt{}, err
+				return emuboot.Attempt{}, err
 			}
 			m.startDiagnosticArchive(i)
 			// the data disk's start into the host's file cache while qemu starts (dataprefetch.go): not waited for
@@ -448,7 +447,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			spawn.Finish(err)
 			if err != nil {
 				bootLock.Unlock()
-				return bootwait.Attempt{}, err
+				return emuboot.Attempt{}, err
 			}
 			launchedAt = time.Now()
 			trace.Launched(reason)
@@ -464,7 +463,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			// qemu's own start). Before the overlay: the round is published first.
 			marker = &setupMarker{EmulatorPID: p.PID, EmulatorCreated: p.Created, LogFile: plan.logPath,
 				Orientation: inst.Orientation(), ValidUntil: launchedAt.Add(window).Unix(), AliveMS: readyClockMS(), Round: bootRound.id,
-				NextServices: (*bootsetup.ServiceExpectation)(nextIntent)}
+				NextServices: (*emuboot.ServiceExpectation)(nextIntent)}
 			bootRound.published = m.writeSetupMarker(i, *marker) == nil
 			bootRound.cover(launchWindow, host.Process{})
 			if launchWindow && inst.Engine == engine.Next {
@@ -476,7 +475,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 		}
 
 		// Preserve the outer boot lock and the optional live USB probe during this wait.
-		outcome, err := bootwait.WaitPinned(ctx, bootwait.WaitEffects{
+		outcome, err := emuboot.WaitPinned(ctx, emuboot.WaitEffects{
 			Observe: func(q host.Process, changed bool) {
 				if q.PID != 0 && q.Created != 0 {
 					res.qemu = q
@@ -634,7 +633,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 		bootRound.cover(known && windowed, qemu)
 	}
 
-	// A boot this start sets up is "starting" for status until that is done (bootready.go); an adopt that owes
+	// A boot this start sets up is "starting" for status until that is done (emuboot.go); an adopt that owes
 	// nothing only checks, and the instance stays online.
 	// A take-over that finds it has real work to do (the first-boot setup, installing the host input method) starts
 	// the record at that point (progressor.needReady).
@@ -744,10 +743,10 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	res.HostIME = ab.HostIME
 
 	// Revalidate this boot before any readiness is published.
-	err = bootsetup.Complete(waitedQemu, bootsetup.Completion{
+	err = emuboot.Complete(waitedQemu, emuboot.Completion{
 		Pending:            ab.SetupPending || ab.LanguagePending,
 		StorageNotRequired: inst.Engine == engine.Next, StorageChecked: ab.SDCardChecked, StorageReady: ab.SDCardReady,
-	}, bootsetup.CompletionEffects{
+	}, emuboot.CompletionEffects{
 		Find: func() (host.Process, bool, error) {
 			now, found, failure := m.findQemu(i)
 			if failure != nil {

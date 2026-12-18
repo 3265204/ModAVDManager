@@ -6,7 +6,7 @@ import (
 	"slices"
 	"testing"
 
-	"modavd/internal/emu/bootwait"
+	emuboot "modavd/internal/emu/boot"
 	"modavd/internal/engine"
 	"modavd/internal/host"
 	"modavd/internal/root"
@@ -38,7 +38,7 @@ func TestSpawnUsesPreparedRuntimeAndMustObserveStopBeforeLaunch(t *testing.T) {
 		},
 	}
 	_, err := Spawn(t.Context(), r, 3, plan, fx)
-	if !errors.Is(err, bootwait.ErrStopped) || !slices.Equal(called, []string{"executable", "environment", "stop"}) {
+	if !errors.Is(err, emuboot.ErrStopped) || !slices.Equal(called, []string{"executable", "environment", "stop"}) {
 		t.Fatalf("spawn order %v; error %v", called, err)
 	}
 }

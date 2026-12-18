@@ -1,15 +1,23 @@
 # 创建事务与实例编号
 
-**入口：** [state.go](state.go)。Attempt.State/Set 读写创建状态；cancel.go 的 Begin/Finish 与外部取消共享同一把 stop 锁。allocate.go 的 Allocator 选编号并检查资源；files.go 判定残留是否占号。
+负责新建实例时的编号分配、创建状态与取消标记、初始化事务编排，以及新建进度和耗时估算。
 
-**边界：** 不运行客体初始化、执行桥或第一次开机。跨模块编排仍在上一级 crud.go、createinit.go。
+## 入口与文件
 
-**验证：** 本包测试从 [attempt_test.go](attempt_test.go) 开始。 在仓库根目录运行 `go test ./internal/emu/provision`；Windows 专属测试需在 Windows 运行。
+- [allocate.go](allocate.go) / [files.go](files.go)：`Allocator` 分配可用实例编号并检查资源；`files.go` 判断残留文件是否占号。
+- [state.go](state.go) / [cancel.go](cancel.go)：`Attempt.State` / `Set` 读写创建状态；`Begin` / `Finish` 与外部取消共享 `stop` 锁。
+- [setup.go](setup.go)：管理一次新建初始化事务（可见占用 → 观察取消 → 开机核验 → 单独预算关机 → 发布可用）。
+- [progress.go](progress.go) / [timing.go](timing.go)：`Plan` / `NextPlan` 定义经典与 Next 引擎的新建阶段；`NewProgress` / `NewTiming` 换算进度与预计耗时。
+- [progress_store.go](progress_store.go) / [progress_trace.go](progress_trace.go)：持久化进度与 ETA 供状态页读取，并生成阶段诊断轨迹。
 
-## 新建进度和耗时
+## 边界
 
-`Plan` 和 `NextPlan` 定义不同引擎的新建步骤；`NewProgress` 将开机、重启、关机事件换算成整次新建的进度。 `NewTiming` 按引擎及同名阶段的次数匹配旧测量，`ProgressStore` 把进度、预计完成时间发布给另一进程的状态页。改阶段、里程碑或倒计时看 `progress.go`、`timing.go`，改进度文件看 `progress_store.go`。启动和关机本身不在此处执行。
+- 不直接执行客体初始化、执行桥安装或真实开机/关机；跨模块编排与创建锁由根包 [crud.go](../crud.go) 和 [createinit.go](../createinit.go) 绑定回调传入。
 
-进度的阶段日志和耗时由 [progress_trace.go](progress_trace.go) 生成；心跳仍会持久化，不重复写日志。文件输出由调度者将同一轮的诊断轨迹写入选定日志。
+## 验证
 
-[setup.go](setup.go) 负责一次初始化事务从可见占用到完成：观察跨进程取消，安排开机核验和单独的关机预算，确认完成才发布可用状态。Manager 在原有创建锁内绑定同一个实例的开机、核验和停机操作，不复刻事务顺序。对应测试用临时目录和模拟流程，不依赖真实安卓映像。
+```bash
+go test ./internal/emu/provision
+```
+
+纯单测使用临时目录和模拟流程，跨平台可直接运行，不依赖真实安卓镜像。

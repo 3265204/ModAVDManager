@@ -10,7 +10,7 @@ import (
 
 	"modavd/internal/adb"
 	"modavd/internal/avd"
-	"modavd/internal/emu/bootsetup"
+	emuboot "modavd/internal/emu/boot"
 	"modavd/internal/emu/guesttune"
 	"modavd/internal/errs"
 	"modavd/internal/guestpatch"
@@ -135,10 +135,10 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 	}
 	prog.needReady()
 	prog.emit("first_boot", fmt.Sprintf("实例 %d：新引擎首次开机，关蓝牙", i), progressFirstBoot)
-	if err := bootsetup.InitializeNext(m.Root, i, m.Log, trace, bootsetup.NextInput{
+	if err := emuboot.InitializeNext(m.Root, i, m.Log, trace, emuboot.NextInput{
 		Rooted: rooted, Launched: mode == setupLaunched, LinkerUnknown: linkerUnknown, LogPath: logPath,
-	}, bootsetup.NextInitialization{
-		ClassicInitialization: bootsetup.ClassicInitialization{
+	}, emuboot.NextInitialization{
+		ClassicInitialization: emuboot.ClassicInitialization{
 			Basic:               func() adb.Result { return m.shell(ctx, i, "svc bluetooth disable", 0) },
 			DisablePreinstalled: func() string { return m.guestTune().DisableNextPreinstalled(ctx, i, nextPreinstalledPolicy) },
 			Launcher:            func() string { return m.guestHome().Install(ctx, i, inst.Engine, rooted) },

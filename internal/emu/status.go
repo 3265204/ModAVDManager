@@ -7,11 +7,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"modavd/internal/emu/bootsetup"
-	"modavd/internal/emu/bridgejournal"
+	emuboot "modavd/internal/emu/boot"
+	emubridge "modavd/internal/emu/bridge"
 	emudiag "modavd/internal/emu/diag"
 	"modavd/internal/emu/guesttune"
-	"modavd/internal/emu/inststatus"
 	"strconv"
 	"sync"
 	"time"
@@ -43,7 +42,7 @@ func (m *Manager) closingItself(i int, p host.Process, answered bool, now time.T
 		return false
 	}
 	mk, ok := m.readSetupMarker(i)
-	use, _ := bootsetup.Use(mk, ok, p, now)
+	use, _ := emuboot.Use(mk, ok, p, now)
 	return !use
 }
 
@@ -213,11 +212,11 @@ func (m *Manager) instanceInfoSnapshot(ctx context.Context, in *avd.Instance, p 
 		info.Screencap.ShmReady = host.SharedMemoryExists(info.Screencap.Shm)
 	}
 	startHeld := m.lockHeld(i, "start")
-	view := inststatus.Project(inststatus.Observation{
+	view := emuboot.Project(emuboot.Observation{
 		Running: info.Running, Booted: info.Booted, KnownBoot: booted != nil,
 		Closing: closing, StartHeld: startHeld, OwnCompletedStart: startComplete && in.Engine == engine.Next,
 		Creation: info.Creation,
-	}, inststatus.Readers{
+	}, emuboot.Readers{
 		Ready: func() (bootSetupState, bool) {
 			guestBootID := sync.OnceValue(m.guestBootIDOf(ctx, i))
 			setup := m.readiness().State(i, *p, startHeld, time.Now(), guestBootID, "")
@@ -298,7 +297,7 @@ func (m *Manager) instanceInfoSnapshot(ctx context.Context, in *avd.Instance, p 
 	info.Bridge = m.bridgeState(ctx, i, in.Config, info.Booted, info.Initialized)
 	info.BridgeRecovery = info.Bridge != bridgeStateOff && info.Busy == "" && m.bridgeRecoveryPending(i) && !m.installerXPending(i)
 	if info.BridgeRecovery {
-		snap := bridgejournal.Read(in.Dir)
+		snap := emubridge.Read(in.Dir)
 		info.BridgeRetry = snap != nil && (snap.Retry || snap.RetryBoot)
 	}
 	return info

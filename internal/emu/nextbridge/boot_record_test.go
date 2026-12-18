@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"modavd/internal/emu/bootsetup"
+	emuboot "modavd/internal/emu/boot"
 	"modavd/internal/errs"
 	"modavd/internal/host"
 	"modavd/internal/logx"
@@ -37,13 +37,13 @@ func testBootService(t *testing.T) (Service, string) {
 			}
 		}),
 		WriteAtomic: write,
-		ReadSetupMarker: func(i int) (bootsetup.Marker, bool) {
+		ReadSetupMarker: func(i int) (emuboot.SetupMarker, bool) {
 			if i != 3 {
-				return bootsetup.Marker{}, false
+				return emuboot.SetupMarker{}, false
 			}
-			return bootsetup.Marker{
+			return emuboot.SetupMarker{
 				QemuPID: 77, QemuCreated: 88,
-				NextServices: &bootsetup.ServiceExpectation{Proxy: true},
+				NextServices: &emuboot.ServiceExpectation{Proxy: true},
 			}, true
 		},
 	}, ""

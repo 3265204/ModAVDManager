@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"io/fs"
-	"modavd/internal/emu/runtimeproc"
+	emuboot "modavd/internal/emu/boot"
 	"os"
 	"strconv"
 
@@ -42,7 +42,7 @@ var errorRunning = func(m *Manager, i int) string {
 	running := "false"
 	console := plan.Console(i)
 	for _, p := range procs {
-		if !runtimeproc.IsQemu(p.Name) {
+		if !emuboot.IsQemu(p.Name) {
 			continue
 		}
 		args, err := p.CommandLine()
@@ -50,7 +50,7 @@ var errorRunning = func(m *Manager, i int) string {
 			running = unknownState
 			continue
 		}
-		if !runtimeproc.CommandNamesInstance(args, root.AvdName(i), console) {
+		if !emuboot.CommandNamesInstance(args, root.AvdName(i), console) {
 			continue
 		}
 		if adb.QemuBelongsTo(m.Root, p, i) {

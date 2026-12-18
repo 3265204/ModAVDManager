@@ -3,7 +3,7 @@
 package nextbridge
 
 import (
-	"modavd/internal/emu/bootsetup"
+	emuboot "modavd/internal/emu/boot"
 	"modavd/internal/logx"
 	"modavd/internal/root"
 )
@@ -14,5 +14,5 @@ type Service struct {
 	Root            *root.Root
 	Log             *logx.Logger
 	WriteAtomic     func(path string, data []byte, tag string) error
-	ReadSetupMarker func(i int) (bootsetup.Marker, bool)
+	ReadSetupMarker func(i int) (emuboot.SetupMarker, bool)
 }

@@ -6,7 +6,7 @@ import (
 	"modavd/internal/emu/guestfix"
 	"modavd/internal/emu/guesttune"
 
-	"modavd/internal/emu/bootsetup"
+	emuboot "modavd/internal/emu/boot"
 	"modavd/internal/emu/contract"
 	emudiag "modavd/internal/emu/diag"
 	"modavd/internal/emu/hostsched"
@@ -68,7 +68,7 @@ type afterBootResult struct {
 	// was running, see ensureGuestFixes); the setup marker has to stay so that a later start mounts it.
 	SetupPending bool
 	// LinkerAliasUnknown: the linker64 symbol-name alias mount was sent, but the guest could not be checked after
-	// it (guestlinker.go): the guest may have it, so this start must not report ready.
+	// it (guestfix.go): the guest may have it, so this start must not report ready.
 	LinkerAliasUnknown bool
 	// SDCardChecked: the lanes waited for /sdcard alongside (waitSDCardUntil); SDCardReady is what came of it
 	SDCardChecked, SDCardReady bool
@@ -229,7 +229,7 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 		//    ModAVD/ModAVD#280): first of all, before the guest posts a notification the sound would play for (the
 		//    Safety Center's, about 18 s after the boot)
 		func() { m.setupNotificationSound(ctx, i) },
-		// 0a-) direct chaining for the games in modavd.toml's ndk_direct_chain (directchain.go, ModAVD/ModAVD#489): zygote
+		// 0a-) direct chaining for the games in modavd.toml's ndk_direct_chain (guestfix.go, ModAVD/ModAVD#489): zygote
 		//      reads the chainer's master switch when it starts, so before the zygote restart of 0a (a launched boot of
 		//      an instance set up before has set it already, before earlyGuestFixes' restart). Every mode: an adopted
 		//      instance gets an edited list too; reported after 0a, which may restart zygote
@@ -246,14 +246,14 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 			r.SetupPending = pending
 			r.ZygoteRestarted = restarted
 			r.GuestFixes = mounted
-			// 0a+) an API 37 image's linker64 symbol-name alias (guestlinker.go, ModAVD/ModAVD#580): no zygote
+			// 0a+) an API 37 image's linker64 symbol-name alias (guestfix.go, ModAVD/ModAVD#580): no zygote
 			//      restart of its own, so after 0a's; it does nothing on any other image.
 			if m.EnsureLinkerAlias(ctx, inst) == linkerAliasUnknown {
 				r.LinkerAliasUnknown = true
 			}
 		},
-		// 0a') the execution bridge's games from modavd.toml's bridge_games (bridgegames.go, ModAVD/ModAVD#506), and
-		//      accurate-sigsegv off for the games in its ndk_fast_sigsegv (nosigsegv.go, ModAVD/ModAVD#488): the bridge
+		// 0a') the execution bridge's games from modavd.toml's bridge_games (emubridge.go, ModAVD/ModAVD#506), and
+		//      accurate-sigsegv off for the games in its ndk_fast_sigsegv (guestfix.go, ModAVD/ModAVD#488): the bridge
 		//      reads both when a game's process starts, so right after the framework restart of 0a, before anything
 		//      below can start a game. Every mode: an adopted instance gets an edited list too
 		func() { m.setupBridgeGames(ctx, inst, settings) },
@@ -432,11 +432,11 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 		}
 		return ctxErr(ctx)
 	}
-	if err := bootsetup.RunSteps(steps, 0, total, checkSerial, prog.readyPercent); err != nil {
+	if err := emuboot.RunSteps(steps, 0, total, checkSerial, prog.readyPercent); err != nil {
 		return r, err
 	}
 	if linux || !afterBootParallel || !m.initialized(i) {
-		if err := bootsetup.RunSteps(tail, len(steps), total, checkSerial, prog.readyPercent); err != nil {
+		if err := emuboot.RunSteps(tail, len(steps), total, checkSerial, prog.readyPercent); err != nil {
 			return r, err
 		}
 		prog.readyPercent(total, total)
@@ -459,7 +459,7 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 	// The storage wait overlaps only the after-framework lanes; the caller
 	// rechecks it against the same QEMU after they finish.
 	r.SDCardChecked = true
-	r.SDCardReady, err = bootsetup.RunLanes(lanes, len(steps), total, bootsetup.LaneEffects{
+	r.SDCardReady, err = emuboot.RunLanes(lanes, len(steps), total, emuboot.LaneEffects{
 		Check: func() error {
 			if err := ctxErr(ctx); err != nil {
 				return err
@@ -556,7 +556,7 @@ func (m *Manager) waitSDCardUntil(ctx context.Context, i int, halt func() bool) 
 
 // initialized: mas-avd.json instances.<i>.initialized is truthy (Python `if not meta.get("initialized")`).
 func (m *Manager) initialized(i int) bool {
-	return bootsetup.Initialized(m.Root, i)
+	return emuboot.Initialized(m.Root, i)
 }
 
 // joinNonEmptyLines joins the trimmed non-empty lines of out.

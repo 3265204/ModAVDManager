@@ -4,8 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"modavd/internal/emu/bridgejournal"
-	"modavd/internal/emu/inststatus"
+	emuboot "modavd/internal/emu/boot"
+	emubridge "modavd/internal/emu/bridge"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -226,7 +226,7 @@ func (m *Manager) finishBridge(ctx context.Context, i int, opt StartOptions, res
 	lock.Unlock()
 	// the instance in the result was read under this lock: the install is over now
 	if r != nil && r.Instance.Busy == "bridging" {
-		r.Instance.Busy = inststatus.BusyOf(m.stopping(i), false, false)
+		r.Instance.Busy = emuboot.BusyOf(m.stopping(i), false, false)
 	}
 	return r, err
 }
@@ -473,7 +473,7 @@ func (m *Manager) Bridge(ctx context.Context, i int, action string) (*BridgeResu
 			}
 			r, err := m.recoverGuestInstaller(ctx, i, res, wasRunning)
 			if err == nil {
-				r.Message = bridgejournal.UpdateAdvice(i, "")
+				r.Message = emubridge.UpdateAdvice(i, "")
 			}
 			return r, err
 		}
@@ -569,7 +569,7 @@ func (m *Manager) Bridge(ctx context.Context, i int, action string) (*BridgeResu
 				WithAdvice(fmt.Sprintf("要卸执行桥，先运行 modavd playstore %d uninstall", i))
 		}
 		if m.gles32Wanted(i) {
-			// the line in /vendor/build.prop lives in the overlay the bridge's marker makes the emulator boot with (gles32.go)
+			// the line in /vendor/build.prop lives in the overlay the bridge's marker makes the emulator boot with (guesttune.go)
 			return nil, errs.Newf(errs.NotReady, "实例 %d 开着「报告 GLES 3.2」，它离不开执行桥带来的可写系统镜像", i).
 				WithAdvice(fmt.Sprintf("要卸执行桥，先运行 modavd gles32 %d off", i))
 		}

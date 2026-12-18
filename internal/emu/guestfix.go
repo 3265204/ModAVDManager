@@ -31,7 +31,7 @@ const (
 // legacy x86_64 default used by the manager's bridge support checks. settings (the instance's modavd.toml) leaves out
 // the patches switched off there.
 //
-// The API 37 image has no libfix.sh patch: its guest patch is the linker64 symbol-name alias (guestlinker.go), so
+// The API 37 image has no libfix.sh patch: its guest patch is the linker64 symbol-name alias (guestfix.go), so
 // this returns no profiles and no error for it.
 func (m *Manager) guestLibFixes(inst *avd.Instance, settings instsettings.Settings) ([]guestpatch.Profile, error) {
 	if inst == nil || inst.Config == nil {
@@ -114,7 +114,7 @@ func (m *Manager) ensureGuestFixes(ctx context.Context, inst *avd.Instance, sett
 		return false, false, nil
 	}
 	if len(profiles) == 0 {
-		return false, false, nil // this image has no libfix.sh patch (API 37: guestlinker.go)
+		return false, false, nil // this image has no libfix.sh patch (API 37: guestfix.go)
 	}
 	m.logGuestPatchSwitches(i, settings)
 	if mode == setupAdopted {
@@ -152,7 +152,7 @@ func (m *Manager) ensureGuestFixes(ctx context.Context, inst *avd.Instance, sett
 // mounts what is still missing, after the boot as before. restarted: zygote was restarted here. mounted: the short
 // names of the fixes mounted here.
 //
-// settings' ndk_direct_chain goes into the guest's properties right before the mount (directchain.go): zygote reads
+// settings' ndk_direct_chain goes into the guest's properties right before the mount (guestfix.go): zygote reads
 // the chainer's master switch when it starts, so it has to be set before this restart. With the fixes baked into the
 // overlay (guestbake.go) there is no restart; the baked init script sets the switch before the first zygote, but in the
 // boot where the list starts naming a game (the script is not baked yet) this function turned it on itself, and then
@@ -165,7 +165,7 @@ func (m *Manager) earlyGuestFixes(ctx context.Context, inst *avd.Instance, setti
 		return true, false, nil // afterBoot's step says why
 	}
 	if len(profiles) == 0 {
-		return true, false, nil // this image has no libfix.sh patch (API 37: guestlinker.go)
+		return true, false, nil // this image has no libfix.sh patch (API 37: guestfix.go)
 	}
 	state, ok := guestfix.EarlyBootState(m.shell(ctx, i, guestfix.EarlyBootProbe, statusAdbTimeout))
 	switch {

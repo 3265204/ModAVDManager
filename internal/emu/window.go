@@ -5,7 +5,7 @@ import (
 	"time"
 
 	"modavd/internal/avd"
-	"modavd/internal/emu/windowproc"
+	emuwindow "modavd/internal/emu/window"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
@@ -22,7 +22,7 @@ var emulatorWindowsShown = host.EmulatorWindowsShown
 // unreadable).
 func qemuWindowed(p host.Process) (windowed, known bool) {
 	cmdline, err := p.CommandLine()
-	return windowproc.ClassicWindowed(p.Name, cmdline, err)
+	return emuwindow.ClassicWindowed(p.Name, cmdline, err)
 }
 
 // qemuWindowedOf is qemuWindowed for instance i. The new engine's qemu never has a window of its
@@ -69,7 +69,7 @@ func (m *Manager) SetWindowVisible(ctx context.Context, i int, visible bool) (*W
 	if in.Engine == engine.Next && visible && !windowed {
 		if wp, started := m.attachWindow(ctx, in, p); started {
 			pid, windowed, attached = wp.PID, true, true
-		} else if problem := windowproc.Problem(m.Root); problem != nil {
+		} else if problem := emuwindow.Problem(m.Root); problem != nil {
 			// Starting the window program is the only way to show a window here: say why it cannot run
 			// instead of reporting no windows as if the instance simply had none.
 			if err := ctxErr(ctx); err != nil {
@@ -122,20 +122,20 @@ func (m *Manager) SetWindowVisible(ctx context.Context, i int, visible bool) (*W
 
 const (
 	windowProgramName     = windowrec.ProgramName
-	windowProgramExitWait = windowproc.ExitWait
-	windowProgramShowWait = windowproc.ShowWait
+	windowProgramExitWait = emuwindow.ExitWait
+	windowProgramShowWait = emuwindow.ShowWait
 )
 
 type windowRecord = windowrec.Record
 
-func (m *Manager) windowProcess() *windowproc.Service {
-	return windowproc.New(windowproc.Dependencies{
+func (m *Manager) windowProcess() *emuwindow.ProcService {
+	return emuwindow.NewProc(emuwindow.Dependencies{
 		Root: m.Root, Log: m.Log, EngineEnv: func(i int) ([]string, error) { return m.emulatorEnv(engine.Next, i, m.Root.ShaderCacheDir()) },
 		LockWindow: func(ctx context.Context, i int, wait time.Duration) (*host.FileLock, error) {
 			return m.lock(ctx, i, "window", wait, "正在打开窗口")
 		},
 		BootIdentity: m.windowBootIdentity, WriteAtomic: writeFileReplace,
-	}, windowproc.ProcessOps{
+	}, emuwindow.ProcessOps{
 		Find: windowProgramFind, Image: windowProgramImagePath, Command: windowProgramCommandLine, Wait: windowProgramWaited,
 		Kill: windowProgramKill, Exited: windowProgramExited, ExitCode: windowProgramExitCode, Alive: windowProgramAlive,
 		Spawn: windowProgramSpawn, Shown: windowProgramWindowsShown,
@@ -194,8 +194,8 @@ var windowProgramSpawn = func(exe string, args []string, opt host.StartOptions) 
 }
 
 var (
-	windowProgramStartWait   = windowproc.DefaultStartWait
-	windowProgramWindowGrace = windowproc.DefaultWindowGrace
+	windowProgramStartWait   = emuwindow.DefaultStartWait
+	windowProgramWindowGrace = emuwindow.DefaultWindowGrace
 )
 
 // bootWindowClosingFor: bootWindowClosing of the engine's window for instance i. The classic engine's
@@ -204,7 +204,7 @@ func (m *Manager) bootWindowClosingFor(i int, q host.Process) bool {
 	if k, ok := instanceEngine(m.Root, i); ok && k == engine.Next {
 		return m.windowProgramWindowClosing(i, q)
 	}
-	return bootWindowClosing(q)
+	return emuwindow.BootWindowClosing(q)
 }
 
 // attachWindow starts the window program of running instance i when it has none (a no-op when it

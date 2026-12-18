@@ -1,7 +1,22 @@
 # 模块间共享的数据格式
 
-**入口：** [progress.go](progress.go)。进度事件和 ETA 在 progress.go；启动身份在 boot.go；客体文本协议在 guesttext.go；根目录信息在 rootinfo.go。
+存放 `internal/emu` 多个子包共同依赖的轻量数据类型、协议常量和纯格式校验函数，避免子包之间产生循环依赖。
 
-**边界：** 只有多个包共同使用的格式放这里，不能放服务实例或调度逻辑。
+## 入口与文件
 
-**验证：** 本包测试从 [guesttext_test.go](guesttext_test.go) 开始。 在仓库根目录运行 `go test ./internal/emu/contract`；Windows 专属测试需在 Windows 运行。
+- [progress.go](progress.go)：开机/创建进度事件与 ETA 结构。
+- [boot.go](boot.go) / [boot_id.go](boot_id.go)：启动身份、就绪状态与 `boot_id` UUID 格式校验（`IsBootID`）。
+- [guesttext.go](guesttext.go)：客体命令输出的通用文本解析辅助。
+- [next_service.go](next_service.go) / [overlay.go](overlay.go) / [rootinfo.go](rootinfo.go)：Next 服务启动参数常量、可写覆盖层文件名清单、根目录信息结构。
+
+## 边界
+
+- 只放多个子包确实共用的纯数据结构与常量，不放带状态的服务实例或流程编排逻辑。
+
+## 验证
+
+```bash
+go test ./internal/emu/contract
+```
+
+跨平台可直接运行。

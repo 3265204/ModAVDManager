@@ -4,26 +4,24 @@ import (
 	"context"
 	"time"
 
-	"modavd/internal/emu/bootprogress"
-	"modavd/internal/emu/bootready"
-	"modavd/internal/emu/bootsetup"
+	emuboot "modavd/internal/emu/boot"
 	"modavd/internal/emu/contract"
 	emuoverlay "modavd/internal/emu/overlay"
 	"modavd/internal/engine"
 	"modavd/internal/host"
 )
 
-type setupMarker = bootsetup.Marker
+type setupMarker = emuboot.SetupMarker
 
 const (
-	SetupMarkerGrace  = bootsetup.SetupMarkerGrace
-	SetupMarkerMaxAge = bootsetup.SetupMarkerMaxAge
+	SetupMarkerGrace  = emuboot.SetupMarkerGrace
+	SetupMarkerMaxAge = emuboot.SetupMarkerMaxAge
 )
 
 var setupMarkerWrite = writeFileReplace
 
-func (m *Manager) bootSetupStore() bootsetup.Store {
-	return bootsetup.Store{Root: m.Root, Log: m.Log, WriteAtomic: setupMarkerWrite}
+func (m *Manager) bootSetupStore() emuboot.SetupStore {
+	return emuboot.SetupStore{Root: m.Root, Log: m.Log, WriteAtomic: setupMarkerWrite}
 }
 func (m *Manager) setupMarkerPath(i int) string                { return m.bootSetupStore().Path(i) }
 func (m *Manager) readSetupMarker(i int) (setupMarker, bool)   { return m.bootSetupStore().Read(i) }
@@ -33,8 +31,8 @@ func (m *Manager) writeSetupMarkerLocked(i int, s setupMarker) error {
 }
 func (m *Manager) removeSetupMarker(i int) { m.bootSetupStore().Remove(i) }
 
-func (m *Manager) bootProgressStore() bootprogress.Store {
-	return bootprogress.Store{AvdHome: m.Root.AvdHome()}
+func (m *Manager) bootProgressStore() emuboot.ProgressStore {
+	return emuboot.ProgressStore{AvdHome: m.Root.AvdHome()}
 }
 
 func (m *Manager) recordBootSeconds(i int, seconds float64) {
@@ -71,27 +69,27 @@ const (
 	readyStepBoot     = contract.ReadyStepBoot
 	readyStepTune     = contract.ReadyStepTune
 	readyStepSDCard   = contract.ReadyStepSDCard
-	readyAfterBootMax = bootready.AfterBootMax
-	readySDCardFrom   = bootready.SDCardFrom
+	readyAfterBootMax = emuboot.AfterBootMax
+	readySDCardFrom   = emuboot.SDCardFrom
 )
 
-var bootSetupCap = bootready.DefaultCap
+var bootSetupCap = emuboot.DefaultCap
 var readyClockMS = host.MonotonicMS
 var readyWrite = writeFileReplace
 
-type readyTracker = bootready.Tracker
-type readyRecord = bootready.Record
+type readyTracker = emuboot.Tracker
+type readyRecord = emuboot.Record
 type bootSetupState = contract.BootSetupState
 
 // The launch marker is owned by Start. Readiness only sees its matched round and heartbeat.
-func (m *Manager) readiness() bootready.Store {
-	return bootready.Store{
+func (m *Manager) readiness() emuboot.ReadyStore {
+	return emuboot.ReadyStore{
 		AvdHome: m.Root.AvdHome(), Log: m.Log, Cap: bootSetupCap, ClockMS: readyClockMS,
 		Write: func(p string, b []byte, t string) error { return readyWrite(p, b, t) },
-		Marker: func(i int, q host.Process, now time.Time) (bootready.Marker, bool) {
+		Marker: func(i int, q host.Process, now time.Time) (emuboot.ReadyMarker, bool) {
 			mk, ok := m.readSetupMarker(i)
-			use, _ := bootsetup.Use(mk, ok, q, now)
-			return bootready.Marker{Round: mk.Round, AliveMS: mk.AliveMS}, use
+			use, _ := emuboot.Use(mk, ok, q, now)
+			return emuboot.ReadyMarker{Round: mk.Round, AliveMS: mk.AliveMS}, use
 		},
 		ReleaseHeartbeat: m.bootSetupStore().ReleaseHeartbeat,
 	}
