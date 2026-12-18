@@ -6,12 +6,11 @@ import (
 	"modavd/internal/emu/guesttune"
 	"modavd/internal/emu/runtimeproc"
 
+	"modavd/internal/emu/bootsetup"
 	"modavd/internal/emu/contract"
 	emudiag "modavd/internal/emu/diag"
 	"modavd/internal/emu/hostsched"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"time"
 
 	"modavd/internal/adb"
@@ -453,26 +452,18 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 		}
 	}
 	total := len(steps) + len(tail)
-	for k, step := range steps {
+	checkSerial := func() error {
 		if m.bootStopped(i, p) {
-			return r, errBootStopped
+			return errBootStopped
 		}
-		if err := ctxErr(ctx); err != nil {
-			return r, err
-		}
-		prog.readyPercent(k, total)
-		step()
+		return ctxErr(ctx)
+	}
+	if err := bootsetup.RunSteps(steps, 0, total, checkSerial, prog.readyPercent); err != nil {
+		return r, err
 	}
 	if linux || !afterBootParallel || !m.initialized(i) {
-		for k, step := range tail {
-			if m.bootStopped(i, p) {
-				return r, errBootStopped
-			}
-			if err := ctxErr(ctx); err != nil {
-				return r, err
-			}
-			prog.readyPercent(len(steps)+k, total)
-			step()
+		if err := bootsetup.RunSteps(tail, len(steps), total, checkSerial, prog.readyPercent); err != nil {
+			return r, err
 		}
 		prog.readyPercent(total, total)
 		return r, ctxErr(ctx)
@@ -491,62 +482,25 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 		{dataSpace, dlDisk, resWatch, vkMode},
 		{bake},
 	}
-	var (
-		wg      sync.WaitGroup
-		done    atomic.Int32
-		stopped atomic.Bool
-		latch   sync.Once
-		stopErr error // why the lanes stopped, as first seen: a stop request taken back later still stopped them
-	)
-	done.Store(int32(len(steps)))
-	halt := func() bool {
-		if stopped.Load() {
-			return true
-		}
-		var why error
-		if err := ctxErr(ctx); err != nil {
-			why = err
-		} else if m.bootStopped(i, p) {
-			why = errBootStopped
-		}
-		if why == nil {
-			return false
-		}
-		latch.Do(func() { stopErr = why; stopped.Store(true) })
-		return true
-	}
-	for _, lane := range lanes {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for _, step := range lane {
-				if halt() {
-					return
-				}
-				step()
-				prog.readyPercent(int(done.Add(1)), total)
-			}
-		}()
-	}
-	// /sdcard (see waitSDCard), alongside: the framework restarts that take it away (0a, 0b) are behind. Once the
-	// lanes are done and it is still not there, the setup's record says that is what it waits for.
-	sdcard := make(chan struct{})
-	go func() {
-		defer close(sdcard)
-		r.SDCardReady = m.waitSDCardUntil(ctx, i, halt)
-	}()
+	// The storage wait overlaps only the after-framework lanes; the caller
+	// rechecks it against the same QEMU after they finish.
 	r.SDCardChecked = true
-	wg.Wait()
-	select {
-	case <-sdcard:
-	default:
-		if !halt() {
-			prog.readySDCard()
-		}
-		<-sdcard
-	}
-	if stopped.Load() {
-		return r, stopErr
+	r.SDCardReady, err = bootsetup.RunLanes(lanes, len(steps), total, bootsetup.LaneEffects{
+		Check: func() error {
+			if err := ctxErr(ctx); err != nil {
+				return err
+			}
+			if m.bootStopped(i, p) {
+				return errBootStopped
+			}
+			return nil
+		},
+		Progress:      prog.readyPercent,
+		WaitStorage:   func(halt func() bool) bool { return m.waitSDCardUntil(ctx, i, halt) },
+		ReportStorage: prog.readySDCard,
+	})
+	if err != nil {
+		return r, err
 	}
 	// The answer the sdcard lane got may be seconds old: Android can restart under the same QEMU while the lanes run
 	// (bootwatch.go). Ask once more now; only a no sends start back to its own timed wait.
