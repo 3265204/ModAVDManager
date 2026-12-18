@@ -284,57 +284,6 @@ func (m *Manager) adbUnusableAfterBoot(i int, booted time.Time) error {
 var errBootClosing = bootwait.ErrClosing
 var errBootStopped = bootwait.ErrStopped
 
-// A managed shutdown or window-close request cancels both the boot probe and setup. An ordinary
-// process exit during waitBoot follows its existing adoption/relaunch rules.
-func (m *Manager) watchBootProcess(ctx context.Context, i int, q host.Process, cancel context.CancelCauseFunc, setup bool) {
-	if q.PID == 0 || q.Created == 0 {
-		return
-	}
-	go func() {
-		for {
-			if m.bootStopped(i, q) {
-				cancel(errBootStopped)
-				return
-			}
-			// The classic window's close event is cheap to poll here. The new engine's window
-			// program is checked by the boot wait (once a second) and after qemu exits, not
-			// four times a second.
-			if k, ok := instanceEngine(m.Root, i); !ok || k != engine.Next {
-				if bootWindowClosing(q) {
-					cancel(errBootClosing)
-					return
-				}
-			}
-			if !q.Alive() {
-				if setup {
-					cancel(nil)
-				}
-				return
-			}
-			if !sleepOrDone(ctx, 250*time.Millisecond) {
-				return
-			}
-		}
-	}()
-}
-
-func differentBootProcess(old, now host.Process) bool { return bootwait.DifferentProcess(old, now) }
-
-// A scan can supply a missing identity, but a replacement process cannot
-// finish setup on behalf of the one that booted.
-func qemuAfterSetup(old, now host.Process, found bool) (host.Process, bool) {
-	if found {
-		if differentBootProcess(old, now) {
-			return old, true
-		}
-		if old.Created == 0 {
-			return now, false
-		}
-	}
-	return old, !old.Alive()
-}
-
-// errAdoptedGone is the cause of waitBoot's error when the qemu it adopted exited before Android was up.
 var errAdoptedGone = bootwait.ErrAdoptedGone
 
 // relaunchAfterAdoptedGone: the start boots the instance itself after the qemu it adopted exited before Android was

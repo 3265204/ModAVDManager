@@ -2,12 +2,68 @@ package emu
 
 import (
 	"context"
+	"time"
+
+	"modavd/internal/emu/bootprogress"
 	"modavd/internal/emu/bootready"
 	"modavd/internal/emu/bootsetup"
 	"modavd/internal/emu/contract"
 	"modavd/internal/host"
-	"time"
 )
+
+type setupMarker = bootsetup.Marker
+
+const (
+	SetupMarkerGrace  = bootsetup.SetupMarkerGrace
+	SetupMarkerMaxAge = bootsetup.SetupMarkerMaxAge
+)
+
+var setupMarkerWrite = writeFileReplace
+
+func (m *Manager) bootSetupStore() bootsetup.Store {
+	return bootsetup.Store{Root: m.Root, Log: m.Log, WriteAtomic: setupMarkerWrite}
+}
+func (m *Manager) setupMarkerPath(i int) string                { return m.bootSetupStore().Path(i) }
+func (m *Manager) readSetupMarker(i int) (setupMarker, bool)   { return m.bootSetupStore().Read(i) }
+func (m *Manager) writeSetupMarker(i int, s setupMarker) error { return m.bootSetupStore().Write(i, s) }
+func (m *Manager) writeSetupMarkerLocked(i int, s setupMarker) error {
+	return m.bootSetupStore().WriteLocked(i, s)
+}
+func (m *Manager) removeSetupMarker(i int) { m.bootSetupStore().Remove(i) }
+
+func (m *Manager) bootProgressStore() bootprogress.Store {
+	return bootprogress.Store{AvdHome: m.Root.AvdHome()}
+}
+
+func (m *Manager) recordBootSeconds(i int, seconds float64) {
+	if err := m.bootProgressStore().RecordSeconds(i, seconds); err != nil {
+		m.Log.Debugf("实例 %d 记不下这次开机用时: %v", i, err)
+	}
+}
+
+func (m *Manager) publishBootProgress(i int, round, step string, done int) {
+	if err := m.bootProgressStore().Publish(i, round, step, done); err != nil {
+		m.Log.Debugf("实例 %d 记不下开机进度: %v", i, err)
+	}
+}
+
+func (m *Manager) clearBootProgress(i int) {
+	if err := m.bootProgressStore().Clear(i); err != nil {
+		m.Log.Debugf("实例 %d 删不掉开机进度: %v", i, err)
+	}
+}
+
+// startBar is the bar of the start that holds instance i now, per mille (0: none): the execution bridge's task when one
+// runs, else the start's own (only while some start holds the start lock: what a killed start left is not believed).
+func (m *Manager) startBar(i int, startHeld bool) int {
+	if task, ok := m.readBridgeBoot(i); ok {
+		return task.Done
+	}
+	if p, ok := m.bootProgressStore().Read(i); ok && startHeld {
+		return p.Done
+	}
+	return 0
+}
 
 const (
 	readyStepBoot       = contract.ReadyStepBoot
@@ -37,38 +93,6 @@ func (m *Manager) readiness() bootready.Store {
 			return bootready.Marker{Round: mk.Round, AliveMS: mk.AliveMS}, use
 		},
 		ReleaseHeartbeat: m.releaseSetupMarker,
-	}
-}
-
-// needReady starts the record of a take-over that finds it has real work to do (the instance is not initialized, or the
-// host input method is installed or replaced), if it has none yet.
-func (p *progressor) needReady() {
-	if p == nil {
-		return
-	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.ready == nil && p.lazyReady != nil {
-		p.ready, p.lazyReady = p.lazyReady(), nil
-		p.ready.Step(p.lastStep)
-	}
-}
-
-// readySDCard tells the record the setup waits for /sdcard (readyTracker.sdcard).
-func (p *progressor) readySDCard() {
-	if p != nil {
-		p.mu.Lock()
-		defer p.mu.Unlock()
-		p.ready.Sdcard()
-	}
-}
-
-// readyStep tells the record the step the setup is at.
-func (p *progressor) readyStep(step string) {
-	if p != nil {
-		p.mu.Lock()
-		defer p.mu.Unlock()
-		p.ready.Step(step)
 	}
 }
 
