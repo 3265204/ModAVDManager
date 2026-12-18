@@ -2,12 +2,15 @@ package emu
 
 import (
 	"context"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
 	"modavd/internal/adb"
+	"modavd/internal/instsettings"
 )
 
 func TestCaptivePortalHTTPSURLShellQuoting(t *testing.T) {
@@ -74,5 +77,34 @@ func TestSyncCaptivePortalHTTPSURLHonorsCancellation(t *testing.T) {
 	})
 	if got != probeWriteFailed {
 		t.Errorf("expected canceled write, got outcome %v", got)
+	}
+}
+
+func TestCaptivePortalFallbackScope(t *testing.T) {
+	const pinned = "https://probe.example.com/generate_204"
+	for _, tc := range []struct {
+		name, config      string
+		windows, nextPlay bool
+		want              bool
+	}{
+		{"left out on Windows", "", true, true, true},
+		{"auto is the same as left out", "[guest]\ncaptive_portal_https_url = \"auto\"", true, true, true},
+		{"an invalid value counts as auto", "[guest]\ncaptive_portal_https_url = false", true, true, true},
+		{"classic or non-Play image", "", true, false, false},
+		{"not Windows", "", false, true, false},
+		{"pinned", "[guest]\ncaptive_portal_https_url = \"" + pinned + "\"", true, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if tc.config != "" {
+				if err := os.WriteFile(filepath.Join(dir, instsettings.FileName), []byte(tc.config), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			settings, _ := instsettings.Load(dir, nil)
+			if got := captivePortalFallback(tc.windows, tc.nextPlay, settings); got != tc.want {
+				t.Fatalf("got %v, want %v", got, tc.want)
+			}
+		})
 	}
 }
