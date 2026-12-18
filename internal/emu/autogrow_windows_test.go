@@ -16,6 +16,8 @@ import (
 	"modavd/internal/root"
 )
 
+const gb = int64(1) << 30
+
 // diskTestManager is a Manager on a fresh root (opsTestManager: nothing runs, nothing outside the test directory is
 // read) whose host free space is hostFree and whose data disk files take 3 GB each on the host.
 func diskTestManager(t *testing.T, hostFree uint64) *Manager {

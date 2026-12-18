@@ -26,6 +26,10 @@ import (
 	"modavd/internal/testutil"
 )
 
+const e12Invalid = "resize2fs: Invalid argument While checking for on-line resizing support"
+const e12Geometry = "Filesystem features: has_journal resize_inode extent encrypt casefold sparse_super uninit_bg\n" +
+	"Blocks per group: 32768\nReserved GDT blocks: 1022\n"
+
 func e12Fixture(t *testing.T, path, backing string) {
 	t.Helper()
 	back := make([]byte, 4096)

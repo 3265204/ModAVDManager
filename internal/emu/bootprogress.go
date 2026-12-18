@@ -5,9 +5,9 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	"slices"
 	"time"
 
+	"modavd/internal/emu/contract"
 	"modavd/internal/root"
 )
 
@@ -25,11 +25,11 @@ const (
 	// sys.boot_completed of an instance set up before takes 20–35 s on the machines measured).
 	defaultBootEstimate = 30 * time.Second
 	// bootHistoryMax: how many of the last boots the estimate looks at.
-	bootHistoryMax = 5
+	bootHistoryMax = contract.BootHistoryMax
 	// bootEstimateShare: how much of the boot wait's span the bar covers by the time the estimate is used up.
-	bootEstimateShare = 0.85
+	bootEstimateShare = contract.BootEstimateShare
 	// bootOverrunScale: past the estimate, another this many estimates cover 63 % of what is left of the span.
-	bootOverrunScale = 1.0
+	bootOverrunScale = contract.BootOverrunScale
 )
 
 // bootWaitDone is where the bar is (per mille) elapsed into the boot wait of an instance expected to boot in expect:
@@ -45,12 +45,7 @@ func bootWaitDone(elapsed, expect time.Duration) int {
 // estimatedDone is the shared curve of the boot wait and timed reclaim stages.
 // The end of a span is reserved for a real completion, even on a long overrun.
 func estimatedDone(elapsed, expect time.Duration, span int) int {
-	f := max(elapsed.Seconds(), 0) / expect.Seconds()
-	share := bootEstimateShare * f
-	if f > 1 {
-		share = bootEstimateShare + (1-bootEstimateShare)*(1-math.Exp(-(f-1)/bootOverrunScale))
-	}
-	return min(int(float64(span)*share), span-1)
+	return contract.EstimatedDone(elapsed, expect, span)
 }
 
 // bootEstimateOf is the boot time expected from the last boots (seconds, oldest first): their median, or
@@ -60,20 +55,7 @@ func bootEstimateOf(seconds []float64) time.Duration {
 }
 
 func medianEstimate(seconds []float64, fallback time.Duration) time.Duration {
-	s := slices.DeleteFunc(slices.Clone(seconds), func(v float64) bool { return !(v > 0) || math.IsInf(v, 0) })
-	if len(s) == 0 {
-		return fallback
-	}
-	slices.Sort(s)
-	mid := s[len(s)/2]
-	if len(s)%2 == 0 {
-		mid = (s[len(s)/2-1] + s[len(s)/2]) / 2
-	}
-	d := time.Duration(mid * float64(time.Second))
-	if d <= 0 {
-		return fallback
-	}
-	return d
+	return contract.MedianEstimate(seconds, fallback)
 }
 
 // bootHistory is the content of bootHistoryPath: the boot times of the last launches (launch to sys.boot_completed, as

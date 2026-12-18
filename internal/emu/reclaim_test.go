@@ -13,6 +13,7 @@ import (
 
 	"modavd/internal/adb"
 	"modavd/internal/avd"
+	emureclaim "modavd/internal/emu/reclaim"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
@@ -613,43 +614,6 @@ func voldLog(at float64, pid, tid int, msg string) string {
 	return fmt.Sprintf("%10.3f %4d %4d I vold    : %s", at, pid, tid, msg)
 }
 
-func TestTrimLogStateOf(t *testing.T) {
-	parse := func(lines ...string) []voldLine { return parseVoldTrimLog(strings.Join(lines, "\n")) }
-	cases := []struct {
-		name   string
-		lines  []voldLine
-		marker float64
-		want   trimLogState
-		msg    string
-	}{
-		{"trimmed", parse(voldLog(10, 1, 2, "Starting trim of /data"),
-			voldLog(11, 1, 2, "Trimmed 4096 bytes on /data in 1000ms")), 10, trimLogDone, ""},
-		{"zero bytes", parse(voldLog(10, 1, 2, "Starting trim of /data"),
-			voldLog(11, 1, 2, "Trimmed 0 bytes on /data in 0ms")), 10, trimLogDone, ""},
-		{"failed", parse(voldLog(10, 1, 2, "Starting trim of /data"),
-			voldLog(11, 1, 2, "Trim failed on /data: Input/output error")), 10, trimLogFailed, "Trim failed on /data: Input/output error"},
-		{"before the marker", parse(voldLog(5, 1, 2, "Starting trim of /data"),
-			voldLog(6, 1, 2, "Trimmed 4096 bytes on /data in 1000ms")), 10, trimLogPending, ""},
-		{"another mount", parse(voldLog(10, 1, 2, "Starting trim of /data"),
-			voldLog(11, 1, 2, "Trimmed 4096 bytes on /cache in 1000ms")), 10, trimLogPending, ""},
-		{"another thread", parse(voldLog(10, 1, 2, "Starting trim of /data"),
-			voldLog(11, 3, 4, "Trimmed 4096 bytes on /data in 1000ms")), 10, trimLogPending, ""},
-		{"overlapping rounds, the last", parse(voldLog(10, 1, 2, "Starting trim of /data"),
-			voldLog(12, 3, 4, "Starting trim of /data"), voldLog(13, 3, 4, "Trimmed 4096 bytes on /data in 500ms")), 10, trimLogDone, ""},
-		{"maintenance ended without a result", parse(voldLog(10, 1, 2, "Starting trim of /data"),
-			voldLog(11, 1, 2, "idle maintenance completed")), 10, trimLogFailed, "vold 的空闲维护结束了，但没有 /data 的回收结果"},
-		{"maintenance ended before any start", parse(voldLog(10, 1, 2, "idle maintenance completed")), 10, trimLogPending, ""},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			got, msg := trimLogStateOf(c.lines, c.marker)
-			if got != c.want || msg != c.msg {
-				t.Fatalf("= %v %q, want %v %q", got, msg, c.want, c.msg)
-			}
-		})
-	}
-}
-
 // guestAnswers answers the guest commands of the wait through the reclaimGuest hook.
 type guestAnswers struct {
 	cmds []string
@@ -679,9 +643,9 @@ func countPrefix(cmds []string, prefix string) int {
 
 func fastReclaimWait(t *testing.T) {
 	t.Helper()
-	limit, every := reclaimWaitLimit, reclaimWaitEvery
-	reclaimWaitLimit, reclaimWaitEvery = 50*time.Millisecond, time.Millisecond
-	t.Cleanup(func() { reclaimWaitLimit, reclaimWaitEvery = limit, every })
+	limit, every := emureclaim.WaitLimit, emureclaim.WaitEvery
+	emureclaim.WaitLimit, emureclaim.WaitEvery = 50*time.Millisecond, time.Millisecond
+	t.Cleanup(func() { emureclaim.WaitLimit, emureclaim.WaitEvery = limit, every })
 }
 
 // The marker is taken in logcat's own clock: a log line written and read back.
@@ -757,7 +721,7 @@ func TestWaitTrimDoneTimeout(t *testing.T) {
 
 func TestWaitTrimDoneCanceled(t *testing.T) {
 	fastReclaimWait(t)
-	reclaimWaitEvery = 10 * time.Millisecond
+	emureclaim.WaitEvery = 10 * time.Millisecond
 	m := New(managerTestRoot(t, 3), nil)
 	g := &guestAnswers{answer: func(string, int) adb.Result { return adb.Result{Code: 0, Out: "nothing\n"} }}
 	g.install(t)

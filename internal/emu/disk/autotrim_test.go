@@ -1,4 +1,4 @@
-package emu
+package disk
 
 import "testing"
 
@@ -20,8 +20,8 @@ func TestShouldAutoTrim(t *testing.T) {
 		{"clock set back", now + 3600, true},
 	}
 	for _, c := range cases {
-		if got := shouldAutoTrim(c.last, now); got != c.want {
-			t.Errorf("%s: shouldAutoTrim(%d, %d) = %v, want %v", c.name, c.last, now, got, c.want)
+		if got := ShouldAutoTrim(c.last, now); got != c.want {
+			t.Errorf("%s: ShouldAutoTrim(%d, %d) = %v, want %v", c.name, c.last, now, got, c.want)
 		}
 	}
 }

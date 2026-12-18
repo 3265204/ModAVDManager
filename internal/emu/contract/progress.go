@@ -3,6 +3,7 @@ package contract
 import (
 	"fmt"
 	"math"
+	"slices"
 	"time"
 )
 
@@ -16,6 +17,15 @@ const (
 
 	// DefaultBootTimeout is the default maximum wait for Android to finish booting.
 	DefaultBootTimeout = 300 * time.Second
+
+	// BootHistoryMax is how many recent durations boot/reclaim timing medians keep.
+	BootHistoryMax = 5
+
+	// BootEstimateShare is the fraction of a span reached when elapsed equals expect.
+	BootEstimateShare = 0.85
+
+	// BootOverrunScale controls the asymptotic tail past expect.
+	BootOverrunScale = 1.0
 
 	// Boot setup step names shared by bootready, status, afterboot, and overlay.
 	ReadyStepBoot   = "boot"
@@ -129,4 +139,32 @@ func (p Progress) Line() string {
 		return fmt.Sprintf("%s，剩余%s", p.Message, ImportDurationText(p.Remaining))
 	}
 	return p.Message
+}
+
+// EstimatedDone maps elapsed/expect onto [0, span-1], reserving span for real completion.
+func EstimatedDone(elapsed, expect time.Duration, span int) int {
+	f := max(elapsed.Seconds(), 0) / expect.Seconds()
+	share := BootEstimateShare * f
+	if f > 1 {
+		share = BootEstimateShare + (1-BootEstimateShare)*(1-math.Exp(-(f-1)/BootOverrunScale))
+	}
+	return min(int(float64(span)*share), span-1)
+}
+
+// MedianEstimate returns the median positive finite sample in seconds, or fallback when empty.
+func MedianEstimate(seconds []float64, fallback time.Duration) time.Duration {
+	s := slices.DeleteFunc(slices.Clone(seconds), func(v float64) bool { return !(v > 0) || math.IsInf(v, 0) })
+	if len(s) == 0 {
+		return fallback
+	}
+	slices.Sort(s)
+	mid := s[len(s)/2]
+	if len(s)%2 == 0 {
+		mid = (s[len(s)/2-1] + s[len(s)/2]) / 2
+	}
+	d := time.Duration(mid * float64(time.Second))
+	if d <= 0 {
+		return fallback
+	}
+	return d
 }
