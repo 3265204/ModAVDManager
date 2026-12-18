@@ -6,9 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"os"
-	"time"
 
-	"modavd/internal/adb"
 	"modavd/internal/apk"
 	"modavd/internal/emu/guestime"
 	"modavd/internal/root"
@@ -49,23 +47,6 @@ func (m *Manager) hostImeChannel(launched bool, logPath string) (ok bool, why st
 		return false, fmt.Sprintf("内测包 %s 低于 %s", build.VersionText(), hostImeMinBuild.VersionText())
 	}
 	return false, fmt.Sprintf("读不到内测包编号（要 %s 起），模拟器日志里也没有 modavd_ime 通道", hostImeMinBuild.VersionText())
-}
-
-// guestIO is how the IME step reaches the guest: `adb shell <command>` and other adb commands of one instance. The
-// real one goes through Manager; tests use a fake guest.
-type guestIO struct {
-	shell func(command string, timeout time.Duration) adb.Result
-	adb   func(timeout time.Duration, args ...string) adb.Result
-}
-
-func (m *Manager) guestIO(ctx context.Context, i int) guestIO {
-	return guestIO{
-		shell: func(command string, timeout time.Duration) adb.Result { return m.shell(ctx, i, command, timeout) },
-		adb: func(timeout time.Duration, args ...string) adb.Result {
-			return m.ADB.Run(ctx, adb.RunOptions{Serial: m.Root.Ports().Serial(i), Timeout: timeout, Reregister: true},
-				args...)
-		},
-	}
 }
 
 // setupHostIme installs the host IME when missing, upgrades it when older, installs it again when the version is the

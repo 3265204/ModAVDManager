@@ -26,7 +26,6 @@ import (
 	"modavd/internal/emu/runtimeproc"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
-	"modavd/internal/guest"
 	"modavd/internal/host"
 	"modavd/internal/logx"
 	"modavd/internal/regional"
@@ -167,60 +166,6 @@ func (m *Manager) findQemu(i int) (host.Process, bool, error) {
 	}
 	p, ok := procs[i]
 	return p, ok, nil
-}
-
-// bootCompleted: `getprop sys.boot_completed` says 1. reregister=false while the instance is booting (it has not
-// registered with the private server yet, which is normal then).
-func (m *Manager) bootCompleted(ctx context.Context, i int, timeout time.Duration, reregister bool) bool {
-	booted, _ := m.bootProbe(ctx, i, timeout, reregister)
-	return booted
-}
-
-// bootProbe is bootCompleted plus answered: the getprop ran in the guest at all (adb exit 0), so the device was
-// reachable even when it printed nothing.
-func (m *Manager) bootProbe(ctx context.Context, i int, timeout time.Duration, reregister bool) (booted, answered bool) {
-	res := m.ADB.Run(ctx, adb.RunOptions{Serial: m.Root.Ports().Serial(i), Timeout: timeout, Reregister: reregister},
-		"shell", "getprop", "sys.boot_completed")
-	return res.Code == 0 && strings.TrimSpace(res.Out) == "1", res.Code == 0
-}
-
-// ---- guest commands ----------------------------------------------------------------------------------------------
-
-func (m *Manager) shell(ctx context.Context, i int, command string, timeout time.Duration) adb.Result {
-	if timeout == 0 {
-		timeout = 30 * time.Second
-	}
-	return m.ADB.Shell(ctx, m.Root.Ports().Serial(i), command, timeout)
-}
-
-// su runs a guest script as root on userdebug images and on Play images with KernelSU.
-// Avoid adb root, which restarts adbd and drops the scripts' own adb connections.
-func (m *Manager) su(ctx context.Context, i int, script string, timeout time.Duration) adb.Result {
-	if strings.Contains(script, "'") {
-		return adb.Result{Code: -1, Out: "客体脚本里不能有单引号"}
-	}
-	return m.shell(ctx, i, "su 0 sh -c '"+script+"'", timeout)
-}
-
-// push copies a host file into the guest; a failure is logged as a warning.
-func (m *Manager) push(ctx context.Context, i int, local, remote string) bool {
-	res := m.ADB.Run(ctx, adb.RunOptions{Serial: m.Root.Ports().Serial(i), Timeout: 60 * time.Second, Reregister: true},
-		"push", local, remote)
-	if res.Code != 0 {
-		m.Log.Warnf("实例 %d 推送 %s 失败: %s", i, filepath.Base(local), tail(res.Out, 300))
-	}
-	return res.Code == 0
-}
-
-// pushGuestScript writes an embedded guest script to a host temp file and pushes it to /data/local/tmp.
-func (m *Manager) pushGuestScript(ctx context.Context, i int, name string) (string, bool) {
-	local, err := guest.LocalFile(filepath.Join(os.TempDir(), "modavd-guest"), name)
-	if err != nil {
-		m.Log.Warnf("实例 %d 写客体脚本 %s 失败: %v", i, name, err)
-		return "", false
-	}
-	remote := guest.Remote(name)
-	return remote, m.push(ctx, i, local, remote)
 }
 
 // tail keeps the last n bytes of s (on a rune boundary), whitespace-trimmed.
