@@ -38,6 +38,7 @@ import (
 	"time"
 
 	"modavd/internal/adb"
+	emuoverlay "modavd/internal/emu/overlay"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
@@ -287,7 +288,7 @@ func RunBootWatch(args []string, w io.Writer) int {
 	if overlayOnly {
 		// Keep the very same lock, PID + creation time and mark ownership
 		// checks as classic, but never run a guest or host maintenance loop.
-		watch.watchOverlayMarks(ctx, overlayWatchRecoverEvery)
+		watch.watchOverlayMarks(ctx, emuoverlay.WatchRecoverEvery)
 		return 0
 	}
 	// the emulator's re-registration and logcat capture start detached processes through this executable too
@@ -335,7 +336,7 @@ func RunBootWatch(args []string, w io.Writer) int {
 	overlayDone := make(chan struct{})
 	go func() {
 		defer close(overlayDone)
-		watch.watchOverlayMarks(ctx, overlayWatchRecoverEvery)
+		watch.watchOverlayMarks(ctx, emuoverlay.WatchRecoverEvery)
 	}()
 	for !q.Wait(bootWatchInterval) {
 		watch.tick(ctx, time.Now())

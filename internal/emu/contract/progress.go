@@ -3,10 +3,66 @@ package contract
 import (
 	"fmt"
 	"math"
+	"time"
 )
 
-// ImportMaxSeconds keeps displayed/estimated import durations readable and integers small.
-const ImportMaxSeconds = 100 * 3600
+// Shared progress scale and boot-readiness constants across emu and subpackages.
+const (
+	// ImportMaxSeconds keeps displayed/estimated import durations readable and integers small.
+	ImportMaxSeconds = 100 * 3600
+
+	// ProgressTotal is the per-mille scale shared by start, reclaim, bridgeboot, and overlay progress bars.
+	ProgressTotal = 1000
+
+	// DefaultBootTimeout is the default maximum wait for Android to finish booting.
+	DefaultBootTimeout = 300 * time.Second
+
+	// Boot setup step names shared by bootready, status, afterboot, and overlay.
+	ReadyStepBoot   = "boot"
+	ReadyStepTune   = "tune"
+	ReadyStepSDCard = "sdcard"
+)
+
+// ReadyStepText names a setup step in user-facing logs and boot overlay notes.
+func ReadyStepText(step string) string {
+	switch step {
+	case "vulkan_fix":
+		return "客体库补丁"
+	case "ime":
+		return "宿主输入法"
+	case "first_boot":
+		return "首次开机初始化"
+	case ReadyStepSDCard:
+		return "等 /sdcard 可写"
+	case ReadyStepBoot:
+		return "开机收尾"
+	}
+	return "开机后调优"
+}
+
+// BootSetupState summarizes whether an instance's post-boot setup is ready, in progress, or timed out at the cap.
+type BootSetupState struct {
+	Ready      bool
+	Step       string
+	Progress   int
+	Unfinished string
+}
+
+// BridgeBootState tracks a multi-boot execution-bridge startup task so status and the boot overlay stay aligned.
+type BridgeBootState struct {
+	Round      string `json:"round"`
+	Step       string `json:"step"`
+	Done       int    `json:"done"`
+	SetUp      bool   `json:"set_up"`
+	Restarting bool   `json:"restarting"`
+}
+
+// BootProgressSnapshot is the per-mille progress published by a running start for the overlay and status.
+type BootProgressSnapshot struct {
+	Round string
+	Step  string
+	Done  int
+}
 
 // CreateETA lets a card keep counting down between events, including during
 // shutdown and when it attaches to another process halfway through a create.

@@ -15,6 +15,8 @@ import (
 
 	"modavd/internal/adb"
 	"modavd/internal/avd"
+	"modavd/internal/emu/contract"
+	emuoverlay "modavd/internal/emu/overlay"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
@@ -25,7 +27,7 @@ import (
 // Progress values: one scale for the whole call so they only ever grow (MCP requires strictly increasing progress).
 // The boot wait spreads over bootProgressFrom..bootProgressTo by the instance's recent boot times (bootWaitDone).
 const (
-	progressTotal      = 1000
+	progressTotal      = contract.ProgressTotal
 	progressLaunch     = 50
 	bootProgressFrom   = 100
 	bootProgressTo     = 600
@@ -484,7 +486,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	if opt.bridgeBoot != nil {
 		roundID, overlay = opt.bridgeBoot.state.Round, opt.bridgeBoot.overlay
 	} else {
-		defer func() { overlay.release() }()
+		defer func() { overlay.Release() }()
 		// this start's bar, under its round, for the boot screen and status (bootprogress.go); the task publishes its own.
 		// What a start that was killed left is gone before anything of this one is shown.
 		m.clearBootProgress(i)
@@ -1079,7 +1081,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	// the setup is recorded as done: the boot screen gives the windows back within a look; not left to chance when this
 	// start is about to return
 	if opt.bridgeBoot == nil {
-		overlay.confirm(overlayConfirmWait)
+		overlay.Confirm(emuoverlay.ConfirmWait)
 	}
 
 	// the first-boot setup changed mas-avd.json (initialized, launcher, renderer): build the result from disk again.

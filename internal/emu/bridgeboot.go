@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 
+	"modavd/internal/emu/contract"
+	emuoverlay "modavd/internal/emu/overlay"
 	"modavd/internal/errs"
 	"modavd/internal/host"
 	"modavd/internal/root"
@@ -28,15 +30,7 @@ const (
 // The boot task's own stop calls share its context; an independent stop does not.
 type bridgeBootContextKey struct{}
 
-type bridgeBootState struct {
-	Round string `json:"round"`
-	Step  string `json:"step"`
-	Done  int    `json:"done"`
-	// SetUp: the first boot's setup is done; what is left is the bridge's step (and the restarts it takes). From here
-	// on status says starting for the task (the instance must not look online and then start again).
-	SetUp      bool `json:"set_up"`
-	Restarting bool `json:"restarting"`
-}
+type bridgeBootState = contract.BridgeBootState
 
 type bridgeBoot struct {
 	m     *Manager
@@ -204,14 +198,14 @@ func (b *bridgeBoot) finish(res *StartResult, err error) {
 	}
 	b.m.clearBridgeBoot(b.i)
 	defer func() {
-		b.overlay.release()
+		b.overlay.Release()
 		if b.lock != nil {
 			b.lock.Unlock()
 			b.lock = nil
 		}
 	}()
 	if err == nil && res != nil {
-		b.overlay.confirm(overlayConfirmWait)
+		b.overlay.Confirm(emuoverlay.ConfirmWait)
 		if b.forward != nil {
 			b.forward(Progress{Step: "done", Message: fmt.Sprintf("实例 %d 已就绪（共 %.1f 秒）", b.i, res.TotalSeconds), Done: progressTotal, Total: progressTotal})
 		}

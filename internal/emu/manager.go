@@ -21,6 +21,7 @@ import (
 
 	"modavd/internal/adb"
 	"modavd/internal/avd"
+	"modavd/internal/emu/contract"
 	"modavd/internal/emu/precheck"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
@@ -37,7 +38,7 @@ var bootPollInterval = time.Second
 
 // Timeouts, from AUTO-MAS constants.py where they exist there.
 const (
-	DefaultBootTimeout = 300 * time.Second
+	DefaultBootTimeout = contract.DefaultBootTimeout
 	statusAdbTimeout   = 5 * time.Second
 	// how long a start waits for an earlier start / stop of the same instance
 	startLockWait = DefaultBootTimeout + 300*time.Second

@@ -19,7 +19,7 @@ import (
 	"time"
 	"unsafe"
 
-	"modavd/internal/bootscreen"
+	emuoverlay "modavd/internal/emu/overlay"
 	"modavd/internal/host"
 	"modavd/internal/jsonord"
 	"modavd/internal/logx"
@@ -125,9 +125,9 @@ func (f *fakeOverlayWindows) reown(h uintptr, pid uint32) {
 
 func withOverlayOS(t *testing.T, ops overlayWindows) {
 	t.Helper()
-	saved := overlayOS
-	overlayOS = ops
-	t.Cleanup(func() { overlayOS = saved })
+	saved := emuoverlay.OS
+	emuoverlay.OS = ops
+	t.Cleanup(func() { emuoverlay.OS = saved })
 }
 
 // deadProcess is a process that has exited; sleeper one that runs until the test ends.
@@ -302,7 +302,7 @@ func TestRecoverOverlayIsPerRoundAndUnderTheLock(t *testing.T) {
 	if _, ok := m.readOverlayMark(i); !ok {
 		t.Fatal("the mark of round A was deleted by a recovery of round B")
 	}
-	withVar(t, &overlayMarkLockWait, 100*time.Millisecond)
+	withVar(t, &emuoverlay.MarkLockWait, 100*time.Millisecond)
 	l, ok := m.overlayMarkLock(i)
 	if !ok {
 		t.Fatal("cannot take the mark lock")
@@ -331,7 +331,7 @@ func TestRecoverOverlayDoesNotWaitForAHungWindow(t *testing.T) {
 	hang := make(chan struct{})
 	ops.hang[701] = hang
 	withOverlayOS(t, ops)
-	withVar(t, &overlayRecoverBudget, 200*time.Millisecond)
+	withVar(t, &emuoverlay.RecoverBudget, 200*time.Millisecond)
 	putMark(t, m, i, markOf("r", dead, qemu, winsOf(qemu, 701, 702)))
 	begin := time.Now()
 	if m.RecoverOverlay(i) {
@@ -528,7 +528,7 @@ func TestKeeperDropsAHandleThatIsAnotherWindowNow(t *testing.T) {
 // within its limit, the mark keeps the window that did not answer, and the boot watch's recovery gives it back once it
 // answers.
 func TestKeeperDoesNotWaitForAWindowThatDoesNotAnswer(t *testing.T) {
-	withVar(t, &overlayEnableDeadline, 300*time.Millisecond)
+	withVar(t, &emuoverlay.EnableDeadline, 300*time.Millisecond)
 	dead := deadProcess(t) // as the overlay that owns the mark once it is gone
 	f := newKeeperFixture(t, &dead, 341, 342)
 	f.k.Track(f.q, handlesOf(341, 342))
@@ -604,9 +604,9 @@ func TestBootWatchRecoversAnOrphanMark(t *testing.T) {
 	putMark(t, m, i, markOf("r", dead, qemu, winsOf(qemu, 801, 802)))
 	eventually(t, "the watch gives the windows back", 3*time.Second, func() bool { return ops.Enabled(801) && ops.Enabled(802) })
 	t.Logf("the watch gave the windows back %v after the mark was left (look every 100 ms in this test, every %v in the product)",
-		time.Since(killed).Round(10*time.Millisecond), overlayWatchRecoverEvery)
-	if overlayWatchRecoverEvery > time.Second {
-		t.Errorf("the product looks every %v", overlayWatchRecoverEvery)
+		time.Since(killed).Round(10*time.Millisecond), emuoverlay.WatchRecoverEvery)
+	if emuoverlay.WatchRecoverEvery > time.Second {
+		t.Errorf("the product looks every %v", emuoverlay.WatchRecoverEvery)
 	}
 	if _, ok := m.readOverlayMark(i); ok {
 		t.Error("the mark stays")
@@ -675,8 +675,8 @@ func TestGuardGivesTheWindowsBackWhenTheOverlayIsKilled(t *testing.T) {
 	if _, ok := m.readOverlayMark(i); ok {
 		t.Error("the mark stays")
 	}
-	h.release()
-	h.release()
+	h.Release()
+	h.Release()
 
 	// another round's mark is not this start's to recover
 	other, killOther := startSleeper(t)
@@ -689,13 +689,13 @@ func TestGuardGivesTheWindowsBackWhenTheOverlayIsKilled(t *testing.T) {
 	if ops.Enabled(201) {
 		t.Error("a guard of one round gave back the windows of another round")
 	}
-	h2.release()
+	h2.Release()
 
 	// a start that ends before its overlay does leaves the overlay alone
 	live, _ := startSleeper(t)
 	spawnBootOverlay = func(*Manager, int, string) (host.Process, error) { return live, nil }
 	putMark(t, m, i, markOf("R1", live, qemu, winsOf(qemu, 201)))
-	m.startBootOverlay(i, "R1").release()
+	m.startBootOverlay(i, "R1").Release()
 	time.Sleep(700 * time.Millisecond)
 	if ops.Enabled(201) {
 		t.Error("a released guard touched the windows of a live overlay")
@@ -717,14 +717,14 @@ func TestOverlayHandleConfirm(t *testing.T) {
 	// the overlay gives them back after a moment (its mark goes): confirm returns then
 	putMark(t, m, i, markOf("R1", live, qemu, winsOf(qemu, 211)))
 	h := m.startBootOverlay(i, "R1")
-	defer h.release()
+	defer h.Release()
 	time.AfterFunc(150*time.Millisecond, func() { m.removeOverlayMark(i) })
 	begin := time.Now()
-	h.confirm(3 * time.Second)
+	h.Confirm(3 * time.Second)
 	if d := time.Since(begin); d < 100*time.Millisecond || d > time.Second {
 		t.Errorf("confirm waited %v", d)
 	}
-	if h.proc.Alive() == false {
+	if h.Proc().Alive() == false {
 		t.Error("an overlay that gave the windows back was ended")
 	}
 
@@ -732,11 +732,11 @@ func TestOverlayHandleConfirm(t *testing.T) {
 	putMark(t, m, i, markOf("R1", live, qemu, winsOf(qemu, 211)))
 	ops.setEnabled(211, false)
 	begin = time.Now()
-	h.confirm(300 * time.Millisecond)
+	h.Confirm(300 * time.Millisecond)
 	if d := time.Since(begin); d > 3*time.Second {
 		t.Errorf("confirm waited %v", d)
 	}
-	if h.proc.Alive() {
+	if h.Proc().Alive() {
 		t.Error("the overlay that did not give the windows back is still running")
 	}
 	if !ops.Enabled(211) {
@@ -746,7 +746,7 @@ func TestOverlayHandleConfirm(t *testing.T) {
 		t.Error("the mark stays")
 	}
 	// nil handle: nothing
-	(*overlayHandle)(nil).confirm(time.Second)
+	(*overlayHandle)(nil).Confirm(time.Second)
 }
 
 // An overlay that cannot start is a warning and a boot without the cover.
@@ -959,442 +959,6 @@ func TestStartRecordAndMarkerBothFailingStillEndsOnline(t *testing.T) {
 	}
 }
 
-// ---- the decisions ------------------------------------------------------------------------------------------------
-
-func TestOverlayMachineKeepsBridgeRestartCovered(t *testing.T) {
-	start := time.Now()
-	om := newOverlayMachine(start)
-	in := overlayIn{Now: start, QemuFound: true, Tracked: true, Booted: true, WatchAlive: true,
-		Setup: bootSetupState{Ready: true}, BridgeBoot: &bridgeBootState{Step: "bridge", Done: 600}}
-	if out := om.Next(in); out.Release || out.Exit || out.Stage != "bridge" || out.Percent != .6 {
-		t.Fatalf("first guest is ready but update is pending: %+v", out)
-	}
-	in.BridgeBoot = &bridgeBootState{Step: "bridge-restart", Done: 650, Restarting: true}
-	in.QemuFound, in.Booted = false, false
-	in.Now = start.Add(time.Second)
-	om.Next(in)
-	in.Now = in.Now.Add(overlayQemuGrace + overlayNoStartGrace)
-	if out := om.Next(in); out.Release || out.Exit || !out.Restarting || out.Percent != .65 {
-		t.Fatalf("no guest between cold boots: %+v", out)
-	}
-	in.QemuFound, in.Booted = true, true
-	in.Now = in.Now.Add(time.Second)
-	in.BridgeBoot = nil
-	if out := om.Next(in); !out.Release || !out.Done || out.Exit || out.Percent != 1 {
-		t.Fatalf("final boot is finished: %+v", out)
-	}
-}
-
-// During the bridge task's first boot the cover says what the instance does, as without a task (not "finishing" while
-// Android boots), on the task's bar; once that boot is set up it stays up, finishing, until the task ends.
-func TestOverlayMachineBridgeTaskFirstBoot(t *testing.T) {
-	start := time.Now()
-	om := newOverlayMachine(start)
-	in := overlayIn{Now: start, QemuFound: true, Tracked: true, WatchAlive: true}
-	for _, tc := range []struct {
-		name             string
-		answered, booted bool
-		setup            bootSetupState
-		task             bridgeBootState
-		stage            string
-		percent          float64
-		startHeld        bool
-	}{
-		{name: "launch", task: bridgeBootState{Step: "launch", Done: 50}, stage: "launch", percent: .05, startHeld: true},
-		// the task's bar says the boot wait began: Android booting, as on the caller's card (adb has not answered yet)
-		{name: "boot wait", task: bridgeBootState{Step: "boot", Done: 150}, stage: "android", percent: .15, startHeld: true},
-		{name: "android", answered: true, task: bridgeBootState{Step: "boot", Done: 350}, stage: "android", percent: .35, startHeld: true},
-		{name: "booted, no record", answered: true, booted: true, task: bridgeBootState{Step: "boot", Done: 610},
-			stage: readyStepBoot, percent: .61, startHeld: true},
-		{name: "setup step", answered: true, booted: true, setup: bootSetupState{Step: "tune", Progress: 40},
-			task: bridgeBootState{Step: "tune", Done: 620}, stage: "tune", percent: .62, startHeld: true},
-		{name: "set up, the task goes on", answered: true, booted: true, setup: bootSetupState{Ready: true},
-			task: bridgeBootState{Step: readyStepBoot, Done: 700, SetUp: true}, stage: readyStepBoot, percent: .7},
-		{name: "after a restart", answered: true, booted: true, setup: bootSetupState{Step: "ime", Progress: 60},
-			task: bridgeBootState{Step: "tune", Done: 900, SetUp: true, Restarting: true}, stage: "tune", percent: .9},
-	} {
-		in.Now = in.Now.Add(time.Second)
-		in.Answered, in.Booted, in.Setup, in.StartHeld = tc.answered, tc.booted, tc.setup, tc.startHeld
-		task := tc.task
-		in.BridgeBoot = &task
-		out := om.Next(in)
-		if d := out.Percent - tc.percent; out.Exit || out.Release || out.Done || out.Stage != tc.stage || d > 1e-9 || d < -1e-9 {
-			t.Errorf("%s: %+v, want stage %s at %.2f", tc.name, out, tc.stage, tc.percent)
-		}
-	}
-	in.Now = in.Now.Add(time.Second)
-	in.BridgeBoot, in.Setup = nil, bootSetupState{Ready: true}
-	if out := om.Next(in); !out.Release || !out.Done {
-		t.Errorf("the task ended: %+v", out)
-	}
-}
-
-// The caps of a boot without a task hold during a task's first boot (status says online at the setup's 60 s then, and
-// the cover must not stay up over an instance in use), and the overlay's own hard cap too. Once the task speaks for
-// the instance (the first boot set up, the bridge's step, a restart) only the task ends the cover.
-func TestOverlayMachineBridgeTaskFirstBootKeepsTheCaps(t *testing.T) {
-	saved := overlayCapNote
-	overlayCapNote = 3 * time.Second
-	t.Cleanup(func() { overlayCapNote = saved })
-	t0 := time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC)
-	look := func(s float64, setup bootSetupState, booted bool, task bridgeBootState) overlayIn {
-		return overlayIn{Now: t0.Add(time.Duration(s * float64(time.Second))), QemuFound: true, StartHeld: true,
-			WatchAlive: true, Tracked: true, Answered: true, Booted: booted, Setup: setup, BridgeBoot: &task}
-	}
-	capped := bootSetupState{Ready: true, Unfinished: "ime"}
-
-	om := newOverlayMachine(t0)
-	if o := om.Next(look(30, bootSetupState{Step: "ime", Progress: 60}, true, bridgeBootState{Step: "ime", Done: 640})); o.Release {
-		t.Fatalf("before the cap: %+v", o)
-	}
-	if o := om.Next(look(70, capped, true, bridgeBootState{Step: "ime", Done: 640})); o.Exit || !o.Release || o.Note != "ime" {
-		t.Fatalf("the setup's cap in the task's first boot: %+v", o)
-	}
-	if o := om.Next(look(73.1, capped, true, bridgeBootState{Step: readyStepBoot, Done: 640, SetUp: true})); !o.Exit || o.Reason != "cap" {
-		t.Fatalf("after the note: %+v", o)
-	}
-
-	om = newOverlayMachine(t0)
-	hard := overlayHardCap().Seconds() + 1
-	if o := om.Next(look(10, bootSetupState{}, false, bridgeBootState{Step: "boot", Done: 300})); o.Release || o.Stage != "android" {
-		t.Fatalf("Android booting in the task's first boot: %+v", o)
-	}
-	if o := om.Next(look(hard, bootSetupState{}, false, bridgeBootState{Step: "boot", Done: 400})); !o.Release || o.Note != "android" {
-		t.Fatalf("the hard cap in the task's first boot: %+v", o)
-	}
-
-	for _, task := range []bridgeBootState{
-		{Step: readyStepBoot, Done: 640, SetUp: true},
-		{Step: "bridge", Done: 640, SetUp: true},
-		{Step: "ime", Done: 900, SetUp: true, Restarting: true},
-	} {
-		om = newOverlayMachine(t0)
-		if o := om.Next(look(70, capped, true, task)); o.Release || o.Exit || o.Note != "" {
-			t.Errorf("task %+v past the setup's cap: %+v, want the cover held", task, o)
-		}
-		if o := om.Next(look(hard, bootSetupState{}, false, task)); o.Release || o.Exit {
-			t.Errorf("task %+v past the hard cap: %+v, want the cover held", task, o)
-		}
-	}
-}
-
-func TestOverlayMachineLifecycle(t *testing.T) {
-	t0 := time.Date(2026, 11, 27, 22, 0, 0, 0, time.UTC)
-	om := newOverlayMachine(t0)
-	at := func(s float64) time.Time { return t0.Add(time.Duration(s * float64(time.Second))) }
-	in := func(s float64) overlayIn {
-		return overlayIn{Now: at(s), QemuFound: true, StartHeld: true, WatchAlive: true, Tracked: true}
-	}
-	step := func(i overlayIn) overlayOut { return om.Next(i) }
-
-	// Before the setup says how far it is there is no real percentage: the bar is indeterminate. No qemu yet, the qemu,
-	// adb answering, Android booted but no record of the setup yet.
-	o := step(overlayIn{Now: at(0.2), StartHeld: true, WatchAlive: true, Tracked: true})
-	if o.Exit || o.Release || o.Stage != "launch" || o.Percent >= 0 {
-		t.Fatalf("waiting for the qemu: %+v", o)
-	}
-	if o = step(in(1)); o.Exit || o.Stage != "launch" || o.Percent >= 0 {
-		t.Fatalf("qemu up: %+v", o)
-	}
-	a := in(14)
-	a.Answered = true
-	if o = step(a); o.Exit || o.Stage != "android" || o.Percent >= 0 {
-		t.Fatalf("Android booting: %+v", o)
-	}
-	b := in(26)
-	b.Answered, b.Booted, b.Setup = true, true, bootSetupState{Step: readyStepBoot}
-	if o = step(b); o.Exit || o.Release || o.Stage != readyStepBoot || o.Percent >= 0 {
-		t.Fatalf("booted, no setup record yet: %+v", o)
-	}
-	// the setup's own steps: the bar is its percentage, the stage its step
-	last := -1.0
-	for k, s := range []bootSetupState{{Step: "vulkan_fix", Progress: 5}, {Step: "tune", Progress: 40}, {Step: "ime", Progress: 70},
-		{Step: readyStepSDCard, Progress: 95}} {
-		b := in(27 + float64(k))
-		b.Answered, b.Booted, b.Setup = true, true, s
-		o = step(b)
-		if o.Exit || o.Release || o.Stage != s.Step || o.Percent != float64(s.Progress)/100 || o.Percent < last {
-			t.Fatalf("setup step %s: %+v (last %.2f)", s.Step, o, last)
-		}
-		last = o.Percent
-	}
-	b = in(32)
-	b.Answered, b.Booted, b.Setup = true, true, bootSetupState{Ready: true}
-	if o = step(b); o.Exit || !o.Release || !o.Done || o.Percent != 1 || o.Stage != "ready" {
-		t.Fatalf("ready: %+v (the windows come back at once, the eruption is shown)", o)
-	}
-	// the picture goes on for overlayDoneShow, whatever the setup says now (done stays done), then the cover goes
-	b2 := in(33)
-	b2.Answered, b2.Booted = true, true
-	if o = step(b2); o.Exit || !o.Release || !o.Done {
-		t.Fatalf("during the eruption: %+v", o)
-	}
-	if o = step(in(32 + overlayDoneShow.Seconds() - 0.05)); o.Exit || !o.Done {
-		t.Fatalf("a moment before the end of the show: %+v", o)
-	}
-	if o = step(in(32 + overlayDoneShow.Seconds() + 0.05)); !o.Exit || o.Reason != "ready" || !o.Release {
-		t.Fatalf("after the show: %+v", o)
-	}
-}
-
-// ModAVD/ModAVD#383: with the bar of its start published, the cover shows that bar from the launch on (no indeterminate
-// stretch while the emulator starts, Android boots or the setup has not said anything yet), the stage still names what
-// is being done, the bar never reads 100 % before the instance is ready, and the caps and the end are as before.
-func TestOverlayMachineShowsTheStartBar(t *testing.T) {
-	t0 := time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC)
-	om := newOverlayMachine(t0)
-	at := func(s float64) time.Time { return t0.Add(time.Duration(s * float64(time.Second))) }
-	look := func(s float64, bar int, f func(*overlayIn)) overlayOut {
-		in := overlayIn{Now: at(s), QemuFound: true, StartHeld: true, WatchAlive: true, Tracked: true, Progress: bar}
-		if f != nil {
-			f(&in)
-		}
-		return om.Next(in)
-	}
-	last := -1.0
-	for _, c := range []struct {
-		s     float64
-		bar   int
-		stage string
-		f     func(*overlayIn)
-	}{
-		{0.5, progressLaunch, "launch", func(in *overlayIn) { in.QemuFound = false }},
-		{1, progressLaunch, "launch", func(in *overlayIn) { in.ProgressStep = "launch" }},
-		// the start waits for Android: the cover says so with the caller's card, before adb answers its own look
-		{3, 180, "android", func(in *overlayIn) { in.ProgressStep = readyStepBoot }},
-		{12, 420, "android", func(in *overlayIn) { in.Answered, in.ProgressStep = true, readyStepBoot }},
-		{24, progressBooted, readyStepBoot, func(in *overlayIn) {
-			in.Answered, in.Booted, in.Setup = true, true, bootSetupState{Step: readyStepBoot}
-		}},
-		// the setup's own percentage (40) is not what the cover shows: the start's bar is
-		{25, progressTune, "tune", func(in *overlayIn) {
-			in.Answered, in.Booted, in.Setup = true, true, bootSetupState{Step: "tune", Progress: 40}
-		}},
-		{26, progressTotal, readyStepSDCard, func(in *overlayIn) { // a bar at the total before ready reads below it
-			in.Answered, in.Booted, in.Setup = true, true, bootSetupState{Step: readyStepSDCard, Progress: 95}
-		}},
-	} {
-		o := look(c.s, c.bar, c.f)
-		want := float64(min(c.bar, progressTotal-1)) / progressTotal
-		if o.Exit || o.Release || o.Stage != c.stage || o.Percent != want || o.Percent < last || o.Percent >= 1 {
-			t.Fatalf("at %.1f s (bar %d): %+v, want stage %s at %.3f", c.s, c.bar, o, c.stage, want)
-		}
-		last = o.Percent
-	}
-	o := look(27, progressTotal-1, func(in *overlayIn) { in.Answered, in.Booted, in.Setup = true, true, bootSetupState{Ready: true} })
-	if !o.Release || !o.Done || o.Percent != 1 || o.Stage != "ready" {
-		t.Fatalf("ready: %+v", o)
-	}
-
-	// the cap still gives the windows back, whatever the bar says
-	om = newOverlayMachine(t0)
-	withVar(t, &overlayHardCap, func() time.Duration { return 10 * time.Second })
-	if o := look(11, 400, func(in *overlayIn) { in.Answered = true }); !o.Release || o.Percent != 1 || o.Note == "" {
-		t.Fatalf("past the cap: %+v", o)
-	}
-	if startBarFraction(-5) != 0 || startBarFraction(progressTotal+1) >= 1 {
-		t.Error("startBarFraction out of range")
-	}
-}
-
-// The show of the eruption is as long as the artwork's eruption and its fade.
-func TestOverlayDoneShowCoversTheEruption(t *testing.T) {
-	if overlayDoneShow < bootscreen.EruptionLength() || overlayDoneShow > bootscreen.EruptionLength()+time.Second {
-		t.Errorf("overlayDoneShow %v, the eruption is %v", overlayDoneShow, bootscreen.EruptionLength())
-	}
-	// the qemu going away while it is shown ends it all the same
-	t0 := time.Date(2026, 11, 27, 22, 0, 0, 0, time.UTC)
-	om := newOverlayMachine(t0)
-	look := func(s float64, found bool) overlayOut {
-		return om.Next(overlayIn{Now: t0.Add(time.Duration(s * float64(time.Second))), QemuFound: found, StartHeld: true, WatchAlive: true,
-			Tracked: true, Answered: true, Booted: true, Setup: bootSetupState{Ready: true}})
-	}
-	if o := look(10, true); !o.Done || o.Exit {
-		t.Fatalf("ready: %+v", o)
-	}
-	look(10.5, false)
-	if o := look(12.6, false); !o.Exit || o.Reason != "qemu-gone" {
-		t.Errorf("the qemu went while the eruption was shown: %+v", o)
-	}
-}
-
-// "start" returns right after it let the windows go: from the moment the instance is ready the process that started the
-// overlay and the start lock say nothing about the picture, which is played to its end. Only its own length (capped) and
-// the qemu going away end it.
-func TestOverlayMachineDonePhaseIgnoresTheStarterAndTheStartLock(t *testing.T) {
-	t0 := time.Date(2026, 11, 27, 22, 0, 0, 0, time.UTC)
-	at := func(s float64) time.Time { return t0.Add(time.Duration(s * float64(time.Second))) }
-	ready := func(s float64) overlayIn {
-		return overlayIn{Now: at(s), QemuFound: true, StartHeld: true, WatchAlive: true, Tracked: true, Answered: true, Booted: true,
-			Setup: bootSetupState{Ready: true}}
-	}
-	// the starter and the lock gone: the same look as after "start" has returned
-	gone := func(i overlayIn) overlayIn { i.WatchAlive, i.StartHeld = false, false; return i }
-	show := overlayDoneShow.Seconds()
-
-	t.Run("the starter is gone while the picture plays: it plays to its end", func(t *testing.T) {
-		om := newOverlayMachine(t0)
-		if o := om.Next(ready(10)); !o.Done || o.Exit {
-			t.Fatalf("ready: %+v", o)
-		}
-		// 0.22 s after the release (the first run's "watch-gone"), then well past the 1.5 s of the start lock
-		for _, s := range []float64{10.22, 10.98, 11.6, 12.0, 10 + show - 0.05} {
-			if o := om.Next(gone(ready(s))); o.Exit || !o.Done || !o.Release || o.Stage != "ready" {
-				t.Fatalf("at %.2f s: the picture was cut: %+v", s, o)
-			}
-		}
-		if o := om.Next(gone(ready(10 + show + 0.05))); !o.Exit || o.Reason != "ready" {
-			t.Errorf("after the show: %+v", o)
-		}
-	})
-	t.Run("before ready the starter gone ends it at once, the lock gone after 1.5 s", func(t *testing.T) {
-		om := newOverlayMachine(t0)
-		x := overlayIn{Now: at(5), QemuFound: true, StartHeld: true, WatchAlive: false, Tracked: true}
-		if o := om.Next(x); !o.Exit || o.Reason != "watch-gone" {
-			t.Errorf("starter gone, not ready: %+v", o)
-		}
-		om = newOverlayMachine(t0)
-		a := overlayIn{Now: at(5), QemuFound: true, WatchAlive: true, Tracked: true}
-		b := a
-		b.Now = at(6.6)
-		if o := om.Next(a); o.Exit {
-			t.Fatalf("too early: %+v", o)
-		}
-		if o := om.Next(b); !o.Exit || o.Reason != "start-gone" {
-			t.Errorf("lock gone, not ready: %+v", o)
-		}
-	})
-	t.Run("the qemu going away in the done phase ends it, starter or not", func(t *testing.T) {
-		om := newOverlayMachine(t0)
-		om.Next(ready(10))
-		lost := func(s float64) overlayIn { i := gone(ready(s)); i.QemuFound = false; return i }
-		if o := om.Next(lost(10.2)); o.Exit {
-			t.Fatalf("one missed scan: %+v", o)
-		}
-		if o := om.Next(lost(10.2 + overlayQemuGrace.Seconds() + 0.05)); !o.Exit || o.Reason != "qemu-gone" {
-			t.Errorf("qemu gone: %+v", o)
-		}
-	})
-	t.Run("the picture is up at most overlayDoneCap whatever the show length", func(t *testing.T) {
-		saved := overlayDoneShow
-		overlayDoneShow = time.Hour
-		t.Cleanup(func() { overlayDoneShow = saved })
-		om := newOverlayMachine(t0)
-		om.Next(ready(10))
-		c := overlayDoneCap.Seconds()
-		if o := om.Next(gone(ready(10 + c - 0.05))); o.Exit {
-			t.Fatalf("before the cap: %+v", o)
-		}
-		if o := om.Next(gone(ready(10 + c + 0.05))); !o.Exit || o.Reason != "done-cap" || !o.Release {
-			t.Errorf("at the cap: %+v", o)
-		}
-	})
-}
-func TestOverlayMachineEndsWhenThereIsNothingToCover(t *testing.T) {
-	t0 := time.Date(2026, 11, 27, 22, 0, 0, 0, time.UTC)
-	at := func(s float64) time.Time { return t0.Add(time.Duration(s * float64(time.Second))) }
-	base := func(s float64) overlayIn {
-		return overlayIn{Now: at(s), QemuFound: true, StartHeld: true, WatchAlive: true, Tracked: true}
-	}
-	for _, c := range []struct {
-		name   string
-		run    func(om *overlayMachine) (overlayOut, overlayOut) // the look before the end, and the one that ends it
-		reason string
-	}{
-		{"the starting process is gone: at once", func(om *overlayMachine) (overlayOut, overlayOut) {
-			x := base(5)
-			x.WatchAlive = false
-			return om.Next(base(4)), om.Next(x)
-		}, "watch-gone"},
-		{"no start holds the lock for 1.5 s", func(om *overlayMachine) (overlayOut, overlayOut) {
-			x, y := base(5), base(6.4)
-			x.StartHeld, y.StartHeld = false, false
-			om.Next(base(4))
-			om.Next(x)
-			// the lock comes back for a moment: the count starts over
-			back := base(5.5)
-			back.StartHeld = true
-			om.Next(back)
-			z := base(5.9)
-			z.StartHeld = false
-			om.Next(z)
-			return om.Next(y), om.Next(func() overlayIn { w := base(7.5); w.StartHeld = false; return w }())
-		}, "start-gone"},
-		{"the qemu is gone for 2 s", func(om *overlayMachine) (overlayOut, overlayOut) {
-			om.Next(base(4))
-			x, y := base(5), base(6.5)
-			x.QemuFound, y.QemuFound = false, false
-			om.Next(x)
-			return om.Next(y), om.Next(func() overlayIn { w := base(7.1); w.QemuFound = false; return w }())
-		}, "qemu-gone"},
-		{"the qemu never comes", func(om *overlayMachine) (overlayOut, overlayOut) {
-			x, y := base(29), base(30.5)
-			x.QemuFound, y.QemuFound = false, false
-			return om.Next(x), om.Next(y)
-		}, "qemu-never"},
-	} {
-		om := newOverlayMachine(t0)
-		before, end := c.run(om)
-		if before.Exit {
-			t.Errorf("%s: ended too early: %+v", c.name, before)
-		}
-		if !end.Exit || end.Reason != c.reason {
-			t.Errorf("%s: %+v, want exit %s", c.name, end, c.reason)
-		}
-	}
-	// a qemu that was missed once is not the end
-	om := newOverlayMachine(t0)
-	om.Next(base(1))
-	miss := base(2)
-	miss.QemuFound = false
-	om.Next(miss)
-	if o := om.Next(base(2.5)); o.Exit {
-		t.Errorf("one missed scan ended the overlay: %+v", o)
-	}
-	if o := om.Next(func() overlayIn { w := base(5); w.QemuFound = false; return w }()); o.Exit {
-		t.Errorf("the miss count did not start over: %+v", o)
-	}
-}
-
-// The cap: the windows come back at once, the cover stays with a line naming the step, and goes after overlayCapNote.
-func TestOverlayMachineCap(t *testing.T) {
-	saved := overlayCapNote
-	overlayCapNote = 3 * time.Second
-	t.Cleanup(func() { overlayCapNote = saved })
-	t0 := time.Date(2026, 11, 27, 22, 0, 0, 0, time.UTC)
-	om := newOverlayMachine(t0)
-	in := func(s float64) overlayIn {
-		return overlayIn{Now: t0.Add(time.Duration(s * float64(time.Second))), QemuFound: true, StartHeld: true, WatchAlive: true, Tracked: true,
-			Answered: true, Booted: true, Setup: bootSetupState{Ready: true, Unfinished: "ime"}}
-	}
-	o := om.Next(in(70))
-	if o.Exit || !o.Release || o.Note != "ime" || o.Percent != 1 {
-		t.Fatalf("at the cap: %+v", o)
-	}
-	later := in(71)
-	later.Setup = bootSetupState{Ready: true} // the setup finished meanwhile: the note stays its time all the same
-	if o = om.Next(later); o.Exit || !o.Release || o.Note != "ime" {
-		t.Fatalf("during the note: %+v", o)
-	}
-	if o = om.Next(in(73.1)); !o.Exit || o.Reason != "cap" || !o.Release {
-		t.Fatalf("after the note: %+v", o)
-	}
-}
-
-func TestOverlayTextsAreTranslatedAndNameTheStep(t *testing.T) {
-	seen := map[string]bool{}
-	for _, stage := range []string{"launch", "android", "vulkan_fix", "tune", "ime", "first_boot", readyStepSDCard, readyStepBoot} {
-		s := overlayTitle(stage)
-		if s == "" || seen[s] {
-			t.Errorf("stage %s: title %q (empty or the same as another)", stage, s)
-		}
-		seen[s] = true
-	}
-	if n := overlayNote("ime"); !strings.Contains(n, "宿主输入法") {
-		t.Errorf("note %q does not name the step", n)
-	}
-}
-
 // ---- the overlay process itself, on windows of a stand-in emulator ------------------------------------------------
 
 const testRound = "round-test"
@@ -1463,15 +1027,15 @@ func newOverlayFixture(t *testing.T) *overlayFixture {
 func (f *overlayFixture) newRun() *overlayRun {
 	me, _ := host.FindProcess(uint32(os.Getpid()))
 	run := newOverlayRun(f.m, f.i, logx.Nop(), me, testRound)
-	run.bootID = func(context.Context) string { return "" }
-	run.workAreas = func() []win.Rect { return nil } // the stand-in's windows are off every display on purpose
-	run.find = func() (host.Process, bool, error) { return f.q, true, nil }
-	run.probe = func(context.Context) (bool, bool) { b := f.boot.Load(); return b[0], b[1] }
+	run.BootID = func(context.Context) string { return "" }
+	run.WorkAreas = func() []win.Rect { return nil } // the stand-in's windows are off every display on purpose
+	run.Find = func() (host.Process, bool, error) { return f.q, true, nil }
+	run.Probe = func(context.Context) (bool, bool) { b := f.boot.Load(); return b[0], b[1] }
 	return run
 }
 
 func (f *overlayFixture) start() {
-	go func() { f.code <- f.run.run(); f.ended.Store(true) }()
+	go func() { f.code <- f.run.Run(); f.ended.Store(true) }()
 }
 
 func (f *overlayFixture) waitFor(what string, d time.Duration, ok func() bool) {
@@ -1616,13 +1180,13 @@ func TestOverlayRunHoldsItsPlaceBetweenBridgeBoots(t *testing.T) {
 	var onDesktop atomic.Bool
 	onDesktop.Store(true)
 	// Stand-in windows are off-screen and the test does not change the real desktop or foreground.
-	f.run.desktopForeground = func(syscall.GUID) uintptr {
+	f.run.DesktopForeground = func(syscall.GUID) uintptr {
 		if onDesktop.Load() {
 			return f.emu.Main
 		}
 		return 0
 	}
-	f.run.stillForeground = func(hwnd uintptr) bool { return hwnd == f.emu.Main && onDesktop.Load() }
+	f.run.StillForeground = func(hwnd uintptr) bool { return hwnd == f.emu.Main && onDesktop.Load() }
 	lock, free, err := host.TryLock(f.m.lockPath(f.i, bridgeTaskLock))
 	if err != nil || !free {
 		t.Fatalf("startup task lock: %v %v", free, err)
@@ -1638,7 +1202,7 @@ func TestOverlayRunHoldsItsPlaceBetweenBridgeBoots(t *testing.T) {
 		}
 		return nil
 	})
-	f.run.find = func() (host.Process, bool, error) {
+	f.run.Find = func() (host.Process, bool, error) {
 		if q := current.Load(); q != nil {
 			return *q, true, nil
 		}
@@ -1674,7 +1238,7 @@ func TestOverlayRunHoldsItsPlaceBetweenBridgeBoots(t *testing.T) {
 	if !ok {
 		t.Fatal("replacement process not found")
 	}
-	me := f.run.watch
+	me := f.run.Watch
 	f.m.writeWatchInfo(f.i, watchInfo{QemuPID: q.PID, QemuCreated: q.Created, WatchPID: me.PID, WatchCreated: me.Created})
 	current.Store(&q)
 	f.waitFor("replacement window positioned and disabled", 5*time.Second, func() bool {
@@ -1754,7 +1318,7 @@ func TestOverlayRunEndsWhenItsStarterIsGone(t *testing.T) {
 	unlock := lockStart(t, f.m, f.i)
 	defer unlock()
 	starter, kill := startSleeper(t)
-	f.run.watch = starter
+	f.run.Watch = starter
 	f.start()
 	f.waitFor("the windows disabled", 10*time.Second, func() bool { a, b := f.windowsEnabled(); return !a && !b })
 	gone := time.Now()
@@ -1771,9 +1335,9 @@ func TestOverlayRunEndsWhenItsStarterIsGone(t *testing.T) {
 // The cap: the windows come back as soon as the setup is past its deadline, the cover goes on for the note, then ends.
 func TestOverlayRunCapPutsTheWindowsBackAndKeepsANote(t *testing.T) {
 	f := newOverlayFixture(t)
-	saved := overlayCapNote
-	overlayCapNote = 800 * time.Millisecond
-	t.Cleanup(func() { overlayCapNote = saved })
+	saved := emuoverlay.CapNote
+	emuoverlay.CapNote = 800 * time.Millisecond
+	t.Cleanup(func() { emuoverlay.CapNote = saved })
 	unlock := lockStart(t, f.m, f.i)
 	defer unlock()
 	f.boot.Store(&[2]bool{true, true})
@@ -1847,7 +1411,7 @@ func TestOverlayRunEndAskedForBeforeTheLoopBegins(t *testing.T) {
 	f := newOverlayFixture(t)
 	unlock := lockStart(t, f.m, f.i)
 	defer unlock()
-	f.run.quitReq.Store(true)
+	f.run.QuitReq.Store(true)
 	f.start()
 	if c := f.wait("end", 5*time.Second); c != 0 {
 		t.Errorf("exit code %d", c)
@@ -1864,7 +1428,7 @@ func TestOverlayRunEndAskedForBeforeTheLoopBegins(t *testing.T) {
 // when the start is gone (the windows are back within the start-lock grace plus a look).
 func TestOverlayRunDoesNotWaitForADBToEnd(t *testing.T) {
 	f := newOverlayFixture(t)
-	f.run.probe = func(context.Context) (bool, bool) { time.Sleep(8 * time.Second); return false, false }
+	f.run.Probe = func(context.Context) (bool, bool) { time.Sleep(8 * time.Second); return false, false }
 	unlock := lockStart(t, f.m, f.i)
 	f.start()
 	f.waitFor("the windows disabled", 10*time.Second, func() bool { a, b := f.windowsEnabled(); return !a && !b })
@@ -1976,12 +1540,12 @@ func TestKeeperNeedsWholeIdentities(t *testing.T) {
 // goes on, nothing of the new qemu is disabled before the boot watch of the new qemu is there, and the new qemu has the whole
 // wait (the time already spent on the first one does not count), also after the first one was given up on.
 func TestKeeperWaitsForTheBootWatchOfTheNewQemu(t *testing.T) {
-	withVar(t, &overlayGuardianWait, 800*time.Millisecond)
+	withVar(t, &emuoverlay.GuardianWait, 800*time.Millisecond)
 	f := newKeeperFixture(t, nil, 421, 422)
 	q2, _ := startSleeper(t)
 	f.ops.reown(422, q2.PID)
 	var up2 atomic.Bool
-	f.k.guardian = func(q host.Process) bool {
+	f.k.Guardian = func(q host.Process) bool {
 		if q.PID == f.q.PID {
 			return true
 		}
@@ -2004,7 +1568,7 @@ func TestKeeperWaitsForTheBootWatchOfTheNewQemu(t *testing.T) {
 	g := newKeeperFixture(t, nil, 423, 424)
 	r2, _ := startSleeper(t)
 	g.ops.reown(424, r2.PID)
-	g.k.guardian = func(q host.Process) bool { return q.PID == r2.PID }
+	g.k.Guardian = func(q host.Process) bool { return q.PID == r2.PID }
 	g.k.Track(g.q, handlesOf(423))
 	g.k.Decide()
 	time.Sleep(1500 * time.Millisecond)
@@ -2124,10 +1688,10 @@ func TestSetEnabledCheckedLooksRightBeforeTheCall(t *testing.T) {
 // Nothing is disabled before the boot watch of this qemu is running; after overlayGuardianWait without it the keeper gives
 // up for this run.
 func TestKeeperWaitsForTheBootWatch(t *testing.T) {
-	withVar(t, &overlayGuardianWait, 700*time.Millisecond)
+	withVar(t, &emuoverlay.GuardianWait, 700*time.Millisecond)
 	f := newKeeperFixture(t, nil, 401)
 	var up atomic.Bool
-	f.k.guardian = func(host.Process) bool { return up.Load() }
+	f.k.Guardian = func(host.Process) bool { return up.Load() }
 	f.k.Track(f.q, handlesOf(401))
 	f.k.Decide()
 	time.Sleep(450 * time.Millisecond)
@@ -2140,7 +1704,7 @@ func TestKeeperWaitsForTheBootWatch(t *testing.T) {
 	// never there: given up, and not disabled later either
 	g := newKeeperFixture(t, nil, 402)
 	var up2 atomic.Bool
-	g.k.guardian = func(host.Process) bool { return up2.Load() }
+	g.k.Guardian = func(host.Process) bool { return up2.Load() }
 	g.k.Track(g.q, handlesOf(402))
 	g.k.Decide()
 	time.Sleep(1700 * time.Millisecond)
@@ -2248,46 +1812,6 @@ func TestRecoverOverlayDoesNotRewriteOrRepeatWhenNothingChanged(t *testing.T) {
 	}
 }
 
-// Machine: a round that is not seen tracked is not decided about (nothing disabled) and ends; one that is tracked goes on.
-// And the cap from the overlay's own start does not wait for adb.
-func TestOverlayMachineTrackingAndHardCap(t *testing.T) {
-	t0 := time.Date(2026, 11, 28, 2, 0, 0, 0, time.UTC)
-	at := func(s float64) time.Time { return t0.Add(time.Duration(s * float64(time.Second))) }
-	om := newOverlayMachine(t0)
-	in := overlayIn{Now: at(0.5), QemuFound: true, StartHeld: true, WatchAlive: true}
-	if o := om.Next(in); o.Exit || o.Decided {
-		t.Fatalf("not tracked yet: %+v (nothing is decided before the round is seen)", o)
-	}
-	in.Now = at(2.1)
-	if o := om.Next(in); !o.Exit || o.Reason != "untracked" || o.Decided || o.Release {
-		t.Fatalf("never tracked: %+v", o)
-	}
-	om = newOverlayMachine(t0)
-	in.Now, in.Tracked = at(0.5), true
-	if o := om.Next(in); o.Exit || !o.Decided {
-		t.Fatalf("tracked: %+v", o)
-	}
-	in.Now, in.Tracked = at(5), false // the marker goes (the setup is over): it was seen, that is enough
-	if o := om.Next(in); o.Exit || !o.Decided {
-		t.Fatalf("tracked once: %+v", o)
-	}
-	// adb never says Android booted: the cap from the start of the overlay puts the windows back, naming the stage
-	withVar(t, &overlayHardCap, func() time.Duration { return 90 * time.Second })
-	in.Now = at(89)
-	if o := om.Next(in); o.Release {
-		t.Fatalf("before the hard cap: %+v", o)
-	}
-	in.Now = at(91)
-	o := om.Next(in)
-	if !o.Release || o.Exit || o.Note == "" || o.Percent != 1 {
-		t.Fatalf("at the hard cap with adb silent: %+v", o)
-	}
-	in.Now = at(91 + overlayCapNote.Seconds() + 0.1)
-	if o = om.Next(in); !o.Exit || o.Reason != "cap" || !o.Release {
-		t.Fatalf("after the note: %+v", o)
-	}
-}
-
 // A start that cannot publish its round (the marker cannot be written) starts no boot screen.
 func TestStartWithoutAPublishedRoundHasNoOverlay(t *testing.T) {
 	setCap(t, time.Hour)
@@ -2365,7 +1889,7 @@ func TestOverlayPreview(t *testing.T) {
 			unlock := lockStart(t, f.m, f.i)
 			f.emu.Move(wintest.X, wintest.Y, size[0]+16, size[1]+39)
 			out := sh.out
-			f.run.fixed.Store(&out)
+			f.run.Fixed.Store(&out)
 			f.start()
 			f.waitFor("covered", 10*time.Second, func() bool { return f.covered() })
 			time.Sleep(700 * time.Millisecond)
@@ -2382,7 +1906,7 @@ func TestOverlayPreview(t *testing.T) {
 			if err := os.WriteFile(name, b.Bytes(), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			f.run.fixed.Store(&overlayOut{Exit: true, Reason: "test", Release: true})
+			f.run.Fixed.Store(&overlayOut{Exit: true, Reason: "test", Release: true})
 			unlock()
 			if c := f.wait("end", 8*time.Second); c != 0 {
 				t.Errorf("exit code %d", c)

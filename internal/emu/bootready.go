@@ -51,6 +51,7 @@ import (
 	"sync"
 	"time"
 
+	"modavd/internal/emu/contract"
 	"modavd/internal/host"
 	"modavd/internal/root"
 )
@@ -67,9 +68,9 @@ var readyClockMS = host.MonotonicMS
 // steps counts what is done, up to readyAfterBootMax; the wait for /sdcard is the rest. After the steps with a name
 // of their own the step goes back to "tune", the general setup.
 const (
-	readyStepBoot   = "boot"
-	readyStepTune   = "tune"
-	readyStepSDCard = "sdcard"
+	readyStepBoot   = contract.ReadyStepBoot
+	readyStepTune   = contract.ReadyStepTune
+	readyStepSDCard = contract.ReadyStepSDCard
 
 	readyAfterBootMax = 90
 	readySDCardFrom   = 95
@@ -137,12 +138,7 @@ func (m *Manager) removeReady(i int) {
 
 // bootSetupState is what the readers make of the record: ready (online may be reported), and while not, the step and
 // percentage; Unfinished is the step still running when ready only because the cap passed.
-type bootSetupState struct {
-	Ready      bool
-	Step       string
-	Progress   int
-	Unfinished string
-}
+type bootSetupState = contract.BootSetupState
 
 // bootSetupOf is the state of the setup of the boot of qemu q of instance i, at now. startHeld: some modavd process
 // holds the instance's start lock right now (a start is running). guestBootID reads the guest's boot_id; it is called
@@ -347,21 +343,7 @@ func (t *readyTracker) close() {
 }
 
 // readyStepText is a step as the log line of the cap names it.
-func readyStepText(step string) string {
-	switch step {
-	case "vulkan_fix":
-		return "客体库补丁"
-	case "ime":
-		return "宿主输入法"
-	case "first_boot":
-		return "首次开机初始化"
-	case readyStepSDCard:
-		return "等 /sdcard 可写"
-	case readyStepBoot:
-		return "开机收尾"
-	}
-	return "开机后调优"
-}
+func readyStepText(step string) string { return contract.ReadyStepText(step) }
 
 // needReady starts the record of a take-over that finds it has real work to do (the instance is not initialized, or the
 // host input method is installed or replaced), if it has none yet.

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"modavd/internal/avd"
+	emuoverlay "modavd/internal/emu/overlay"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
@@ -93,13 +94,13 @@ func TestOverlayRunCoversTheWindowProgramOfTheNewEngine(t *testing.T) {
 func TestOverlayRunWaitsForTheWindowProgramWindow(t *testing.T) {
 	f, _, wp := nextOverlayFixture(t)
 	var there atomic.Bool
-	withVar(t, &windowProgramWindows, func(pid uint32) ([]uintptr, error) {
+	withVar(t, &emuoverlay.WindowProgramWindows, func(pid uint32) ([]uintptr, error) {
 		if !there.Load() {
 			return nil, nil
 		}
 		return win.WindowProgramWindows(pid)
 	})
-	withVar(t, &overlayWindowWait, 5*time.Second)
+	withVar(t, &emuoverlay.WindowWait, 5*time.Second)
 	unlock := lockStart(t, f.m, f.i)
 	f.start()
 	time.Sleep(700 * time.Millisecond)
@@ -127,10 +128,10 @@ func TestOverlayRunWaitsForTheWindowProgramWindow(t *testing.T) {
 // held, the window untouched, no mark written).
 func TestOverlayRunWithoutAWindowGoesOnWithoutTheCover(t *testing.T) {
 	f, _, wp := nextOverlayFixture(t)
-	withVar(t, &windowProgramWindows, func(uint32) ([]uintptr, error) { return nil, nil })
-	withVar(t, &overlayWindowWait, 1500*time.Millisecond)
+	withVar(t, &emuoverlay.WindowProgramWindows, func(uint32) ([]uintptr, error) { return nil, nil })
+	withVar(t, &emuoverlay.WindowWait, 1500*time.Millisecond)
 	logs := &logx.Collector{}
-	f.run.log = logx.New(logs.Sink())
+	f.run.Log = logx.New(logs.Sink())
 	unlock := lockStart(t, f.m, f.i)
 	defer unlock()
 	f.start()
@@ -295,7 +296,7 @@ func TestStartNextWindowedColdBootOnlyWatchesOverlay(t *testing.T) {
 	}
 	// A full watch would probe this completed boot on its next tick.
 	m.writeBootRecord(i, bootRecord{QemuPID: q.PID, QemuCreated: q.Created, BootID: testBootA})
-	withVar(t, &overlayWatchRecoverEvery, 50*time.Millisecond)
+	withVar(t, &emuoverlay.WatchRecoverEvery, 50*time.Millisecond)
 	withVar(t, &bootWatchInterval, 5*time.Millisecond)
 	withVar(t, &win.OrphanHelper, "")
 	var probes atomic.Int32
