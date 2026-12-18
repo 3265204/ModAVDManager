@@ -1,4 +1,4 @@
-package emu
+package diag
 
 import (
 	"bytes"
@@ -21,16 +21,17 @@ import (
 // LogcatCaptureArg is routed by the root's console executable before normal command parsing.
 const LogcatCaptureArg = "__logcat"
 
-// Rotate at the first newline at or beyond 256 MiB, so a record never spans two files.
-const logcatSegmentBytes int64 = 256 << 20
+// LogcatSegmentBytes rotates at the first newline at or beyond 256 MiB, so a record never spans two files.
+const LogcatSegmentBytes int64 = 256 << 20
 
-const capturePollInterval = 2 * time.Second
+// CapturePollInterval controls how frequently the logcat helper polls policy and adb server changes.
+const CapturePollInterval = 2 * time.Second
 
-var errLogcatPresent = errors.New("已有其它 logcat 采集，保持外部采集")
+// ErrLogcatPresent signals that another logcat capture is already running for the instance.
+var ErrLogcatPresent = errors.New("已有其它 logcat 采集，保持外部采集")
 
-// logcatWriter owns the only host output handle. adb keeps writing to the same pipe during every rotation.
-// The next file is opened before the previous one is closed; pruning therefore always sees the active file busy.
-type logcatWriter struct {
+// LogcatWriter owns the only host output handle. adb keeps writing to the same pipe during every rotation.
+type LogcatWriter struct {
 	dir       string
 	i         int
 	limit     int64
@@ -41,11 +42,12 @@ type logcatWriter struct {
 	prune     func()
 }
 
-func newLogcatWriter(dir string, i int, limit int64, prune func()) (*logcatWriter, error) {
+// NewLogcatWriter opens a rotating logcat output writer in dir for instance i.
+func NewLogcatWriter(dir string, i int, limit int64, prune func()) (*LogcatWriter, error) {
 	if limit <= 0 {
 		return nil, fmt.Errorf("logcat segment size must be positive")
 	}
-	w := &logcatWriter{dir: dir, i: i, limit: limit, nextStamp: time.Now().Truncate(time.Second), prune: prune}
+	w := &LogcatWriter{dir: dir, i: i, limit: limit, nextStamp: time.Now().Truncate(time.Second), prune: prune}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
 	}
@@ -69,9 +71,7 @@ func newLogcatWriter(dir string, i int, limit int64, prune func()) (*logcatWrite
 	return w, nil
 }
 
-func (w *logcatWriter) rotate() error {
-	// Keep the existing timestamp-only naming contract, including collect-info's readers. Exclusive creation
-	// prevents truncation on a same-second restart or fast rotation; occupied seconds advance by one.
+func (w *LogcatWriter) rotate() error {
 	stamp := time.Now().Truncate(time.Second)
 	if stamp.Before(w.nextStamp) {
 		stamp = w.nextStamp
@@ -103,7 +103,7 @@ func (w *logcatWriter) rotate() error {
 	return nil
 }
 
-func (w *logcatWriter) Write(p []byte) (int, error) {
+func (w *LogcatWriter) Write(p []byte) (int, error) {
 	written := 0
 	for len(p) > 0 {
 		if w.size >= w.limit && w.lineStart {
@@ -136,16 +136,16 @@ func (w *logcatWriter) Write(p []byte) (int, error) {
 	return written, nil
 }
 
-func (w *logcatWriter) Close() error { return w.file.Close() }
+// Close closes the active logcat file.
+func (w *LogcatWriter) Close() error { return w.file.Close() }
 
-// RunLogcatCapture is an orphaned host writer, not a guest logcat -f (which would write inside Android).
-// A per-instance lifetime lock prevents duplicate helpers while adb starts or a previous helper drains its pipe.
-// It also watches the qemu identity, so even a stale adb client is ended when this boot's qemu exits.
-func RunLogcatCapture(args []string, stderr io.Writer) int {
-	return runLogcatCapture(args, stderr, logcatSegmentBytes)
+// RunLogcatCapture runs the orphaned host logcat capture helper using the default segment limit.
+func RunLogcatCapture(args []string, stderr io.Writer, newSvc func(*root.Root, *logx.Logger) *Service) int {
+	return RunLogcatCaptureWithLimit(args, stderr, LogcatSegmentBytes, newSvc)
 }
 
-func runLogcatCapture(args []string, stderr io.Writer, limit int64) int {
+// RunLogcatCaptureWithLimit runs the orphaned host logcat capture helper with a custom segment limit.
+func RunLogcatCaptureWithLimit(args []string, stderr io.Writer, limit int64, newSvc func(*root.Root, *logx.Logger) *Service) int {
 	if len(args) != 4 && len(args) != 5 {
 		return 2
 	}
@@ -160,7 +160,7 @@ func runLogcatCapture(args []string, stderr io.Writer, limit int64) int {
 		return 1
 	}
 	if len(args) == 5 {
-		r, err = captureRuntimeFromToken(r, args[4])
+		r, err = CaptureRuntimeFromToken(r, args[4])
 	} else {
 		r, err = r.SnapshotRuntime()
 	}
@@ -168,8 +168,8 @@ func runLogcatCapture(args []string, stderr io.Writer, limit int64) int {
 		fmt.Fprintf(stderr, "无法确认日志采集的 SDK/adb 目标，不猜默认配置: %v\n", err)
 		return 1
 	}
-	m := New(r, logx.New(logx.JSONSink(stderr, logx.Info)))
-	l, free, err := host.Lock(m.lockPath(i, "logcat"), 5*time.Second)
+	s := newSvc(r, logx.New(logx.JSONSink(stderr, logx.Info)))
+	l, free, err := host.Lock(s.LockPath(i, "logcat"), 5*time.Second)
 	if err != nil || !free {
 		return 1
 	}
@@ -178,15 +178,13 @@ func runLogcatCapture(args []string, stderr io.Writer, limit int64) int {
 	if !q.Alive() {
 		return 0
 	}
-	verified, found, err := m.findQemu(i)
+	verified, found, err := s.FindQemu(i)
 	if err != nil || !found || verified.PID != q.PID || verified.Created != q.Created {
 		fmt.Fprintln(stderr, "日志采集的 qemu 身份、端口或根目录归属不匹配")
 		return 1
 	}
-	// The lifetime lock owns this helper, its adb child and its rotating writer. Policy/server changes cancel
-	// only this child; independent one-shot logcat calls never participate in capture ownership.
-	defer os.Remove(m.captureStatePath(i))
-	inst, _ := m.instance(i)
+	defer os.Remove(s.CaptureStatePath(i))
+	inst, _ := s.Instance(i)
 	diagnosticOnly := inst.NextPlay()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -199,26 +197,23 @@ func runLogcatCapture(args []string, stderr io.Writer, limit int64) int {
 		cancel()
 	}()
 	for ctx.Err() == nil {
-		// Check again after each owned stream ends. An external watchdog can fill the restart gap.
-		if err := m.logcatStartGuard(i); err != nil {
-			m.Log.Warnf("实例 %d 不起重复采集: %v", i, err)
+		if err := s.LogcatStartGuard(i); err != nil {
+			s.log().Warnf("实例 %d 不起重复采集: %v", i, err)
 			return 0
 		}
-		policy := m.diagnosticPolicy(i)
+		policy := s.DiagnosticPolicy(i)
 		if diagnosticOnly && !policy.Enabled {
-			// Next has no ordinary capture. On off, let our own child's
-			// cancellation above drain the writer and release its lock.
 			return 0
 		}
-		if _, err := m.applyDiagnosticGuest(ctx, i); err != nil {
-			m.Log.Warnf("实例 %d 客体日志缓冲区设置失败: %v", i, err)
+		if _, err := s.ApplyDiagnosticGuest(ctx, i); err != nil {
+			s.log().Warnf("实例 %d 客体日志缓冲区设置失败: %v", i, err)
 		}
-		w, err := newLogcatWriter(r.LogsDir(), i, limit, func() { m.pruneLogs(i) })
+		w, err := NewLogcatWriter(r.LogsDir(), i, limit, func() { s.PruneLogs(i) })
 		if err != nil {
 			return 1
 		}
 		if policy.Enabled {
-			dmesg := m.su(ctx, i, "dmesg", 5*time.Second)
+			dmesg := s.Su(ctx, i, "dmesg", 5*time.Second)
 			if dmesg.Code == 0 {
 				if _, err := w.Write([]byte("=== dmesg ===\n" + dmesg.Out + "\n=== logcat ===\n")); err != nil {
 					w.Close()
@@ -227,11 +222,11 @@ func runLogcatCapture(args []string, stderr io.Writer, limit int64) int {
 			}
 		}
 		captureCtx, stopCapture := context.WithCancel(ctx)
-		server := captureServerProcess(m)
+		server := s.serverProcess()
 		watchDone := make(chan struct{})
 		go func() {
 			observedServer := server
-			ticker := time.NewTicker(capturePollInterval)
+			ticker := time.NewTicker(CapturePollInterval)
 			defer ticker.Stop()
 			for {
 				select {
@@ -240,31 +235,30 @@ func runLogcatCapture(args []string, stderr io.Writer, limit int64) int {
 				case <-captureCtx.Done():
 					return
 				case <-ticker.C:
-					current := m.diagnosticPolicy(i)
-					if current != policy || captureServerChanged(&observedServer, captureServerProcess(m)) {
+					current := s.DiagnosticPolicy(i)
+					if current != policy || CaptureServerChanged(&observedServer, s.serverProcess()) {
 						stopCapture()
 						return
 					}
 				}
 			}
 		}()
-		// Buffer setup/dmesg can take seconds. Inspect the process table immediately before starting adb as well.
-		err = captureLogcatStarted(captureCtx, r.AdbExe(), diagnosticLogcatArgs(r.AdbServerPort(), r.Ports().Serial(i), policy.Enabled),
-			m.ADB.Env(), w, func() error { return m.logcatStartGuard(i) }, m.captureStarted(i, q, policy, server))
+		err = CaptureLogcatStarted(captureCtx, r.AdbExe(), DiagnosticLogcatArgs(r.AdbServerPort(), r.Ports().Serial(i), policy.Enabled),
+			s.ADB.Env(), w, func() error { return s.LogcatStartGuard(i) }, s.CaptureStarted(i, q, policy, server))
 		stoppedForChange := captureCtx.Err() != nil
 		close(watchDone)
 		stopCapture()
 		w.Close()
-		os.Remove(m.captureStatePath(i))
+		os.Remove(s.CaptureStatePath(i))
 		if ctx.Err() != nil {
 			break
 		}
 		if !stoppedForChange {
-			if errors.Is(err, errLogcatPresent) {
+			if errors.Is(err, ErrLogcatPresent) {
 				return 0
 			}
 			if err != nil {
-				m.Log.Warnf("实例 %d 客体日志采集已结束: %v", i, err)
+				s.log().Warnf("实例 %d 客体日志采集已结束: %v", i, err)
 				return 1
 			}
 			return 0
@@ -273,22 +267,25 @@ func runLogcatCapture(args []string, stderr io.Writer, limit int64) int {
 	return 0
 }
 
-func captureLogcat(ctx context.Context, exe string, args, env []string, output io.Writer) error {
-	return captureLogcatStarted(ctx, exe, args, env, output, nil, nil)
+// CaptureLogcat runs adb logcat into output without pre-start or started hooks.
+func CaptureLogcat(ctx context.Context, exe string, args, env []string, output io.Writer) error {
+	return CaptureLogcatStarted(ctx, exe, args, env, output, nil, nil)
 }
 
-func (m *Manager) logcatStartGuard(i int) error {
-	processes, err := m.findLogcatProcesses(m.Root.Ports().Serial(i))
+// LogcatStartGuard fails with ErrLogcatPresent when another capture already exists for instance i.
+func (s *Service) LogcatStartGuard(i int) error {
+	processes, err := s.FindLogcatProcesses(s.Root.Ports().Serial(i))
 	if err != nil {
 		return err
 	}
 	if len(processes) > 0 {
-		return errLogcatPresent
+		return ErrLogcatPresent
 	}
 	return nil
 }
 
-func captureLogcatStarted(ctx context.Context, exe string, args, env []string, output io.Writer, beforeStart func() error, started func(int) error) error {
+// CaptureLogcatStarted spawns adb logcat and pipes combined output into output.
+func CaptureLogcatStarted(ctx context.Context, exe string, args, env []string, output io.Writer, beforeStart func() error, started func(int) error) error {
 	r, pipe, err := os.Pipe()
 	if err != nil {
 		return err
@@ -317,7 +314,6 @@ func captureLogcatStarted(ctx context.Context, exe string, args, env []string, o
 	}
 	_, copyErr := io.Copy(output, r)
 	if copyErr != nil {
-		// Do not leave a live adb capture after a disk error: ensureLogcat must be able to start it again.
 		cmd.Process.Kill()
 	}
 	return errors.Join(copyErr, cmd.Wait())

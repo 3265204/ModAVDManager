@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	emudiag "modavd/internal/emu/diag"
 	"modavd/internal/logx"
 	"modavd/internal/win"
 )
@@ -73,7 +74,7 @@ func TestRunStopBeforeShutdownPaths(t *testing.T) {
 	if got := strings.Join(f.calls, ","); got != "prepare,before_shutdown,home,sync,graceful" {
 		t.Fatalf("normal: calls %s", got)
 	}
-	if budget > beforeShutdownMax || budget < beforeShutdownMax-500*time.Millisecond {
+	if budget > emudiag.BeforeShutdownMax || budget < emudiag.BeforeShutdownMax-500*time.Millisecond {
 		t.Fatalf("normal: budget %v", budget)
 	}
 
@@ -100,9 +101,9 @@ func TestRunStopBeforeShutdownPaths(t *testing.T) {
 // A step that hangs costs at most its budget + grace: the stop goes on with HOME, the sync and the shutdown, the same
 // method and no warning, and Android's window is shorter only by that.
 func TestRunStopBeforeShutdownHangs(t *testing.T) {
-	savedMax, savedGrace := beforeShutdownMax, beforeShutdownGrace
-	t.Cleanup(func() { beforeShutdownMax, beforeShutdownGrace = savedMax, savedGrace })
-	beforeShutdownMax, beforeShutdownGrace = 1100*time.Millisecond, 200*time.Millisecond
+	savedMax, savedGrace := emudiag.BeforeShutdownMax, emudiag.BeforeShutdownGrace
+	t.Cleanup(func() { emudiag.BeforeShutdownMax, emudiag.BeforeShutdownGrace = savedMax, savedGrace })
+	emudiag.BeforeShutdownMax, emudiag.BeforeShutdownGrace = 1100*time.Millisecond, 200*time.Millisecond
 
 	release := make(chan struct{})
 	defer close(release)

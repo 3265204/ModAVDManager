@@ -269,16 +269,6 @@ type UpdateResult struct {
 	AppliesNextBoot bool `json:"applies_next_boot"`
 }
 
-type DiagnosticsCleanup struct {
-	Files int   `json:"files"`
-	Bytes int64 `json:"bytes"`
-}
-
-type DiagnosticsPreview struct {
-	Index int `json:"index"`
-	DiagnosticsCleanup
-}
-
 type DeleteResult struct {
 	Index int    `json:"index"`
 	Name  string `json:"name"`

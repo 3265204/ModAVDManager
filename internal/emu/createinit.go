@@ -749,13 +749,13 @@ func (m *Manager) newestEmulatorLog(i int, since time.Time) string {
 	prefix := fmt.Sprintf("mas_%d-", i)
 	best := logFile{}
 	for _, f := range files {
-		if strings.HasPrefix(f.name, prefix) && strings.HasSuffix(f.name, ".log") && !f.mtime.Before(since) &&
-			f.mtime.After(best.mtime) {
+		if strings.HasPrefix(f.Name, prefix) && strings.HasSuffix(f.Name, ".log") && !f.Mtime.Before(since) &&
+			f.Mtime.After(best.Mtime) {
 			best = f
 		}
 	}
-	if best.path == "" {
+	if best.Path == "" {
 		return ""
 	}
-	return filepath.Clean(best.path)
+	return filepath.Clean(best.Path)
 }

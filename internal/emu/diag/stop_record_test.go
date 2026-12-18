@@ -1,4 +1,4 @@
-package emu
+package diag
 
 import (
 	"context"
@@ -15,13 +15,11 @@ import (
 	"unicode/utf8"
 
 	"modavd/internal/adb"
+	"modavd/internal/emu/contract"
 	"modavd/internal/errs"
 	"modavd/internal/logx"
 )
 
-// A trimmed dumpsys activity services dump (shape of ActiveServices.ServiceDumper and ServiceRecord.dump as in AOSP;
-// a real one from a guest is hgDumpGuest; the class names are made up, only HGDownloadService is what the step looks
-// for). Arknights' downloader was started and runs in the foreground; Endfield's is only bound by the game.
 const hgDumpRunning = `ACTIVITY MANAGER SERVICES (dumpsys activity services)
   User 0 active services:
   * ServiceRecord{3f2a1b u0 com.hypergryph.arknights/com.hg.sdk.download.HGDownloadService}
@@ -55,10 +53,6 @@ const hgDumpRunning = `ACTIVITY MANAGER SERVICES (dumpsys activity services)
     isForeground=true
 `
 
-// hgDumpGuest is hgDownloadCommand's real output on an Android 14 guest (API 34, 11-29) with Arknights at its main
-// screen and not downloading: two of its services, one also bound by the game. hgDumpGuestDownloader is the same with
-// the bound one renamed to the downloader, so that the shape of a real record (its "key=" lines, the binding under
-// "Bindings:", the "Connection bindings to services:" section after it) goes through the parser.
 const hgDumpGuest = `ACTIVITY MANAGER SERVICES (dumpsys activity services)
   User 0 active services:
   * ServiceRecord{e1c052f u0 com.hypergryph.arknights/com.ace.gshell.GP7Service}
@@ -123,10 +117,10 @@ func TestParseHGDownloads(t *testing.T) {
 	for _, c := range []struct {
 		name    string
 		out     string
-		want    []hgDownload
+		want    []HGDownload
 		unknown bool
 	}{
-		{"two running", hgDumpRunning, []hgDownload{
+		{"two running", hgDumpRunning, []HGDownload{
 			{Package: "com.hypergryph.arknights", Component: "com.hypergryph.arknights/com.hg.sdk.download.HGDownloadService",
 				Foreground: true, StartRequested: true, Details: []string{
 					"app=ProcessRecord{77aa 4321:com.hypergryph.arknights:download/u0a120}",
@@ -141,38 +135,33 @@ func TestParseHGDownloads(t *testing.T) {
 		}, false},
 		{"bilibili, short class, CRLF", head + "  User 0 active services:\r\n" +
 			"  * ServiceRecord{a1 u0 com.hypergryph.arknights.bilibili/.HGDownloadService}\r\n",
-			[]hgDownload{{Package: "com.hypergryph.arknights.bilibili", Component: "com.hypergryph.arknights.bilibili/.HGDownloadService"}}, false},
+			[]HGDownload{{Package: "com.hypergryph.arknights.bilibili", Component: "com.hypergryph.arknights.bilibili/.HGDownloadService"}}, false},
 		{"long line cut", head + "  User 0 active services:\n  * ServiceRecord{a1 u0 com.hypergryph.arknights/.HGDownloadService}\n" +
 			"    " + longApp + "\n",
-			[]hgDownload{{Package: "com.hypergryph.arknights", Component: "com.hypergryph.arknights/.HGDownloadService",
+			[]HGDownload{{Package: "com.hypergryph.arknights", Component: "com.hypergryph.arknights/.HGDownloadService",
 				Details: []string{string([]rune(longApp)[:hgDetailMax]) + "…"}}}, false},
 		{"not downloading", head + "  (nothing)\n", nil, false},
 		{"other services only", head + "  User 0 active services:\n" +
 			"  * ServiceRecord{4b5c6d u0 com.hypergryph.arknights/com.hg.sdk.push.PushService}\n", nil, false},
-		// pending (its process is not up), restarting, being destroyed: not running. AOSP puts a word before the
-		// record in these lists; the records' fields belong to none of the running.
 		{"pending, restarting, destroying", head + "  Pending services:\n" +
 			"  * Pending ServiceRecord{a0 u0 com.hypergryph.arknights.bilibili/.HGDownloadService}\n" +
 			"    startRequested=true delayedStop=false stopIfKilled=false callStart=true lastStartId=1\n" +
 			"  Restarting services:\n  * Restarting ServiceRecord{a1 u0 com.hypergryph.arknights/.HGDownloadService}\n" +
 			"    isForeground=true\n  Destroying services:\n" +
 			"  * Destroy ServiceRecord{a2 u0 com.hypergryph.endfield/.HGDownloadService}\n", nil, false},
-		// the word alone (a dump without the section headers) is enough
 		{"pending word only", head + "  * Pending ServiceRecord{a0 u0 com.hypergryph.arknights/.HGDownloadService}\n", nil, false},
-		// active and pending: the active record, without the pending one's fields
 		{"active and pending", head + "  User 0 active services:\n" +
 			"  * ServiceRecord{a1 u0 com.hypergryph.arknights/.HGDownloadService}\n  Pending services:\n" +
 			"  * Pending ServiceRecord{a1 u0 com.hypergryph.arknights/.HGDownloadService}\n    isForeground=true\n",
-			[]hgDownload{{Package: "com.hypergryph.arknights", Component: "com.hypergryph.arknights/.HGDownloadService"}}, false},
-		// listed twice among the active ones (a second dump pass): once, the fields of both
+			[]HGDownload{{Package: "com.hypergryph.arknights", Component: "com.hypergryph.arknights/.HGDownloadService"}}, false},
 		{"twice active", head + "  User 0 active services:\n" +
 			"  * ServiceRecord{a1 u0 com.hypergryph.arknights/.HGDownloadService}\n    isForeground=true\n" +
 			"  * ServiceRecord{a1 u0 com.hypergryph.arknights/.HGDownloadService}\n" +
 			"    startRequested=true lastStartId=2\n",
-			[]hgDownload{{Package: "com.hypergryph.arknights", Component: "com.hypergryph.arknights/.HGDownloadService",
+			[]HGDownload{{Package: "com.hypergryph.arknights", Component: "com.hypergryph.arknights/.HGDownloadService",
 				Foreground: true, StartRequested: true, Details: []string{"isForeground=true", "startRequested=true lastStartId=2"}}}, false},
 		{"Android 14 guest, not downloading", hgDumpGuest, nil, false},
-		{"Android 14 guest, record shape", hgDumpGuestDownloader, []hgDownload{
+		{"Android 14 guest, record shape", hgDumpGuestDownloader, []HGDownload{
 			{Package: "com.hypergryph.arknights", Component: "com.hypergryph.arknights/com.hg.HGDownloadService",
 				StartRequested: true, Bindings: 1, Details: []string{
 					"app=ProcessRecord{cdb738a 5371:com.hypergryph.arknights:pushcore/u0a195}",
@@ -184,17 +173,16 @@ func TestParseHGDownloads(t *testing.T) {
 		{"cannot run", "/system/bin/sh: dumpsys: inaccessible or not found", nil, true},
 		{"empty", "", nil, true},
 	} {
-		running, known := parseHGDownloads(c.out)
+		running, known := ParseHGDownloads(c.out)
 		if !reflect.DeepEqual(running, c.want) || known == c.unknown {
 			t.Errorf("%s: %+v known %v; want %+v known %v", c.name, running, known, c.want, !c.unknown)
 		}
 	}
 }
 
-// fakeShutdownGuest answers the two guest commands of recordBeforeShutdown and records what ran with which timeout.
 type fakeShutdownGuest struct {
 	downloads, kernel adb.Result
-	delay             time.Duration // each command takes this long
+	delay             time.Duration
 	ran               []string
 	timeouts          []time.Duration
 }
@@ -204,16 +192,14 @@ func (g *fakeShutdownGuest) run(command string, timeout time.Duration) adb.Resul
 	g.timeouts = append(g.timeouts, timeout)
 	time.Sleep(min(g.delay, timeout))
 	switch command {
-	case hgDownloadCommand:
+	case HGDownloadCommand:
 		return g.downloads
-	case clocksourceKernelCommand:
+	case ClocksourceKernelCommand:
 		return g.kernel
 	}
 	return adb.Result{Code: 127, Out: "unexpected " + command}
 }
 
-// shutdownNow is a function, not a package variable: time.Local read at package init costs every copy of this test
-// binary that runs as a fake adb / qemu / helper tens of milliseconds on Windows (the zone is looked up in the registry).
 func shutdownNow() time.Time { return time.Date(2026, 11, 29, 21, 5, 7, 0, time.Local) }
 
 func linesAt(lines []clockLine, level logx.Level) []string {
@@ -226,9 +212,6 @@ func linesAt(lines []clockLine, level logx.Level) []string {
 	return out
 }
 
-// A download service that was started (or runs in the foreground) is a warning per game; each one found is an info
-// line with what its record says, so one that is only bound is that line alone; none, or an answer that is not the
-// dump, only a debug line. The kernel log is saved either way, with what the download check left of the budget.
 func TestRecordBeforeShutdownDownloads(t *testing.T) {
 	const head = "ACTIVITY MANAGER SERVICES (dumpsys activity services)\n  User 0 active services:\n"
 	kernel := adb.Result{Out: "<6>[    0.000000] Linux version 6.1\n"}
@@ -236,7 +219,7 @@ func TestRecordBeforeShutdownDownloads(t *testing.T) {
 		name  string
 		res   adb.Result
 		warns []string
-		infos []string // the info lines, in order, contain these
+		infos []string
 		debug string
 	}{
 		{"downloading and bound", adb.Result{Out: hgDumpRunning}, []string{
@@ -258,9 +241,9 @@ func TestRecordBeforeShutdownDownloads(t *testing.T) {
 		{"adb failed", adb.Result{Code: 1, Out: "error: closed\n"}, nil, nil, "ModAVD 实例 2 关机前查不了游戏是不是在下载: error: closed"},
 		{"adb failed, no output", adb.Result{Code: 255}, nil, nil, "ModAVD 实例 2 关机前查不了游戏是不是在下载: 退出码 255"},
 	} {
-		m, lines := clockManager(t)
+		s, lines := clockService(t)
 		g := &fakeShutdownGuest{downloads: c.res, kernel: kernel}
-		m.recordBeforeShutdown(2, 3*time.Second, g.run, shutdownNow)
+		s.RecordBeforeShutdown(2, 3*time.Second, g.run, shutdownNow)
 		if !slices.Equal(linesAt(*lines, logx.Warn), c.warns) {
 			t.Errorf("%s: warnings %q", c.name, linesAt(*lines, logx.Warn))
 		}
@@ -278,40 +261,37 @@ func TestRecordBeforeShutdownDownloads(t *testing.T) {
 			!strings.Contains(debug, "关机前的客体内核日志已存到 ") {
 			t.Errorf("%s: debug lines %q", c.name, debug)
 		}
-		if !slices.Equal(g.ran, []string{hgDownloadCommand, clocksourceKernelCommand}) {
+		if !slices.Equal(g.ran, []string{HGDownloadCommand, ClocksourceKernelCommand}) {
 			t.Errorf("%s: ran %q", c.name, g.ran)
 		}
-		if g.timeouts[0] != hgDownloadTimeout || g.timeouts[1] > 3*time.Second || g.timeouts[1] < 2*time.Second {
+		if g.timeouts[0] != HGDownloadTimeout || g.timeouts[1] > 3*time.Second || g.timeouts[1] < 2*time.Second {
 			t.Errorf("%s: timeouts %v", c.name, g.timeouts)
 		}
 	}
-	// A guest command that is a fixed line: nothing for the outer shell to expand, nothing piped in the guest.
-	if strings.ContainsAny(hgDownloadCommand, "$|;&'\"`") {
-		t.Errorf("hgDownloadCommand = %q", hgDownloadCommand)
+	if strings.ContainsAny(HGDownloadCommand, "$|;&'\"`") {
+		t.Errorf("HGDownloadCommand = %q", HGDownloadCommand)
 	}
 }
 
-// The budget bounds both commands: a small one goes to the download check alone, and a slow download check leaves
-// the kernel log out rather than overrunning.
 func TestRecordBeforeShutdownBudget(t *testing.T) {
-	m, lines := clockManager(t)
+	s, lines := clockService(t)
 	g := &fakeShutdownGuest{downloads: adb.Result{Out: "(nothing)"}, kernel: adb.Result{Out: "x\n"}}
-	m.recordBeforeShutdown(2, 400*time.Millisecond, g.run, time.Now)
-	if !slices.Equal(g.ran, []string{hgDownloadCommand}) || g.timeouts[0] != 400*time.Millisecond {
+	s.RecordBeforeShutdown(2, 400*time.Millisecond, g.run, time.Now)
+	if !slices.Equal(g.ran, []string{HGDownloadCommand}) || g.timeouts[0] != 400*time.Millisecond {
 		t.Fatalf("small budget: ran %q %v", g.ran, g.timeouts)
 	}
 	if !strings.Contains(strings.Join(linesAt(*lines, logx.Debug), "\n"), "关机前没时间存内核日志了") {
 		t.Fatalf("small budget: %v", *lines)
 	}
-	if _, err := os.Stat(m.Root.LogsDir()); !os.IsNotExist(err) {
+	if _, err := os.Stat(s.Root.LogsDir()); !os.IsNotExist(err) {
 		t.Fatalf("small budget: logs dir %v", err)
 	}
 
-	m, lines = clockManager(t)
+	s, lines = clockService(t)
 	g = &fakeShutdownGuest{downloads: adb.Result{Out: "(nothing)"}, delay: time.Second}
 	started := time.Now()
-	m.recordBeforeShutdown(2, 1200*time.Millisecond, g.run, time.Now)
-	if d := time.Since(started); d > 1500*time.Millisecond || !slices.Equal(g.ran, []string{hgDownloadCommand}) {
+	s.RecordBeforeShutdown(2, 1200*time.Millisecond, g.run, time.Now)
+	if d := time.Since(started); d > 1500*time.Millisecond || !slices.Equal(g.ran, []string{HGDownloadCommand}) {
 		t.Fatalf("slow check: %v, ran %q", d, g.ran)
 	}
 	if len(linesAt(*lines, logx.Warn)) != 0 {
@@ -319,32 +299,30 @@ func TestRecordBeforeShutdownBudget(t *testing.T) {
 	}
 }
 
-// A kernel log that cannot be read (adb failed, an empty answer) is a debug line and leaves no file.
 func TestRecordBeforeShutdownKernelUnread(t *testing.T) {
 	for _, kernel := range []adb.Result{{Code: 1, Out: "su: not found"}, {Out: " \n"}} {
-		m, lines := clockManager(t)
+		s, lines := clockService(t)
 		g := &fakeShutdownGuest{downloads: adb.Result{Out: "(nothing)"}, kernel: kernel}
-		m.recordBeforeShutdown(2, 3*time.Second, g.run, time.Now)
+		s.RecordBeforeShutdown(2, 3*time.Second, g.run, time.Now)
 		if debug := strings.Join(linesAt(*lines, logx.Debug), "\n"); !strings.Contains(debug, "ModAVD 实例 2 关机前的客体内核日志没存下: logcat -b kernel -d: ") {
 			t.Errorf("%+v: %q", kernel, debug)
 		}
 		if len(linesAt(*lines, logx.Warn)) != 0 {
 			t.Errorf("%+v: warned %v", kernel, *lines)
 		}
-		if entries, _ := os.ReadDir(m.Root.LogsDir()); len(entries) != 0 {
+		if entries, _ := os.ReadDir(s.Root.LogsDir()); len(entries) != 0 {
 			t.Errorf("%+v: wrote %v", kernel, entries)
 		}
 	}
 }
 
-// The file: the agreed name (the problem report collects it), the comment line, an empty line, the log with LF.
 func TestSaveShutdownKernelLog(t *testing.T) {
-	m, _ := clockManager(t)
-	path, err := m.saveShutdownKernelLog(3, adb.Result{Out: "<6>[    0.000000] a\r\n<3>[   12.5] EXT4-fs error\r\n"}, shutdownNow())
+	s, _ := clockService(t)
+	path, err := s.SaveShutdownKernelLog(3, adb.Result{Out: "<6>[    0.000000] a\r\n<3>[   12.5] EXT4-fs error\r\n"}, shutdownNow())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := filepath.Join(m.Root.LogsDir(), "mas_3-20261129-210507-kernel.txt"); path != want {
+	if want := filepath.Join(s.Root.LogsDir(), "mas_3-20261129-210507-kernel.txt"); path != want {
 		t.Fatalf("path %s, want %s", path, want)
 	}
 	b, err := os.ReadFile(path)
@@ -356,27 +334,23 @@ func TestSaveShutdownKernelLog(t *testing.T) {
 	if string(b) != want {
 		t.Fatalf("content %q\nwant %q", b, want)
 	}
-	// not one of the start logs the problem report takes by name (report.logName), nor a clock source log
-	// (report.logName, copied: the report package is not imported here)
 	logName := regexp.MustCompile(`(?i)^(?:logcat-)?(.+)-[0-9]{8}-[0-9]{6}\.(?:log|txt)$`)
 	if logName.MatchString(filepath.Base(path)) {
 		t.Fatalf("%s matches the start log pattern", filepath.Base(path))
 	}
 }
 
-// More than 4 MiB: the newest part stays, cut at a line start, with a line saying how much was cut; the whole file
-// stays within the limit.
 func TestShutdownKernelLogContentTruncates(t *testing.T) {
 	var log strings.Builder
-	for k := 0; log.Len() < shutdownKernelLogMax+300<<10; k++ {
+	for k := 0; log.Len() < ShutdownKernelLogMax+300<<10; k++ {
 		fmt.Fprintf(&log, "<6>[%10d.000000] 第 %d 行 kernel line\n", k, k)
 	}
 	full := log.String()
-	b := shutdownKernelLogContent(1, full, shutdownNow(), shutdownKernelLogMax)
-	if len(b) > shutdownKernelLogMax {
-		t.Fatalf("%d bytes, over %d", len(b), shutdownKernelLogMax)
+	b := ShutdownKernelLogContent(1, full, shutdownNow(), ShutdownKernelLogMax)
+	if len(b) > ShutdownKernelLogMax {
+		t.Fatalf("%d bytes, over %d", len(b), ShutdownKernelLogMax)
 	}
-	if len(b) < shutdownKernelLogMax-200 {
+	if len(b) < ShutdownKernelLogMax-200 {
 		t.Fatalf("%d bytes, wasted room", len(b))
 	}
 	lines := strings.SplitN(string(b), "\n", 4)
@@ -385,16 +359,15 @@ func TestShutdownKernelLogContentTruncates(t *testing.T) {
 	}
 	body := lines[3]
 	cut := len(full) - len(body)
-	if wantNote := fmt.Sprintf("# 原文 %d 字节，超过上限 %d 字节，截掉了最旧的 %d 字节", len(full), shutdownKernelLogMax, cut); lines[1] != wantNote {
+	if wantNote := fmt.Sprintf("# 原文 %d 字节，超过上限 %d 字节，截掉了最旧的 %d 字节", len(full), ShutdownKernelLogMax, cut); lines[1] != wantNote {
 		t.Fatalf("note %q, want %q", lines[1], wantNote)
 	}
 	if !strings.HasSuffix(full, body) || !strings.HasPrefix(body, "<6>[") || full[cut-1] != '\n' {
 		t.Fatalf("kept part does not start at a line of the newest part: %q", body[:40])
 	}
 
-	// one huge line: cut at a character start, still within the limit
 	huge := strings.Repeat("内核", 200)
-	b = shutdownKernelLogContent(1, huge, shutdownNow(), 600)
+	b = ShutdownKernelLogContent(1, huge, shutdownNow(), 600)
 	if len(b) > 600 || !strings.HasSuffix(huge, string(b[strings.LastIndex(string(b), "\n\n")+2:])) {
 		t.Fatalf("huge line: %d bytes %q", len(b), b)
 	}
@@ -402,16 +375,13 @@ func TestShutdownKernelLogContentTruncates(t *testing.T) {
 		t.Fatalf("huge line: %q", s)
 	}
 
-	// Lines of one length, every limit in a range: the kept part starts at a line and no further line would have
-	// fitted (a cut that falls right on a line start keeps that line). The note is sized for the whole log cut, so
-	// it may leave as many bytes unused as the cut has fewer digits than the log.
 	log.Reset()
 	for k := range 200 {
-		fmt.Fprintf(&log, "<6>[%06d] line\n", k) // 17 bytes
+		fmt.Fprintf(&log, "<6>[%06d] line\n", k)
 	}
 	full = log.String()
 	for limit := 1000; limit < 1400; limit++ {
-		b := shutdownKernelLogContent(1, full, shutdownNow(), limit)
+		b := ShutdownKernelLogContent(1, full, shutdownNow(), limit)
 		parts := strings.SplitN(string(b), "\n", 4)
 		body := parts[3]
 		cut := len(full) - len(body)
@@ -422,10 +392,9 @@ func TestShutdownKernelLogContentTruncates(t *testing.T) {
 	}
 }
 
-// Five per instance are kept, by the time in the name; other instances, the clock source logs and other files stay.
 func TestShutdownKernelLogKeepsFive(t *testing.T) {
-	m, _ := clockManager(t)
-	dir := m.Root.LogsDir()
+	s, _ := clockService(t)
+	dir := s.Root.LogsDir()
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -437,7 +406,7 @@ func TestShutdownKernelLogKeepsFive(t *testing.T) {
 		}
 	}
 	for k := range 7 {
-		if _, err := m.saveShutdownKernelLog(3, adb.Result{Out: "k\n"}, shutdownNow().Add(time.Duration(k)*time.Second)); err != nil {
+		if _, err := s.SaveShutdownKernelLog(3, adb.Result{Out: "k\n"}, shutdownNow().Add(time.Duration(k)*time.Second)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -460,14 +429,11 @@ func TestShutdownKernelLogKeepsFive(t *testing.T) {
 	}
 }
 
-// The step's budget leaves Android at least its worst-case window whatever prepare, HOME (and the wait after it) and
-// the sync before the shutdown command take, even when the step hangs and runStop waits for it the full grace on top
-// of its budget; and the whole graceful path still fits stopBudget (TestGracefulBudget's arithmetic is unchanged: the
-// fallback starts at gracefulDeadline at the latest).
 func TestBeforeShutdownBudget(t *testing.T) {
-	if homeWait != 2*time.Second || beforeShutdownMax != 3*time.Second || beforeShutdownGrace != time.Second {
-		t.Fatalf("homeWait %v, beforeShutdownMax %v, beforeShutdownGrace %v; check the shutdown constants",
-			homeWait, beforeShutdownMax, beforeShutdownGrace)
+	const adbServerStartOnClose = 4 * time.Second
+	if contract.HomeWait != 2*time.Second || BeforeShutdownMax != 3*time.Second || BeforeShutdownGrace != time.Second {
+		t.Fatalf("HomeWait %v, BeforeShutdownMax %v, BeforeShutdownGrace %v; check the shutdown constants",
+			contract.HomeWait, BeforeShutdownMax, BeforeShutdownGrace)
 	}
 	for _, c := range []struct{ elapsed, want time.Duration }{
 		{0, 3 * time.Second},
@@ -475,34 +441,31 @@ func TestBeforeShutdownBudget(t *testing.T) {
 		{2 * time.Second, time.Second},
 		{adbServerStartOnClose, -time.Second},
 	} {
-		if got := beforeShutdownBudget(c.elapsed); got != c.want {
-			t.Errorf("beforeShutdownBudget(%v) = %v, want %v", c.elapsed, got, c.want)
+		if got := BeforeShutdownBudget(c.elapsed); got != c.want {
+			t.Errorf("BeforeShutdownBudget(%v) = %v, want %v", c.elapsed, got, c.want)
 		}
 	}
-	after := homeTimeout + homeWait + shutdownSyncTimeout
+	after := contract.HomeTimeout + contract.HomeWait + contract.ShutdownSyncTimeout
 	for prepare := time.Duration(0); prepare <= adbServerStartOnClose; prepare += 100 * time.Millisecond {
-		step := beforeShutdownBudget(prepare)
-		if step < beforeShutdownMin {
-			step = 0 // skipped
+		step := BeforeShutdownBudget(prepare)
+		if step < BeforeShutdownMin {
+			step = 0
 		} else {
-			step += beforeShutdownGrace // hung: runStop gives up on it after budget + grace
+			step += BeforeShutdownGrace
 		}
-		if window := gracefulWindow(prepare + step + after); window < gracefulWindowMin {
+		if window := max(contract.GracefulDeadline-(prepare+step+after), 0); window < GracefulWindowMin {
 			t.Errorf("prepare %v, step %v: Android gets %v", prepare, step, window)
 		}
 	}
 }
 
-// beforeShutdown: a step that overruns is left behind after budget + grace and the stop goes on; a nil step and a
-// budget below the minimum do nothing; a cancel is errs.Canceled.
 func TestBeforeShutdownStep(t *testing.T) {
-	savedMax, savedGrace := beforeShutdownMax, beforeShutdownGrace
-	t.Cleanup(func() { beforeShutdownMax, beforeShutdownGrace = savedMax, savedGrace })
-	beforeShutdownMax, beforeShutdownGrace = 1200*time.Millisecond, 200*time.Millisecond
+	savedMax, savedGrace := BeforeShutdownMax, BeforeShutdownGrace
+	t.Cleanup(func() { BeforeShutdownMax, BeforeShutdownGrace = savedMax, savedGrace })
+	BeforeShutdownMax, BeforeShutdownGrace = 1200*time.Millisecond, 200*time.Millisecond
 
 	release := make(chan struct{})
 	defer close(release)
-	// the step left behind hands its budget over a channel: nothing it writes is read here without a sync
 	budgets := make(chan time.Duration, 1)
 	c := &logx.Collector{}
 	var debug []string
@@ -512,7 +475,7 @@ func TestBeforeShutdownStep(t *testing.T) {
 		}
 	})
 	started := time.Now()
-	err := beforeShutdown(context.Background(), log, 3, 0, func(budget time.Duration) { budgets <- budget; <-release })
+	err := BeforeShutdown(context.Background(), log, 3, 0, func(budget time.Duration) { budgets <- budget; <-release })
 	if d := time.Since(started); err != nil || d < 1400*time.Millisecond || d > 2500*time.Millisecond {
 		t.Fatalf("hung step: %v after %v", err, d)
 	}
@@ -521,18 +484,18 @@ func TestBeforeShutdownStep(t *testing.T) {
 		t.Fatalf("hung step: budget %v, warnings %q, debug %q", got, c.Messages(), debug)
 	}
 
-	if err := beforeShutdown(context.Background(), logx.Nop(), 3, 0, nil); err != nil {
+	if err := BeforeShutdown(context.Background(), logx.Nop(), 3, 0, nil); err != nil {
 		t.Fatalf("nil step: %v", err)
 	}
 	ran := false
-	if err := beforeShutdown(context.Background(), logx.Nop(), 3, 10*time.Second, func(time.Duration) { ran = true }); err != nil || ran {
+	if err := BeforeShutdown(context.Background(), logx.Nop(), 3, 10*time.Second, func(time.Duration) { ran = true }); err != nil || ran {
 		t.Fatalf("no time left: %v, ran %v", err, ran)
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	time.AfterFunc(50*time.Millisecond, cancel)
 	started = time.Now()
-	err = beforeShutdown(ctx, logx.Nop(), 3, 0, func(time.Duration) { <-release })
+	err = BeforeShutdown(ctx, logx.Nop(), 3, 0, func(time.Duration) { <-release })
 	if errs.CodeOf(err) != errs.Canceled || time.Since(started) > time.Second {
 		t.Fatalf("canceled: %v after %v", err, time.Since(started))
 	}

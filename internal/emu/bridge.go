@@ -34,6 +34,7 @@ import (
 	"time"
 
 	"modavd/internal/avd"
+	"modavd/internal/emu/contract"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
@@ -108,13 +109,7 @@ func bridgeMarker(r *root.Root, i int) string { return filepath.Join(avd.Dir(r, 
 // call this on every poll, so a file opened here would stand in the way of AUTO-MAS deleting the instance (see
 // root.OpenShared).
 func bridgeGuestSupported(cfg *avd.Ini) bool {
-	for _, key := range []string{"abi.type", "hw.cpu.arch"} {
-		switch strings.ToLower(cfg.Value(key)) {
-		case "arm64", "arm64-v8a", "aarch64":
-			return false
-		}
-	}
-	return true
+	return contract.BridgeGuestSupported(cfg)
 }
 
 // writeBridgeMarker places the boot marker unless it is there already.

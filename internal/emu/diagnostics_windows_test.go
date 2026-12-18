@@ -181,20 +181,20 @@ func TestDiagnosticsLowDiskWarnsOnceAndUsesNormalRetention(t *testing.T) {
 func TestDiagnosticPoolsDoNotEvictOtherInstances(t *testing.T) {
 	now := time.Now()
 	files := []retainedLog{
-		{logFile: logFile{path: "normal", size: 900 << 20, mtime: now}, index: 1, kind: emulatorLog},
-		{logFile: logFile{path: "diag-old", size: 3 << 30, mtime: now.Add(-time.Hour)}, index: 0, kind: emulatorLog},
-		{logFile: logFile{path: "diag-new", size: 2 << 30, mtime: now}, index: 0, kind: guestLog},
-		{logFile: logFile{path: "other-diag", size: 3 << 30, mtime: now}, index: 2, kind: emulatorLog},
-		{logFile: logFile{path: "expired", size: 1, mtime: now.Add(-31 * 24 * time.Hour)}, index: 2, kind: guestLog},
+		{LogFile: logFile{Path: "normal", Size: 900 << 20, Mtime: now}, Index: 1, Kind: emulatorLog},
+		{LogFile: logFile{Path: "diag-old", Size: 3 << 30, Mtime: now.Add(-time.Hour)}, Index: 0, Kind: emulatorLog},
+		{LogFile: logFile{Path: "diag-new", Size: 2 << 30, Mtime: now}, Index: 0, Kind: guestLog},
+		{LogFile: logFile{Path: "other-diag", Size: 3 << 30, Mtime: now}, Index: 2, Kind: emulatorLog},
+		{LogFile: logFile{Path: "expired", Size: 1, Mtime: now.Add(-31 * 24 * time.Hour)}, Index: 2, Kind: guestLog},
 	}
 	states := map[int]diagnostics.State{0: {Enabled: true}, 2: {Enabled: true}}
 	plan := planCleanup(files, 0, 10, 1<<30, states, false, now)
-	if len(plan.files) != 2 || plan.bytes != 3<<30+1 {
+	if len(plan.Files) != 2 || plan.Bytes != 3<<30+1 {
 		t.Fatalf("pool plan = %+v", plan)
 	}
-	for _, f := range plan.files {
-		if f.path != "diag-old" && f.path != "expired" {
-			t.Fatalf("wrong pool evicted %s", f.path)
+	for _, f := range plan.Files {
+		if f.Path != "diag-old" && f.Path != "expired" {
+			t.Fatalf("wrong pool evicted %s", f.Path)
 		}
 	}
 }
@@ -233,10 +233,10 @@ func TestRetentionBindsSelectedFileIdentity(t *testing.T) {
 	if err := os.WriteFile(path, []byte("new-data"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chtimes(path, selected.mtime, selected.mtime); err != nil {
+	if err := os.Chtimes(path, selected.Mtime, selected.Mtime); err != nil {
 		t.Fatal(err)
 	}
-	removed, freed, err := applyCleanup(cleanupPlan{files: files, bytes: selected.size}, logx.Nop())
+	removed, freed, err := applyCleanup(cleanupPlan{Files: files, Bytes: selected.Size}, logx.Nop())
 	if err == nil || removed != 0 || freed != 0 {
 		t.Fatalf("replaced file deleted: %d/%d/%v", removed, freed, err)
 	}
@@ -263,7 +263,7 @@ func TestRetentionNeverFollowsReplacementLink(t *testing.T) {
 	if err := os.Symlink(outside, path); err != nil {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
-	removed, freed, err := applyCleanup(cleanupPlan{files: files}, logx.Nop())
+	removed, freed, err := applyCleanup(cleanupPlan{Files: files}, logx.Nop())
 	if err == nil || removed != 0 || freed != 0 {
 		t.Fatalf("replaced symlink accepted: %d/%d/%v", removed, freed, err)
 	}
@@ -301,31 +301,6 @@ func TestPendingBootDiagRetainsOnlyDeadOwners(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(m.Root.LogsDir(), live)); err != nil {
 		t.Fatal("active snapshot removed", err)
-	}
-}
-
-func TestDiagnosticDirectoryGuardAllowsChildRename(t *testing.T) {
-	dir := t.TempDir()
-	info, err := snapshotLog(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	guard, err := holdDiagnosticDirectory(dir, info)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer guard.Close()
-	first := filepath.Join(dir, "stage")
-	if err := os.WriteFile(first, []byte("data"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Rename(first, filepath.Join(dir, "published")); err != nil {
-		t.Fatal("directory guard blocked child publish", err)
-	}
-	if err := os.Rename(dir, dir+"-replaced"); err == nil {
-		guard.Close()
-		os.Rename(dir+"-replaced", dir)
-		t.Fatal("directory identity could be replaced while guarded")
 	}
 }
 

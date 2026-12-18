@@ -1,5 +1,5 @@
 // Copyright 2026 Ji Mao Cai
-package emu
+package diag
 
 import (
 	"bytes"
@@ -11,23 +11,8 @@ import (
 	"modavd/internal/root"
 )
 
-func (m *Manager) withRuntime(r *root.Root) *Manager {
-	c := *m
-	c.Root = r
-	c.ADB = m.ADB.Derive(c.Log, c.logcatAfterReregister)
-	c.ADB.Root = r
-	c.ADB.Booting = func(serial string) bool {
-		port, ok := consolePortOfSerial(serial)
-		if !ok {
-			return false
-		}
-		i, ok := r.Ports().IndexOfConsole(port)
-		return ok && c.booting(i)
-	}
-	return &c
-}
-
-func captureRuntimeToken(r *root.Root) (string, error) {
+// CaptureRuntimeToken encodes a root's runtime config as a URL-safe token for helper processes.
+func CaptureRuntimeToken(r *root.Root) (string, error) {
 	c, err := r.RuntimeConfig()
 	if err != nil {
 		return "", err
@@ -39,7 +24,8 @@ func captureRuntimeToken(r *root.Root) (string, error) {
 	return base64.RawURLEncoding.EncodeToString(b), nil
 }
 
-func captureRuntimeFromToken(r *root.Root, token string) (*root.Root, error) {
+// CaptureRuntimeFromToken decodes and validates a runtime snapshot token against root r.
+func CaptureRuntimeFromToken(r *root.Root, token string) (*root.Root, error) {
 	if len(token) > 16<<10 {
 		return nil, fmt.Errorf("运行快照过长")
 	}

@@ -1,6 +1,6 @@
 //go:build !darwin || !arm64 || !cgo
 
-package emu
+package diag
 
 import (
 	"errors"

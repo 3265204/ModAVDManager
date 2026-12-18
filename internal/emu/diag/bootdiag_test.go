@@ -1,4 +1,4 @@
-package emu
+package diag
 
 import (
 	"context"
@@ -17,9 +17,6 @@ import (
 	"modavd/internal/testutil"
 )
 
-// TestCollectBootDiag: every item gets its file (also what a command that timed out or failed wrote), an item without
-// output gets none, summary.txt says what came of each; each shell command reaches adb as one argument, logcat with
-// its own longer limit.
 func TestCollectBootDiag(t *testing.T) {
 	dir := testutil.TempDir(t)
 	type call struct {
@@ -45,8 +42,8 @@ func TestCollectBootDiag(t *testing.T) {
 		io.WriteString(w, "ok\n")
 		return adb.Result{}
 	}
-	if !collectBootDiag(context.Background(), dir, "实例 6 开机失败", time.Minute, run) {
-		t.Fatal("collectBootDiag = false")
+	if !CollectBootDiag(context.Background(), dir, "实例 6 开机失败", time.Minute, run) {
+		t.Fatal("CollectBootDiag = false")
 	}
 	var got [][]string
 	for _, c := range calls {
@@ -98,15 +95,12 @@ func TestCollectBootDiag(t *testing.T) {
 	}
 }
 
-// TestCollectBootDiagTotal: once the whole limit is used up, the items left are not run; each item's limit is what is
-// left of the whole when that is shorter. The clock is a fake one that only each run moves (150 ms), so a busy CI
-// runner cannot change how many items run (ModAVD/ModAVD#142).
 func TestCollectBootDiagTotal(t *testing.T) {
 	dir := testutil.TempDir(t)
 	now := time.Date(2026, 11, 7, 10, 0, 0, 0, time.UTC)
-	saved := bootDiagNow
-	bootDiagNow = func() time.Time { return now }
-	t.Cleanup(func() { bootDiagNow = saved })
+	saved := BootDiagNow
+	BootDiagNow = func() time.Time { return now }
+	t.Cleanup(func() { BootDiagNow = saved })
 	var limits []time.Duration
 	run := func(ctx context.Context, w io.Writer, timeout time.Duration, args ...string) adb.Result {
 		limits = append(limits, timeout)
@@ -114,29 +108,27 @@ func TestCollectBootDiagTotal(t *testing.T) {
 		now = now.Add(150 * time.Millisecond)
 		return adb.Result{}
 	}
-	if !collectBootDiag(context.Background(), dir, "h", 200*time.Millisecond, run) {
-		t.Fatal("collectBootDiag = false")
+	if !CollectBootDiag(context.Background(), dir, "h", 200*time.Millisecond, run) {
+		t.Fatal("CollectBootDiag = false")
 	}
 	if want := []time.Duration{200 * time.Millisecond, 50 * time.Millisecond}; !slices.Equal(limits, want) {
 		t.Fatalf("limits %v, want %v", limits, want)
 	}
 	b, _ := os.ReadFile(filepath.Join(dir, "summary.txt"))
-	if n := strings.Count(string(b), "没收（总时限到了）"); n != len(bootDiagItems)-2 {
-		t.Errorf("%d items not run, want %d:\n%s", n, len(bootDiagItems)-2, b)
+	if n := strings.Count(string(b), "没收（总时限到了）"); n != len(BootDiagItems)-2 {
+		t.Errorf("%d items not run, want %d:\n%s", n, len(BootDiagItems)-2, b)
 	}
 }
 
-// TestCollectBootDiagNothing: no item gave anything.
 func TestCollectBootDiagNothing(t *testing.T) {
 	run := func(ctx context.Context, w io.Writer, timeout time.Duration, args ...string) adb.Result {
 		return adb.Result{Code: -1, Out: "error: device offline"}
 	}
-	if collectBootDiag(context.Background(), testutil.TempDir(t), "h", time.Minute, run) {
-		t.Fatal("collectBootDiag = true without any output")
+	if CollectBootDiag(context.Background(), testutil.TempDir(t), "h", time.Minute, run) {
+		t.Fatal("CollectBootDiag = true without any output")
 	}
 }
 
-// TestBootFailed: a cancel is not a failed boot; a deadline that ran out (create's own) is.
 func TestBootFailed(t *testing.T) {
 	failure := errs.New(errs.Timeout, "启动超时")
 	canceled, cancel := context.WithCancel(context.Background())
@@ -155,8 +147,8 @@ func TestBootFailed(t *testing.T) {
 		{"canceled, other error", canceled, failure, false},
 		{"deadline", expired, errs.Wrap(errs.Canceled, context.DeadlineExceeded, "已取消"), true},
 	} {
-		if got := bootFailed(c.ctx, c.err); got != c.want {
-			t.Errorf("%s: bootFailed = %v", c.name, got)
+		if got := BootFailed(c.ctx, c.err); got != c.want {
+			t.Errorf("%s: BootFailed = %v", c.name, got)
 		}
 	}
 }

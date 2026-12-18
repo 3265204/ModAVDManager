@@ -56,9 +56,9 @@ const (
 	// Between prepare and HOME the graceful path records what it needs for ModAVD/ModAVD#89 (stop_record.go), within
 	// what prepare left of those 4 s minus 1 s (beforeShutdownBudget), so the 14 s for Android and these sums stand.
 	adbServerStartOnClose  = 4 * time.Second
-	homeTimeout            = 2 * time.Second
-	shutdownSyncTimeout    = 2 * time.Second
-	gracefulDeadline       = 24 * time.Second
+	homeTimeout            = contract.HomeTimeout
+	shutdownSyncTimeout    = contract.ShutdownSyncTimeout
+	gracefulDeadline       = contract.GracefulDeadline
 	syncTimeout            = 3 * time.Second
 	consoleKillTimeout     = 3 * time.Second
 	closeTimeout           = 12 * time.Second
@@ -68,8 +68,8 @@ const (
 	fallbackKillMax        = 5 * time.Second
 	fallbackForceKillWait  = 1 * time.Second
 	minFreeDiskGBToBoot    = precheck.MinFreeDiskGBToBoot
-	logKeepPerInstance     = 10
-	logsDirMaxBytes        = 1 << 30
+	logKeepPerInstance     = contract.LogKeepPerInstance
+	logsDirMaxBytes        = contract.LogsDirMaxBytes
 	guestDirtyExpireCs     = 200
 	guestDirtyWritebackCs  = 100
 	balloonReportingOrder  = 9
@@ -113,6 +113,22 @@ func (m *Manager) withLog(sink logx.Sink) *Manager {
 	c := *m
 	c.Log = m.Log.Tee(sink)
 	c.ADB = m.ADB.Derive(c.Log, c.logcatAfterReregister)
+	return &c
+}
+
+func (m *Manager) withRuntime(r *root.Root) *Manager {
+	c := *m
+	c.Root = r
+	c.ADB = m.ADB.Derive(c.Log, c.logcatAfterReregister)
+	c.ADB.Root = r
+	c.ADB.Booting = func(serial string) bool {
+		port, ok := consolePortOfSerial(serial)
+		if !ok {
+			return false
+		}
+		i, ok := r.Ports().IndexOfConsole(port)
+		return ok && c.booting(i)
+	}
 	return &c
 }
 

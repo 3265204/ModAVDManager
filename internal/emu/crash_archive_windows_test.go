@@ -137,7 +137,7 @@ func TestDiagnosticCrashRejectsSameSizeReplacement(t *testing.T) {
 	if err := os.WriteFile(source, []byte("SECRET"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chtimes(source, selected.info.ModTime(), selected.info.ModTime()); err != nil {
+	if err := os.Chtimes(source, selected.Info.ModTime(), selected.Info.ModTime()); err != nil {
 		t.Fatal(err)
 	}
 	if err := m.copyAndPublishCrash(context.Background(), 0, state, selected); err == nil {

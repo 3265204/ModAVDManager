@@ -1,5 +1,5 @@
 // Copyright 2026 Ji Mao Cai
-package emu
+package diag
 
 import (
 	"context"
@@ -24,13 +24,15 @@ import (
 	"modavd/internal/root"
 )
 
+// DiagnosticArchiveArg routes the hidden crash-dump archiver helper subcommand.
 const DiagnosticArchiveArg = "__diagnostic_crashes"
 
-func (m *Manager) waitCrashArchiveStopped(ctx context.Context, i int) error {
+// WaitCrashArchiveStopped waits briefly for any background crash-dump archive copy to release its lock.
+func (s *Service) WaitCrashArchiveStopped(ctx context.Context, i int) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	l, free, err := host.Lock(m.lockPath(i, "crash-copy"), 5*time.Second)
+	l, free, err := host.Lock(s.LockPath(i, "crash-copy"), 5*time.Second)
 	if err != nil {
 		return err
 	}
@@ -43,51 +45,55 @@ func (m *Manager) waitCrashArchiveStopped(ctx context.Context, i int) error {
 
 var diagnosticCrashDB = regexp.MustCompile(`(?i)^emu-crash-[0-9]+\.[0-9]+\.[0-9]+-mas\.db$`)
 
-type crashScanState struct {
+// CrashScanState persists the crashpad scan watermark for an instance's diagnostic session.
+type CrashScanState struct {
 	Policy  diagnostics.State
 	Through time.Time
 }
 
-type crashSource struct {
-	path    string
-	db      string
-	info    fs.FileInfo
-	parents []crashParent
+// CrashSource describes one validated crashpad .dmp candidate and its ancestor directories.
+type CrashSource struct {
+	Path    string
+	DB      string
+	Info    fs.FileInfo
+	Parents []CrashParent
 }
 
-type crashParent struct {
-	path string
-	info fs.FileInfo
+// CrashParent captures an ancestor directory's identity for TOCTOU validation.
+type CrashParent struct {
+	Path string
+	Info fs.FileInfo
 }
 
-func (m *Manager) crashScanPath(i int) string {
-	return filepath.Join(m.Root.LogsDir(), "."+root.AvdName(i)+"-crashscan.json")
+// CrashScanPath is <logs>/.mas_<i>-crashscan.json.
+func (s *Service) CrashScanPath(i int) string {
+	return filepath.Join(s.Root.LogsDir(), "."+root.AvdName(i)+"-crashscan.json")
 }
 
-// startDiagnosticArchive starts bounded background work which survives a short CLI. Ordinary starts do not scan
-// crashpad at all. Each helper owns only one instance and exits after this copy, rather than becoming a service.
-func (m *Manager) startDiagnosticArchive(i int) {
+// StartDiagnosticArchive starts bounded background crash-dump copying when diagnostics is enabled.
+func (s *Service) StartDiagnosticArchive(i int) {
 	if !root.CurrentPlatform().Windows() {
 		return
 	}
-	states, err := diagnostics.Read(m.Root)
+	states, err := diagnostics.Read(s.Root)
 	if err != nil {
-		m.Log.Warnf("实例 %d 读不了诊断策略，未复制崩溃转储: %v", i, err)
+		s.log().Warnf("实例 %d 读不了诊断策略，未复制崩溃转储: %v", i, err)
 		return
 	}
 	state := states[i]
 	if !state.Enabled {
 		return
 	}
-	_, err = host.StartOrphan(filepath.Join(m.Root.Dir, "tools", root.CurrentPlatform().CLI()), []string{DiagnosticArchiveArg,
-		m.Root.Dir, strconv.Itoa(i), state.Since, state.CreatedAt, time.Now().UTC().Format(time.RFC3339Nano)},
-		host.StartOptions{Env: m.ADB.Env()})
+	_, err = host.StartOrphan(filepath.Join(s.Root.Dir, "tools", root.CurrentPlatform().CLI()), []string{DiagnosticArchiveArg,
+		s.Root.Dir, strconv.Itoa(i), state.Since, state.CreatedAt, time.Now().UTC().Format(time.RFC3339Nano)},
+		host.StartOptions{Env: s.ADB.Env()})
 	if err != nil {
-		m.Log.Warnf("实例 %d 诊断转储后台复制没起来，下次开机重试: %v", i, err)
+		s.log().Warnf("实例 %d 诊断转储后台复制没起来，下次开机重试: %v", i, err)
 	}
 }
 
-func RunDiagnosticArchive(args []string, stderr io.Writer) int {
+// RunDiagnosticArchive runs the orphaned crash-dump archiver helper.
+func RunDiagnosticArchive(args []string, stderr io.Writer, newSvc func(*root.Root, *logx.Logger) *Service) int {
 	if len(args) != 5 {
 		return 2
 	}
@@ -104,39 +110,40 @@ func RunDiagnosticArchive(args []string, stderr io.Writer) int {
 	if err != nil {
 		return 1
 	}
-	m := New(r, logx.New(logx.JSONSink(stderr, logx.Info)))
+	s := newSvc(r, logx.New(logx.JSONSink(stderr, logx.Info)))
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	expected := diagnostics.State{Enabled: true, Since: args[2], CreatedAt: args[3]}
-	if err := m.archiveDiagnosticCrashes(ctx, i, expected, through); err != nil {
-		m.Log.Warnf("实例 %d 诊断转储未复制完整，下次开机重试: %v", i, err)
+	if err := s.ArchiveDiagnosticCrashes(ctx, i, expected, through); err != nil {
+		s.log().Warnf("实例 %d 诊断转储未复制完整，下次开机重试: %v", i, err)
 		return 1
 	}
 	return 0
 }
 
-func (m *Manager) archiveDiagnosticCrashes(ctx context.Context, i int, expected diagnostics.State, through time.Time) error {
-	lock, ok, err := host.Lock(m.lockPath(i, "crash-copy"), 5*time.Second)
+// ArchiveDiagnosticCrashes copies new crashpad dumps into the instance's diagnostic archive.
+func (s *Service) ArchiveDiagnosticCrashes(ctx context.Context, i int, expected diagnostics.State, through time.Time) error {
+	lock, ok, err := host.Lock(s.LockPath(i, "crash-copy"), 5*time.Second)
 	if err != nil {
 		return err
 	}
 	if !ok {
 		return nil
-	} // another boot's helper is still working; its watermark is not advanced for this request
+	}
 	defer lock.Unlock()
-	states, err := diagnostics.Read(m.Root)
+	states, err := diagnostics.Read(s.Root)
 	if err != nil {
 		return err
 	}
 	if !expected.Enabled || states[i] != expected {
 		return nil
 	}
-	if err := m.pruneCrashStaging(i); err != nil {
+	if err := s.PruneCrashStaging(i); err != nil {
 		return err
 	}
 	since := through.Add(-diagnostics.MaxAge)
-	var previous crashScanState
-	if b, err := root.ReadFileShared(m.crashScanPath(i)); err == nil {
+	var previous CrashScanState
+	if b, err := root.ReadFileShared(s.CrashScanPath(i)); err == nil {
 		if err := json.Unmarshal(b, &previous); err != nil {
 			return err
 		}
@@ -146,7 +153,7 @@ func (m *Manager) archiveDiagnosticCrashes(ctx context.Context, i int, expected 
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	sources, err := diagnosticCrashSources(since, through)
+	sources, err := DiagnosticCrashSources(since, through)
 	if err != nil {
 		return err
 	}
@@ -164,7 +171,7 @@ func (m *Manager) archiveDiagnosticCrashes(ctx context.Context, i int, expected 
 			case <-copyCtx.Done():
 				return
 			case <-ticker.C:
-				current, err := diagnostics.Read(m.Root)
+				current, err := diagnostics.Read(s.Root)
 				if err != nil || current[i] != expected {
 					cancel()
 					return
@@ -174,58 +181,56 @@ func (m *Manager) archiveDiagnosticCrashes(ctx context.Context, i int, expected 
 	}()
 	for _, source := range sources {
 		if err := copyCtx.Err(); err != nil {
-			if m.crashPolicyChanged(i, expected) {
+			if s.CrashPolicyChanged(i, expected) {
 				return nil
 			}
 			return err
 		}
-		if source.info.Size() > diagnostics.MaxBytes {
-			return fmt.Errorf("转储 %s 超过诊断保留总量，未复制", source.info.Name())
+		if source.Info.Size() > diagnostics.MaxBytes {
+			return fmt.Errorf("转储 %s 超过诊断保留总量，未复制", source.Info.Name())
 		}
-		free, err := diagnosticDiskFree(m.Root.LogsDir())
+		free, err := DiagnosticDiskFree(s.Root.LogsDir())
 		if err != nil {
 			return err
 		}
-		if free < diagnostics.MinFreeBytes+uint64(source.info.Size()) {
+		if free < diagnostics.MinFreeBytes+uint64(source.Info.Size()) {
 			return fmt.Errorf("磁盘空间不足，转储复制暂缓")
 		}
-		if err := m.copyAndPublishCrash(copyCtx, i, expected, source); err != nil {
-			if m.crashPolicyChanged(i, expected) {
+		if err := s.CopyAndPublishCrash(copyCtx, i, expected, source); err != nil {
+			if s.CrashPolicyChanged(i, expected) {
 				return nil
 			}
 			return err
 		}
 	}
-	// A partial or interrupted copy never moves the watermark. Config + retention locks are short and contain
-	// only publication/state writes, so a large copy cannot delay another instance's start or logcat rotation.
-	config, err := m.Root.LockInstanceConfig(i)
+	config, err := s.Root.LockInstanceConfig(i)
 	if err != nil {
 		return err
 	}
 	defer config.Unlock()
-	retention, err := m.retentionLock()
+	retention, err := s.RetentionLock()
 	if err != nil {
 		return err
 	}
 	defer retention.Unlock()
-	states, err = diagnostics.Read(m.Root)
+	states, err = diagnostics.Read(s.Root)
 	if err != nil {
 		return err
 	}
 	if states[i] != expected || copyCtx.Err() != nil {
 		return nil
 	}
-	if _, err := m.instance(i); err != nil {
+	if _, err := s.Instance(i); err != nil {
 		return err
 	}
 	if previous.Policy == expected && previous.Through.After(through) {
 		return nil
 	}
-	b, err := json.Marshal(crashScanState{Policy: expected, Through: through})
+	b, err := json.Marshal(CrashScanState{Policy: expected, Through: through})
 	if err != nil {
 		return err
 	}
-	path := m.crashScanPath(i)
+	path := s.CrashScanPath(i)
 	tmp := path + "." + strconv.Itoa(os.Getpid()) + ".tmp"
 	defer os.Remove(tmp)
 	if err := os.WriteFile(tmp, b, 0o600); err != nil {
@@ -234,18 +239,20 @@ func (m *Manager) archiveDiagnosticCrashes(ctx context.Context, i int, expected 
 	return os.Rename(tmp, path)
 }
 
-func (m *Manager) crashPolicyChanged(i int, expected diagnostics.State) bool {
-	states, err := diagnostics.Read(m.Root)
+// CrashPolicyChanged reports whether diagnostics metadata for instance i no longer equals expected.
+func (s *Service) CrashPolicyChanged(i int, expected diagnostics.State) bool {
+	states, err := diagnostics.Read(s.Root)
 	return err == nil && states[i] != expected
 }
 
-func (m *Manager) pruneCrashStaging(i int) error {
-	lock, err := m.retentionLock()
+// PruneCrashStaging removes stale crash-dump staging temp files for instance i.
+func (s *Service) PruneCrashStaging(i int) error {
+	lock, err := s.RetentionLock()
 	if err != nil {
 		return err
 	}
 	defer lock.Unlock()
-	entries, err := os.ReadDir(m.Root.LogsDir())
+	entries, err := os.ReadDir(s.Root.LogsDir())
 	if err != nil {
 		return err
 	}
@@ -254,7 +261,7 @@ func (m *Manager) pruneCrashStaging(i int) error {
 		if !strings.HasPrefix(entry.Name(), prefix) || !entry.Type().IsRegular() {
 			continue
 		}
-		path := filepath.Join(m.Root.LogsDir(), entry.Name())
+		path := filepath.Join(s.Root.LogsDir(), entry.Name())
 		info, err := snapshotLog(path)
 		if err != nil {
 			if errors.Is(err, os.ErrNotExist) {
@@ -265,18 +272,19 @@ func (m *Manager) pruneCrashStaging(i int) error {
 		if !info.Mode().IsRegular() {
 			continue
 		}
-		if busy, gone := fileInUse(path); busy || gone {
+		if busy, gone := FileInUse(path); busy || gone {
 			continue
 		}
-		if removeLog(logFile{path: path, name: entry.Name(), size: info.Size(), mtime: info.ModTime(), info: info}, m.Log) == unlinkFailed {
+		if RemoveLog(LogFile{Path: path, Name: entry.Name(), Size: info.Size(), Mtime: info.ModTime(), Info: info}, s.log()) == UnlinkFailed {
 			return fmt.Errorf("未完成的转储副本 %s 无法清理", entry.Name())
 		}
 	}
 	return nil
 }
 
-func diagnosticCrashSources(since, through time.Time) ([]crashSource, error) {
-	var sources []crashSource
+// DiagnosticCrashSources scans crashpad databases for .dmp files in [since, through].
+func DiagnosticCrashSources(since, through time.Time) ([]CrashSource, error) {
+	var sources []CrashSource
 	seen := map[string]bool{}
 	var bases []string
 	if local := os.Getenv("LOCALAPPDATA"); local != "" {
@@ -333,13 +341,13 @@ func diagnosticCrashSources(since, through time.Time) ([]crashSource, error) {
 				if !info.Mode().IsRegular() || !strings.HasSuffix(strings.ToLower(entry.Name()), ".dmp") || info.ModTime().Before(since) || info.ModTime().After(through) {
 					return nil
 				}
-				candidate := crashSource{path: path, db: db.Name(), info: info}
+				candidate := CrashSource{Path: path, DB: db.Name(), Info: info}
 				for parent := filepath.Dir(path); ; parent = filepath.Dir(parent) {
 					parentInfo, ok := parents[parent]
 					if !ok {
 						return fmt.Errorf("转储父目录身份未知: %s", parent)
 					}
-					candidate.parents = append(candidate.parents, crashParent{path: parent, info: parentInfo})
+					candidate.Parents = append(candidate.Parents, CrashParent{Path: parent, Info: parentInfo})
 					if strings.EqualFold(parent, base) {
 						break
 					}
@@ -352,14 +360,15 @@ func diagnosticCrashSources(since, through time.Time) ([]crashSource, error) {
 			}
 		}
 	}
-	sort.Slice(sources, func(a, b int) bool { return sources[a].info.ModTime().Before(sources[b].info.ModTime()) })
+	sort.Slice(sources, func(a, b int) bool { return sources[a].Info.ModTime().Before(sources[b].Info.ModTime()) })
 	return sources, nil
 }
 
-func crashParentsUnchanged(source crashSource) bool {
-	for _, parent := range source.parents {
-		current, err := snapshotLog(parent.path)
-		if err != nil || !current.IsDir() || current.Mode()&os.ModeSymlink != 0 || !os.SameFile(parent.info, current) {
+// CrashParentsUnchanged re-verifies all ancestor directories of source against TOCTOU swaps.
+func CrashParentsUnchanged(source CrashSource) bool {
+	for _, parent := range source.Parents {
+		current, err := snapshotLog(parent.Path)
+		if err != nil || !current.IsDir() || current.Mode()&os.ModeSymlink != 0 || !os.SameFile(parent.Info, current) {
 			return false
 		}
 	}
@@ -378,65 +387,67 @@ func (r crashContextReader) Read(b []byte) (int, error) {
 	return r.reader.Read(b)
 }
 
-var copyDiagnosticDump = func(ctx context.Context, output io.Writer, input io.Reader, size int64) (int64, error) {
+// CopyDiagnosticDump copies a bounded crash dump under ctx; tests replace it.
+var CopyDiagnosticDump = func(ctx context.Context, output io.Writer, input io.Reader, size int64) (int64, error) {
 	return io.Copy(output, io.LimitReader(crashContextReader{ctx: ctx, reader: input}, size))
 }
 
-func (m *Manager) copyAndPublishCrash(ctx context.Context, i int, expected diagnostics.State, source crashSource) error {
-	if !crashParentsUnchanged(source) {
+// CopyAndPublishCrash copies one validated crash dump and publishes it under retention and config locks.
+func (s *Service) CopyAndPublishCrash(ctx context.Context, i int, expected diagnostics.State, source CrashSource) error {
+	if !CrashParentsUnchanged(source) {
 		return fmt.Errorf("转储目录身份变化，未复制")
 	}
-	input, err := root.OpenShared(source.path)
+	input, err := root.OpenShared(source.Path)
 	if err != nil {
 		return err
 	}
 	defer input.Close()
 	opened, err := input.Stat()
-	if err != nil || !opened.Mode().IsRegular() || !os.SameFile(source.info, opened) || opened.Size() != source.info.Size() || !opened.ModTime().Equal(source.info.ModTime()) {
+	if err != nil || !opened.Mode().IsRegular() || !os.SameFile(source.Info, opened) || opened.Size() != source.Info.Size() || !opened.ModTime().Equal(source.Info.ModTime()) {
 		return fmt.Errorf("转储身份变化，未复制")
 	}
-	if err := os.MkdirAll(m.Root.LogsDir(), 0o755); err != nil {
+	if err := os.MkdirAll(s.Root.LogsDir(), 0o755); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(m.Root.LogsDir(), "."+root.AvdName(i)+"-crash-copy-")
+	tmp, err := os.CreateTemp(s.Root.LogsDir(), "."+root.AvdName(i)+"-crash-copy-")
 	if err != nil {
 		return err
 	}
 	defer os.Remove(tmp.Name())
 	hash := sha256.New()
-	n, copyErr := copyDiagnosticDump(ctx, io.MultiWriter(tmp, hash), input, opened.Size())
+	n, copyErr := CopyDiagnosticDump(ctx, io.MultiWriter(tmp, hash), input, opened.Size())
 	closeErr := tmp.Close()
-	current, statErr := snapshotLog(source.path)
+	current, statErr := snapshotLog(source.Path)
 	finished, handleErr := input.Stat()
 	if err := errors.Join(copyErr, closeErr, statErr, handleErr, ctx.Err()); err != nil {
 		return err
 	}
 	if n != opened.Size() || !current.Mode().IsRegular() || !os.SameFile(opened, current) || !os.SameFile(opened, finished) ||
 		current.Size() != opened.Size() || finished.Size() != opened.Size() || !current.ModTime().Equal(opened.ModTime()) ||
-		!finished.ModTime().Equal(opened.ModTime()) || !crashParentsUnchanged(source) {
+		!finished.ModTime().Equal(opened.ModTime()) || !CrashParentsUnchanged(source) {
 		return fmt.Errorf("复制时转储变化，未发布")
 	}
-	config, err := m.Root.LockInstanceConfig(i)
+	config, err := s.Root.LockInstanceConfig(i)
 	if err != nil {
 		return err
 	}
 	defer config.Unlock()
-	retention, err := m.retentionLock()
+	retention, err := s.RetentionLock()
 	if err != nil {
 		return err
 	}
 	defer retention.Unlock()
-	states, err := diagnostics.Read(m.Root)
+	states, err := diagnostics.Read(s.Root)
 	if err != nil {
 		return err
 	}
 	if states[i] != expected || ctx.Err() != nil {
 		return nil
 	}
-	if _, err := m.instance(i); err != nil {
+	if _, err := s.Instance(i); err != nil {
 		return err
 	}
-	dir := filepath.Join(m.Root.LogsDir(), root.AvdName(i)+"-crashdumps")
+	dir := filepath.Join(s.Root.LogsDir(), root.AvdName(i)+"-crashdumps")
 	if info, err := snapshotLog(dir); err == nil && (!info.IsDir() || info.Mode()&os.ModeSymlink != 0) {
 		return fmt.Errorf("诊断转储目录不是常规目录")
 	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -454,8 +465,8 @@ func (m *Manager) copyAndPublishCrash(ctx context.Context, i int, expected diagn
 		return err
 	}
 	defer guard.Close()
-	dbHash := sha256.Sum256([]byte(source.db))
-	name := hex.EncodeToString(dbHash[:4]) + "-" + hex.EncodeToString(hash.Sum(nil)[:12]) + "-" + source.info.Name()
+	dbHash := sha256.Sum256([]byte(source.DB))
+	name := hex.EncodeToString(dbHash[:4]) + "-" + hex.EncodeToString(hash.Sum(nil)[:12]) + "-" + source.Info.Name()
 	if err := os.Chtimes(tmp.Name(), opened.ModTime(), opened.ModTime()); err != nil {
 		return err
 	}
@@ -463,10 +474,10 @@ func (m *Manager) copyAndPublishCrash(ctx context.Context, i int, expected diagn
 		return err
 	}
 	guard.Close()
-	plan, err := m.diagnosticCleanup(i, false)
+	plan, err := s.DiagnosticCleanup(i, false)
 	if err != nil {
 		return err
 	}
-	_, _, err = applyCleanup(plan, m.Log)
+	_, _, err = ApplyCleanup(plan, s.log())
 	return err
 }

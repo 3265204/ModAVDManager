@@ -62,6 +62,7 @@ import (
 	"time"
 
 	"modavd/internal/adb"
+	"modavd/internal/emu/contract"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
@@ -105,7 +106,7 @@ const guestHomeScript = downloadDiskProbe + guestHomeCommand
 var (
 	startingQemuWait = 10 * time.Second
 	startingQemuPoll = 500 * time.Millisecond
-	homeWait         = 2 * time.Second
+	homeWait         = contract.HomeWait
 	// shutdownResends is how many times gracefulShutdown sends the shutdown command again when the guest took no
 	// notice of it, shutdownResendGap how long it waits before each (ModAVD/ModAVD#320). Both inside the graceful
 	// window, so no limit moves.
@@ -759,10 +760,7 @@ func syncBeforeKill(log *logx.Logger, i int, problem string, timeout time.Durati
 }
 
 func stopCanceled(ctx context.Context, i int) error {
-	if err := ctx.Err(); err != nil {
-		return errs.Wrap(errs.Canceled, err, fmt.Sprintf("已取消（实例 %d 可能仍在关机）", i))
-	}
-	return nil
+	return contract.StopCanceled(ctx, i)
 }
 
 // stopOpsFor are the real side effects on qemu process p of instance i.
