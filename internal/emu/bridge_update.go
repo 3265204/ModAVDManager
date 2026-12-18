@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"modavd/internal/emu/bridgejournal"
 	emudisk "modavd/internal/emu/disk"
+	"modavd/internal/emu/guestfix"
 	"modavd/internal/emu/inststatus"
 	"os"
 	"path/filepath"
@@ -78,14 +79,14 @@ func (m *Manager) updateBridgeLocked(ctx context.Context, i int, opt StartOption
 	mm := m.withLog(col.Sink())
 	if b, blocked := mm.bridgeUpdateBlocked(ctx, i); blocked {
 		detail := ""
-		if b.detail != "" {
-			detail = "（" + b.detail + "）"
+		if b.Detail != "" {
+			detail = "（" + b.Detail + "）"
 		}
 		if bridgeStale {
 			mm.Log.Warnf("实例 %d 的执行桥文件和根目录里的载荷不一样，但%s%s；更新要冷启动一次，这次先不更新，"+
-				"下次由 modavd 或管理器开机时再更新", i, b.what, detail)
+				"下次由 modavd 或管理器开机时再更新", i, b.What, detail)
 		} else {
-			mm.Log.Warnf("实例 %d 的应用安装器需要更新，但%s%s；下次由 modavd 或管理器开机时再更新", i, b.what, detail)
+			mm.Log.Warnf("实例 %d 的应用安装器需要更新，但%s%s；下次由 modavd 或管理器开机时再更新", i, b.What, detail)
 		}
 		res.Warnings = append(res.Warnings, col.Messages()...)
 		return res, nil
@@ -190,14 +191,14 @@ func (m *Manager) updateBridgeLocked(ctx context.Context, i int, opt StartOption
 
 // bridgeUpdateBlocked: an install holds the guest lock or an app is in the foreground (the rules of owedMountGate,
 // checked once; nothing stays held), so the update, which restarts adbd and boots cold, waits.
-func (m *Manager) bridgeUpdateBlocked(ctx context.Context, i int) (mountBlocker, bool) {
+func (m *Manager) bridgeUpdateBlocked(ctx context.Context, i int) (guestfix.MountBlocker, bool) {
 	l, free, err := host.TryLock(m.guestLockPath(i))
 	if err != nil || !free {
-		return installBlocker(err), true
+		return guestfix.InstallBlocker(err), true
 	}
 	l.Unlock()
-	if allowed, front := guestFixMountAllowed(m.shell(ctx, i, foregroundProbeScript, 0).Out); !allowed {
-		return foregroundBlocker(front), true
+	if allowed, front := guestfix.MountAllowed(m.shell(ctx, i, guestfix.ForegroundProbeScript, 0).Out); !allowed {
+		return guestfix.ForegroundBlocker(front), true
 	}
-	return mountBlocker{}, false
+	return guestfix.MountBlocker{}, false
 }

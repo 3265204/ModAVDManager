@@ -13,9 +13,14 @@
 | ADB 等待、收养进程或继续未完成的设置 | [bootwait](bootwait/)、[bootsetup](bootsetup/)、[runtimeproc](runtimeproc/) | [start.go](start.go) 共享同一次启动的锁、进程身份和取消原因 |
 | 宿主启动参数、开机后调优 | [hostlaunch](hostlaunch/) 和 [hostsched](hostsched/) | [afterboot.go](afterboot.go) 将宿主和 [guesttune](guesttune/) 客体步骤编排在一起 |
 | 执行桥的跨重启进度、备份回写、内容核对 | [bridgeboot](bridgeboot/)、[bridgepayload](bridgepayload/)、[bridgejournal](bridgejournal/)、[bridgebackup](bridgebackup/) | [bridge_recovery.go](bridge_recovery.go) 保持原实例的事务锁，绑定历史进程与实际操作 |
-| 客体桌面与图形渲染 | [guesthome](guesthome/)、[guesttune](guesttune/) | [guestsetup.go](guestsetup.go) 绑定选定的客体操作；[bootsetup](bootsetup/) 决定首启步骤 |
+| 客体桌面与图形渲染 | [guesthome](guesthome/)、[guesttune](guesttune/) | [facades.go](facades.go) 绑定选定的客体操作；[bootsetup](bootsetup/) 决定首启步骤 |
+| 客体库补丁挂不挂、状态怎么判、覆盖层烘焙计划 | [guestfix](guestfix/) | [guestfix.go](guestfix.go)、[guestbake.go](guestbake.go) 绑定本轮 ADB、锁和推送；[afterboot.go](afterboot.go) 决定何时执行 |
+| 系统安装器要不要装、失败后怎么恢复 | [installerx](installerx/) | [facades.go](facades.go) 转接 Manager 调用，[bridge.go](bridge.go) 与 [start.go](start.go) 绑定锁、重启与恢复顺序 |
+| KernelSU 启用、ramdisk 证明与 Next 模块 | [ksu](ksu/) | [facades.go](facades.go)、[afterboot_next.go](afterboot_next.go) 绑定本机校验、锁与试启动 |
+| Next 服务配置、回执与执行桥列表 | [nextbridge](nextbridge/) | [facades.go](facades.go)、[bridge_next_control.go](bridge_next_control.go) 绑定本轮启停与状态 |
+| linker64 别名、直接链接与准确 SIGSEGV | [guestlinker](guestlinker/)、[directchain](directchain/)、[nosigsegv](nosigsegv/) | [facades.go](facades.go) 绑定本轮客体连接与调用时机 |
 | 新引擎窗口为什么没起来或没退出 | [windowproc](windowproc/) | [window.go](window.go) 核对窗口所属的启动轮次 |
-| 开机读到哪份 modavd.toml，输入法要不要升级 | [instsettings](../instsettings/)、[guestime](guestime/) | [launch.go](launch.go)、[ime.go](ime.go) 绑定当前实例 |
+| 开机读到哪份 modavd.toml，输入法要不要升级 | [instsettings](../instsettings/)、[guestime](guestime/) | [launch.go](launch.go)、[facades.go](facades.go) 绑定当前实例 |
 
 ## 功能包索引
 
@@ -50,6 +55,13 @@
 - [bridgejournal/](bridgejournal/README.md)：执行桥恢复记录和重试判定，不做回滚。
 - [bridgebackup/](bridgebackup/README.md)：执行桥离线覆盖层备份、校验与回滚文件。
 - [guesthome/](guesthome/README.md)：客体桌面安装、迁移和校验。
+- [guestfix/](guestfix/README.md)：客体库补丁协议、挂载判定和覆盖层烘焙规则。
+- [guestlinker/](guestlinker/README.md)：API 37 linker64 符号名别名挂载与缓存记录。
+- [directchain/](directchain/README.md)：转译层直接链接属性与报告。
+- [nosigsegv/](nosigsegv/README.md)：每游戏准确 SIGSEGV 开关属性与回读。
+- [installerx/](installerx/README.md)：系统安装器部署、校验与恢复状态机。
+- [ksu/](ksu/README.md)：KernelSU 启用、ramdisk 证明与 Next 模块。
+- [nextbridge/](nextbridge/README.md)：Next 服务配置、回执与执行桥列表规则。
 - [apkinstall/](apkinstall/README.md)：APK 安装。
 - [launchapp/](launchapp/README.md)：启动客体应用。
 - [gameimport/](gameimport/README.md)：游戏导入。
@@ -72,3 +84,4 @@
 - 功能包不导入 `modavd/internal/emu`，只接收实际需要的路径、已选进程、锁或小型回调。多个功能确实共用的数据协议才进入 contract。
 - 在功能目录写能单独运行的测试；使用真实 Manager 拼接多个服务、验证生命周期锁和平台后端的测试留在根包。调试一个包用 `go test ./internal/emu/<包名>`，改过接线再执行 `go test ./...` 和 `go vet ./...`。
 - 根包仍管理能够同时触及启动、关机和客体的公共入口与跨阶段锁；真正的等待、初始化和提交顺序在功能包。当操作跨多个功能时，传入同一实例已经选定的进程或轮次，不再引入并行的入口。
+- 根包对各功能包的门面与接线集中在 [facades.go](facades.go)（平台相关部分在 [facades_windows.go](facades_windows.go)）；根包测试按领域与构建平台合并成 12 个文件，每个合并段开头注明原文件。

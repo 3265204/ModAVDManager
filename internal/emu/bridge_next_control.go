@@ -5,10 +5,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"modavd/internal/adb"
 	"modavd/internal/avd"
+	"modavd/internal/emu/nextbridge"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/guestpatch"
@@ -121,20 +121,11 @@ func (m *Manager) setNextBridge(ctx context.Context, i int, old, state string) e
 // read-only reader probe (Enforcing, boot complete, entry, both pinned files,
 // property label and all lists); never print its output or trust a stale boot.
 func nextBridgeVerified(r adb.Result, bootID string, baseline *nextBridgeLists) bool {
-	lines := strings.Split(strings.ReplaceAll(r.Out, "\r\n", "\n"), "\n")
-	if r.Code != 0 || len(lines) != 6 || !isUUID(bootID) || lines[0] != bootID || lines[5] != "ok" {
-		return false
+	if baseline == nil {
+		return nextbridge.Verified(r, bootID, nil)
 	}
-	lists := nextBridgeLists(lines[1:4])
-	for _, list := range lists {
-		if !validNextCSV(list) {
-			return false
-		}
-	}
-	if baseline != nil {
-		return *baseline == lists && lines[4] == ""
-	}
-	return lines[4] == "" || validNextMarker(lines[4])
+	lists := nextbridge.Lists(*baseline)
+	return nextbridge.Verified(r, bootID, &lists)
 }
 
 func (m *Manager) confirmNextBridge(ctx context.Context, in *avd.Instance, bootID, action string, settings *instsettings.Settings) bool {
