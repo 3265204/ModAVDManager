@@ -10,8 +10,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-	"time"
 
+	"modavd/internal/emu/precheck"
 	"modavd/internal/engine"
 	"modavd/internal/jsonord"
 	"modavd/internal/root"
@@ -53,25 +53,20 @@ func imageChoiceManager(t *testing.T, classicImg, nextImg, nextEngine bool) *Man
 	if nextImg {
 		image(spec.ImageSysdir)
 	}
-	pass := accelResult{OK: true, Detail: "WHPX(10.0.26200) is installed and usable."}
-	key := strings.ToLower(r.Dir)
-	accelCache.Lock()
-	accelCache.m[key] = accelCacheEntry{at: time.Now(), res: pass}
-	accelCache.m[key+"|"+root.NextEngineName] = accelCacheEntry{at: time.Now(), res: pass}
-	accelCache.Unlock()
+	pass := precheck.AccelResult{OK: true, Detail: "WHPX(10.0.26200) is installed and usable."}
+	precheck.SetAccelCacheForTest(r.Dir, engine.Classic, pass)
+	precheck.SetAccelCacheForTest(r.Dir, engine.Next, pass)
 	t.Cleanup(func() {
-		accelCache.Lock()
-		delete(accelCache.m, key)
-		delete(accelCache.m, key+"|"+root.NextEngineName)
-		accelCache.Unlock()
+		precheck.ClearAccelCacheForTest(r.Dir, engine.Classic)
+		precheck.ClearAccelCacheForTest(r.Dir, engine.Next)
 	})
-	saved := vulkanProbeArgv
-	t.Cleanup(func() { vulkanProbeArgv = saved })
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	vulkanProbeArgv = func() ([]string, error) { return []string{exe, "-test.run=^TestVulkanProbeHelperProcess$"}, nil }
+	t.Cleanup(precheck.SetVulkanProbeArgvForTest(func() ([]string, error) {
+		return []string{exe, "-test.run=^TestVulkanProbeHelperProcess$"}, nil
+	}))
 	t.Setenv("MODAVD_TEST_VKPROBE_CHILD", "1")
 	return m
 }
@@ -132,17 +127,14 @@ func createClassic(t *testing.T, m *Manager) {
 }
 
 // setAccelResults replaces the cached acceleration answers of the two engines of m's root (imageChoiceManager cleans up).
-func setAccelResults(m *Manager, classic, next accelResult) {
-	key := strings.ToLower(m.Root.Dir)
-	accelCache.Lock()
-	accelCache.m[key] = accelCacheEntry{at: time.Now(), res: classic}
-	accelCache.m[key+"|"+root.NextEngineName] = accelCacheEntry{at: time.Now(), res: next}
-	accelCache.Unlock()
+func setAccelResults(m *Manager, classic, next precheck.AccelResult) {
+	precheck.SetAccelCacheForTest(m.Root.Dir, engine.Classic, classic)
+	precheck.SetAccelCacheForTest(m.Root.Dir, engine.Next, next)
 }
 
 var (
-	accelPass = accelResult{OK: true, Detail: "WHPX(10.0.26200) is installed and usable."}
-	accelFail = accelResult{OK: false, Detail: "WHPX is not installed"}
+	accelPass = precheck.AccelResult{OK: true, Detail: "WHPX(10.0.26200) is installed and usable."}
+	accelFail = precheck.AccelResult{OK: false, Detail: "WHPX is not installed"}
 )
 
 func imageRow(t *testing.T, c CheckResult, id string) (ComponentStatus, bool) {
@@ -291,7 +283,7 @@ func TestCheckClassicOnlyRootIsReady(t *testing.T) {
 func TestCheckAccelerationIsTheNewEngines(t *testing.T) {
 	for _, c := range []struct {
 		name          string
-		classic, next accelResult
+		classic, next precheck.AccelResult
 	}{
 		{"new engine passes, classic fails", accelFail, accelPass},
 		{"new engine fails, classic passes", accelPass, accelFail},
@@ -301,7 +293,7 @@ func TestCheckAccelerationIsTheNewEngines(t *testing.T) {
 			m := imageChoiceManager(t, true, true, true)
 			setAccelResults(m, c.classic, c.next)
 			got := runImageCheck(t, m)
-			want := accelItem(c.next, accelSummary(c.next.Detail))
+			want := precheck.AccelItem(c.next)
 			if acc := got.byID["acceleration"]; !reflect.DeepEqual(acc, want) {
 				t.Errorf("acceleration = %+v, want %+v", acc, want)
 			}
@@ -444,7 +436,7 @@ func TestCheckMixedRootChecksBothEngines(t *testing.T) {
 			if got.res.Ready != wantReady {
 				t.Errorf("mixed root ready=%t, want %t: %s", got.res.Ready, wantReady, got.raw)
 			}
-			if _, failed := firstBlockingFailure(got.res.Items); failed == wantReady {
+			if _, failed := precheck.FirstBlockingFailure(got.res.Items); failed == wantReady {
 				t.Errorf("legacy blocking items contradict root readiness: %s", got.raw)
 			}
 			for _, k := range []engine.Kind{engine.Classic, engine.Next} {
@@ -473,7 +465,7 @@ func TestCheckClassicOnlyMissingNextProbeIsAComponentHint(t *testing.T) {
 			createClassic(t, m)
 			if tc.nextInstalled {
 				spec, _ := engine.For(engine.Next)
-				if err := os.Remove(m.accelCheckExe(spec)); err != nil {
+				if err := os.Remove(m.prechecker().AccelCheckExe(spec)); err != nil {
 					t.Fatal(err)
 				}
 			}

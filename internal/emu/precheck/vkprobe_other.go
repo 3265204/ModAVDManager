@@ -1,6 +1,6 @@
 //go:build !windows
 
-package emu
+package precheck
 
 func winErrorText(err error) string { return err.Error() }
 

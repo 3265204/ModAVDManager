@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"modavd/internal/emu/precheck"
 	"modavd/internal/engine"
-	"modavd/internal/root"
 )
 
 const accelFakeEnv = "MODAVD_TEST_ACCEL_FAKE"
@@ -71,7 +71,7 @@ func TestCheckAccelerationProbesEachEngine(t *testing.T) {
 		t.Skip("the new engine is Windows-only")
 	}
 	classicExe := m.Root.EmulatorExe()
-	nextExe := m.accelCheckExe(spec)
+	nextExe := m.prechecker().AccelCheckExe(spec)
 	copyTestExe(t, classicExe)
 	copyTestExe(t, nextExe)
 	classicKey := strings.ToLower(filepath.Clean(classicExe))
@@ -110,11 +110,9 @@ func TestCheckAccelerationProbesEachEngine(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	cached := func() (classic, next accelCacheEntry, classicOK, nextOK bool) {
-		accelCache.Lock()
-		defer accelCache.Unlock()
-		classic, classicOK = accelCache.m[strings.ToLower(m.Root.Dir)]
-		next, nextOK = accelCache.m[strings.ToLower(m.Root.Dir)+"|"+root.NextEngineName]
+	cached := func() (classic, next precheck.AccelResult, classicOK, nextOK bool) {
+		classic, classicOK = precheck.CachedAccelForTest(m.Root.Dir, engine.Classic)
+		next, nextOK = precheck.CachedAccelForTest(m.Root.Dir, engine.Next)
 		return
 	}
 
@@ -123,9 +121,9 @@ func TestCheckAccelerationProbesEachEngine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	saved := vulkanProbeArgv
-	t.Cleanup(func() { vulkanProbeArgv = saved })
-	vulkanProbeArgv = func() ([]string, error) { return []string{exe, "-test.run=^TestVulkanProbeHelperProcess$"}, nil }
+	t.Cleanup(precheck.SetVulkanProbeArgvForTest(func() ([]string, error) {
+		return []string{exe, "-test.run=^TestVulkanProbeHelperProcess$"}, nil
+	}))
 
 	t.Setenv("MODAVD_TEST_VKPROBE_CHILD", "1")
 	t.Setenv(accelFakeEnv, cfgPath)
@@ -155,11 +153,11 @@ func TestCheckAccelerationProbesEachEngine(t *testing.T) {
 		t.Fatalf("calls = %v, want both probes once", got)
 	}
 	classic, next, classicOK, nextOK := cached()
-	if !classicOK || classic.res.OK {
-		t.Fatalf("classic cache = %+v (%v), want the failure", classic.res, classicOK)
+	if !classicOK || classic.OK {
+		t.Fatalf("classic cache = %+v (%v), want the failure", classic, classicOK)
 	}
-	if !nextOK || !next.res.OK {
-		t.Fatalf("next cache = %+v (%v), want the success", next.res, nextOK)
+	if !nextOK || !next.OK {
+		t.Fatalf("next cache = %+v (%v), want the success", next, nextOK)
 	}
 
 	// The other way round: only the new engine's result changes.
@@ -169,8 +167,8 @@ func TestCheckAccelerationProbesEachEngine(t *testing.T) {
 		t.Fatal(err)
 	}
 	classic, next, _, _ = cached()
-	if !classic.res.OK || next.res.OK {
-		t.Fatalf("classic = %+v, next = %+v; want success and failure", classic.res, next.res)
+	if !classic.OK || next.OK {
+		t.Fatalf("classic = %+v, next = %+v; want success and failure", classic, next)
 	}
 
 	// Preview variable off: the new engine is still probed; the variable changes nothing.

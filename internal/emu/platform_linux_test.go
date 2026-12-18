@@ -7,12 +7,13 @@ import (
 	"os"
 	"testing"
 
+	"modavd/internal/emu/precheck"
 	"modavd/internal/errs"
 	"modavd/internal/root"
 )
 
 func TestLinuxClassicPreflight(t *testing.T) {
-	if _, failed := firstBlockingFailure([]CheckItem{{ID: "disk", Blocking: true}}); !failed {
+	if _, failed := precheck.FirstBlockingFailure([]CheckItem{{ID: "disk", Blocking: true}}); !failed {
 		t.Fatal("unknown free space permitted a boot")
 	}
 	const usable = "KVM (version 12) is installed and usable."
@@ -28,7 +29,7 @@ func TestLinuxClassicPreflight(t *testing.T) {
 		{0, "KVM is not usable.", false},
 		{0, "WHPX is installed and usable", false},
 	} {
-		if got := parseAccelCheck(tc.exit, tc.output); got.OK != tc.ready {
+		if got := precheck.ParseAccelCheck(tc.exit, tc.output); got.OK != tc.ready {
 			t.Errorf("exit %d, %q: %+v", tc.exit, tc.output, got)
 		}
 	}

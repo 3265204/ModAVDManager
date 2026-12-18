@@ -16,6 +16,7 @@ import (
 	"modavd/internal/avd"
 	"modavd/internal/bosskey"
 	"modavd/internal/diagnostics"
+	"modavd/internal/emu/precheck"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
@@ -223,9 +224,9 @@ func (m *Manager) FreeIndexes(n int) ([]int, error) {
 // errs.PrecheckFailed with that item's reason and advice. A batch create asks before each instance, so a run of new
 // instances stops before the disk fills up; a free space that cannot be read does not stop it.
 func (m *Manager) CreateSpaceError() error {
-	target := diskExistingAncestor(m.Root.AvdHome())
+	target := precheck.DiskExistingAncestor(m.Root.AvdHome())
 	free, err := hostDiskFree(target)
-	it := diskItem(diskDrive(target), free, err)
+	it := precheck.DiskItem(precheck.DiskDrive(target), free, err)
 	if it.OK == nil || *it.OK {
 		return nil
 	}

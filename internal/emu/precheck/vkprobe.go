@@ -1,4 +1,4 @@
-package emu
+package precheck
 
 // The Vulkan check: which GPUs Vulkan can use on this host. Port of AUTO-MAS app/utils/windows/vulkan_probe.py (the
 // probe) and precheck.py probe_vulkan / vulkan_item_from_probe (the judgement).
@@ -110,7 +110,7 @@ func vkParseProperties(b []byte) vkDevice {
 		name = name[:n]
 	}
 	return vkDevice{
-		Name:       strings.ToValidUTF8(string(name), "�"),
+		Name:       strings.ToValidUTF8(string(name), "\uFFFD"),
 		Type:       int32(binary.LittleEndian.Uint32(b[vkDeviceTypeOffset:])),
 		APIVersion: vkVersionText(binary.LittleEndian.Uint32(b[0:])),
 		VendorID:   binary.LittleEndian.Uint32(b[8:]),
@@ -137,7 +137,7 @@ type vkProbeDevice struct {
 // parseProbeOutput reads the last non-empty stdout line of the child.
 func parseProbeOutput(stdout []byte, exitCode int, stderr []byte) vkProbe {
 	var last string
-	for _, line := range strings.Split(strings.ToValidUTF8(string(stdout), "�"), "\n") {
+	for _, line := range strings.Split(strings.ToValidUTF8(string(stdout), "\uFFFD"), "\n") {
 		if t := strings.TrimRight(line, "\r"); t != "" {
 			last = t
 		}
@@ -154,7 +154,7 @@ func parseProbeOutput(stdout []byte, exitCode int, stderr []byte) vkProbe {
 	}
 	if last == "" || json.Unmarshal([]byte(last), &raw) != nil {
 		msg := fmt.Sprintf("探测进程退出码 %d，没有结果", exitCode)
-		if t := tail(strings.ToValidUTF8(string(stderr), "�"), 300); t != "" {
+		if t := tail(strings.ToValidUTF8(string(stderr), "\uFFFD"), 300); t != "" {
 			msg += "：" + t
 		}
 		return vkProbe{ProbeError: msg}
@@ -176,7 +176,7 @@ var vulkanCache struct {
 // result for 10 minutes, a timeout for 1 minute (a hanging driver should not cost every check and boot 30 s);
 // "no Vulkan" clears the cache, so a freshly installed driver shows up at once. A probe that could not run or gave
 // no result leaves the cache as it was (probe_vulkan returns before _remember_vulkan then).
-func (m *Manager) probeVulkan(ctx context.Context, useCache bool) vkProbe {
+func (c *Checker) probeVulkan(ctx context.Context, useCache bool) vkProbe {
 	if useCache {
 		vulkanCache.Lock()
 		cached, until := vulkanCache.res, vulkanCache.until
@@ -219,6 +219,13 @@ var vulkanProbeArgv = func() ([]string, error) {
 		return nil, err
 	}
 	return []string{exe, VulkanProbeArg}, nil
+}
+
+// SetVulkanProbeArgvForTest overrides the child command used for Vulkan probing and returns a restore function.
+func SetVulkanProbeArgvForTest(fn func() ([]string, error)) func() {
+	saved := vulkanProbeArgv
+	vulkanProbeArgv = fn
+	return func() { vulkanProbeArgv = saved }
 }
 
 func runVulkanProbeChild(ctx context.Context) vkProbe {

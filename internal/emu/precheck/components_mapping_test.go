@@ -1,4 +1,4 @@
-package emu
+package precheck
 
 import (
 	"encoding/json"

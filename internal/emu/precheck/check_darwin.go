@@ -1,6 +1,6 @@
 //go:build darwin
 
-package emu
+package precheck
 
 import (
 	"context"
@@ -14,7 +14,7 @@ import (
 
 // platformCheckItems validates image metadata as well as the platform row.
 // A directory named arm64-v8a must not silently make an x86 image compatible.
-func (m *Manager) platformCheckItems() []CheckItem {
+func (c *Checker) platformCheckItems() []CheckItem {
 	it := CheckItem{ID: "guest-architecture", Title: "客体架构", OK: checkOK(false), Blocking: true,
 		Advice: "请使用 macos-arm64 版 ModAVD 和对应的 Apple Silicon 系统镜像"}
 	p := root.CurrentPlatform()
@@ -23,7 +23,7 @@ func (m *Manager) platformCheckItems() []CheckItem {
 		return []CheckItem{it}
 	}
 	it.Advice = fmt.Sprintf("请补齐%s；不要使用其他 Android 版本或 x86_64 镜像", p.SystemImageName)
-	props := filepath.Join(m.Root.RuntimeSDK(), p.SystemImageDir, "source.properties")
+	props := filepath.Join(c.Root.RuntimeSDK(), p.SystemImageDir, "source.properties")
 	data, err := root.ReadFileShared(props)
 	if err != nil {
 		it.OK = nil
@@ -51,7 +51,7 @@ func (m *Manager) platformCheckItems() []CheckItem {
 	return []CheckItem{it}
 }
 
-func (m *Manager) graphicsItem(ctx context.Context, _ bool) CheckItem {
+func (c *Checker) graphicsItem(ctx context.Context, _ bool) CheckItem {
 	// system_profiler reports host Metal support, not the emulator's Vulkan
 	// loader or bundled graphics stack. Keep this diagnostic non-blocking.
 	devices, err := host.MetalDevices(ctx)

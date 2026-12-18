@@ -1,4 +1,4 @@
-package emu
+package precheck
 
 // Host checks before a boot. Port of AUTO-MAS precheck.py (+ host.py check_acceleration / parse_accel_check):
 // directory path, components, emulator version, hardware virtualization, Vulkan, disk, memory. Each item has ok,
@@ -18,6 +18,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -30,9 +31,11 @@ import (
 
 	"modavd/internal/adb"
 	"modavd/internal/avd"
+	"modavd/internal/emu/contract"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
+	"modavd/internal/logx"
 	"modavd/internal/root"
 )
 
@@ -43,6 +46,9 @@ const (
 		"软件渲染，游戏会占满 CPU，性能会很差"
 	testPackageAdvice = `请把 ModAVD 内测包解压到这个目录（解压后目录里应有 sdk\emulator）`
 
+	accelCheckTimeout  = 60 * time.Second
+	vulkanProbeTimeout = 30 * time.Second
+
 	// How long a result of the same check is reused within one process (MCP server): AUTO-MAS
 	// _ACCEL_CACHE_SECONDS, VULKAN_PROBE_CACHE_SECONDS, VULKAN_PROBE_TIMEOUT_CACHE_SECONDS.
 	accelCacheFor         = 120 * time.Second
@@ -50,14 +56,52 @@ const (
 	vulkanTimeoutCacheFor = 60 * time.Second
 )
 
+// Checker runs read-only host and component checks on one ModAVD root.
+type Checker struct {
+	Root          *root.Root
+	Log           *logx.Logger
+	Env           func() []string
+	RootInfo      func() contract.RootInfo
+	EngineOptions func() []contract.EngineOption
+	DiskFree      func(string) (uint64, error)
+}
+
+func (c *Checker) log() *logx.Logger {
+	if c.Log != nil {
+		return c.Log
+	}
+	return logx.Nop()
+}
+
+func (c *Checker) diskFree(path string) (uint64, error) {
+	if c.DiskFree != nil {
+		return c.DiskFree(path)
+	}
+	return host.DiskFree(path)
+}
+
+func (c *Checker) rootInfo() contract.RootInfo {
+	if c.RootInfo != nil {
+		return c.RootInfo()
+	}
+	return contract.RootInfo{}
+}
+
+func (c *Checker) engineOptions() []contract.EngineOption {
+	if c.EngineOptions != nil {
+		return c.EngineOptions()
+	}
+	return nil
+}
+
 // Check runs all host checks (path, components, emulator, acceleration, vulkan, disk).
-func (m *Manager) Check(ctx context.Context, opt CheckOptions) (*CheckResult, error) {
+func (c *Checker) Check(ctx context.Context, opt CheckOptions) (*CheckResult, error) {
 	// The check panel reflects requirements for new Next instances and any existing Classic instances.
 	// Keep the separate per-engine boot checks, especially when only one engine is ready.
-	showEngines := len(m.engineOptions()) > 0
+	showEngines := len(c.engineOptions()) > 0
 	needClassic, hasNext, knownMixed := false, false, false
 	if showEngines {
-		needClassic, hasNext, knownMixed = m.instanceEngines()
+		needClassic, hasNext, knownMixed = c.instanceEngines()
 	}
 	// A single-engine folder checks its own requirements (or Next for the
 	// first create on Windows). A verified mixed folder can boot if either
@@ -65,32 +109,32 @@ func (m *Manager) Check(ctx context.Context, opt CheckOptions) (*CheckResult, er
 	nextRequired := showEngines && (hasNext || !needClassic)
 	classicOnly := showEngines && !nextRequired
 	mixed := showEngines && needClassic && hasNext
-	classicRows := m.Root.Components()
-	nextRows := componentsFor(m.Root, engine.Next)
+	classicRows := c.Root.Components()
+	nextRows := ComponentsFor(c.Root, engine.Next)
 	comps := checkComponentRows(classicRows, nextRows, showEngines, needClassic)
 
 	// The slow ones (a child process each) run side by side, like AUTO-MAS run_prechecks.
 	// The acceleration probe is per engine (its own launcher, its own cache entry, as
-	// in precheckBeforeLaunch): the classic result is the check's own item, and when
+	// in BeforeLaunch): the classic result is the check's own item, and when
 	// another engine is offered it is probed too, so neither engine's result decides
 	// for the other.
 	var accel, nextAccel, vulkan CheckItem
 	var wg sync.WaitGroup
-	wg.Go(func() { accel = m.accelerationCheckItem(ctx, !opt.Refresh, engine.Classic, mixed) })
+	wg.Go(func() { accel = c.accelerationCheckItem(ctx, !opt.Refresh, engine.Classic, mixed) })
 	if showEngines {
-		wg.Go(func() { nextAccel = m.accelerationCheckItem(ctx, !opt.Refresh, engine.Next, mixed || classicOnly) })
+		wg.Go(func() { nextAccel = c.accelerationCheckItem(ctx, !opt.Refresh, engine.Next, mixed || classicOnly) })
 	}
-	wg.Go(func() { vulkan = m.graphicsItem(ctx, !opt.Refresh) })
+	wg.Go(func() { vulkan = c.graphicsItem(ctx, !opt.Refresh) })
 	wg.Wait()
 	if err := ctxErr(ctx); err != nil {
 		return nil, err
 	}
 
-	classicEmulator := platformEmulatorItem(m.emulatorFacts())
-	var nextFacts emulatorFacts
+	classicEmulator := platformEmulatorItem(c.emulatorFacts())
+	var nextFacts EmulatorFacts
 	var nextEmulator CheckItem
 	if showEngines {
-		nextFacts = m.emulatorFactsFor(engine.Next)
+		nextFacts = c.EmulatorFactsFor(engine.Next)
 		nextEmulator = platformEmulatorItem(nextFacts)
 	}
 	hostAccel, hostEmulator := accel, classicEmulator
@@ -101,7 +145,7 @@ func (m *Manager) Check(ctx context.Context, opt CheckOptions) (*CheckResult, er
 	var newInstance *CheckItem
 	switch {
 	case classicOnly:
-		componentCheck = componentsItem(classicRows, func(missing []string) string { return m.missingAdviceFor(engine.Classic, missing) })
+		componentCheck = ComponentsItem(classicRows, func(missing []string) string { return c.MissingAdviceFor(engine.Classic, missing) })
 		missing := requiredMissing(nextRows)
 		// The ordinary component check leaves the emulator to its own
 		// blocking item. In a Classic-only root the missing Next package
@@ -111,24 +155,24 @@ func (m *Manager) Check(ctx context.Context, opt CheckOptions) (*CheckResult, er
 		}
 		if len(missing) > 0 {
 			newInstance = &CheckItem{ID: "new-instance", Title: "新建实例", OK: checkOK(false), Blocking: false,
-				Reason: "新建实例还缺：" + strings.Join(missing, "、"), Advice: m.missingAdviceFor(engine.Next, missing)}
+				Reason: "新建实例还缺：" + strings.Join(missing, "、"), Advice: c.MissingAdviceFor(engine.Next, missing)}
 		}
 	case showEngines:
-		componentCheck = componentsItem(comps, func(missing []string) string { return m.missingAdviceFor(engine.Next, missing) })
+		componentCheck = ComponentsItem(comps, func(missing []string) string { return c.MissingAdviceFor(engine.Next, missing) })
 	default:
-		componentCheck = componentsItem(comps, func(missing []string) string { return m.missingAdviceFor(engine.Classic, missing) })
+		componentCheck = ComponentsItem(comps, func(missing []string) string { return c.MissingAdviceFor(engine.Classic, missing) })
 	}
 	if mixed {
 		hostEmulator.Title, hostAccel.Title = "新引擎模拟器版本", "新引擎硬件虚拟化"
 	}
-	items := []CheckItem{pathItem(m.Root.Dir), componentCheck, hostEmulator, hostAccel}
+	items := []CheckItem{pathItem(c.Root.Dir), componentCheck, hostEmulator, hostAccel}
 	if mixed {
 		classicEmulator.ID, classicEmulator.Title = "emulator-classic", "经典引擎模拟器版本"
 		classicAccel := accel
 		classicAccel.ID, classicAccel.Title = "acceleration-classic", "经典引擎硬件虚拟化"
 		items = append(items, classicEmulator, classicAccel)
 	}
-	items = append(items, vulkan, m.diskItemNow())
+	items = append(items, vulkan, c.DiskItemNow())
 	if newInstance != nil {
 		items = append(items, *newInstance)
 	}
@@ -146,37 +190,37 @@ func (m *Manager) Check(ctx context.Context, opt CheckOptions) (*CheckResult, er
 			items = append(items, hint)
 		}
 	}
-	items = append(items, m.platformCheckItems()...)
-	if it, ok := portsItem(m.Root.Ports(), m.Root.CheckPorts()); ok {
+	items = append(items, c.platformCheckItems()...)
+	if it, ok := portsItem(c.Root.Ports(), c.Root.CheckPorts()); ok {
 		items = append(items[:1], append([]CheckItem{it}, items[1:]...)...)
 	}
-	res := &CheckResult{RootInfo: m.RootInfo(), Ready: true, Items: items, Components: ComponentStatuses(comps)}
+	res := &CheckResult{RootInfo: c.rootInfo(), Ready: true, Items: items, Components: ComponentStatuses(comps)}
 	if showEngines {
 		// Explicitly distinguish this direct list of required rows from the older either-image view.
 		res.SystemImage = &SystemImageInfo{Choice: false, SatisfiedBy: []string{}, Images: []SystemImageState{}}
-		for _, c := range comps {
+		for _, comp := range comps {
 			kind := ""
-			switch c.ID {
+			switch comp.ID {
 			case "system-image":
 				kind = root.NextEngineName
 			case "classic-system-image":
 				kind = root.ClassicEngineName
 			}
 			if kind != "" {
-				res.SystemImage.Images = append(res.SystemImage.Images, SystemImageState{Kind: kind, Name: c.Name, Installed: c.Installed})
-				if c.Installed {
+				res.SystemImage.Images = append(res.SystemImage.Images, SystemImageState{Kind: kind, Name: comp.Name, Installed: comp.Installed})
+				if comp.Installed {
 					res.SystemImage.SatisfiedBy = append(res.SystemImage.SatisfiedBy, kind)
 				}
 			}
 		}
 	}
-	if _, failed := firstBlockingFailure(items); failed {
+	if _, failed := FirstBlockingFailure(items); failed {
 		res.Ready = false
 	}
 	// The page judges each instance by its engine: the engine entries are there
 	// whenever the create form can offer one.
 	if res.PreviewEngines {
-		res.EngineChecks = m.engineChecks(items, map[engine.Kind]CheckItem{
+		res.EngineChecks = c.EngineChecks(items, map[engine.Kind]CheckItem{
 			engine.Classic: accel,
 			engine.Next:    nextAccel,
 		})
@@ -224,8 +268,8 @@ func summarizeMixedEngineChecks(res *CheckResult) {
 // An unknown engine keeps the Classic requirements visible, but does not
 // establish that an actual Classic instance can boot. An unreadable inventory
 // retains both sets of requirements without claiming a verified mixed root.
-func (m *Manager) instanceEngines() (needClassic, next, knownMixed bool) {
-	instances, err := avd.List(m.Root)
+func (c *Checker) instanceEngines() (needClassic, next, knownMixed bool) {
+	instances, err := avd.List(c.Root)
 	if err != nil {
 		return true, true, false
 	}
@@ -255,24 +299,24 @@ func checkComponentRows(classic, next []root.ComponentStatus, useNext, needClass
 	}
 	out := append([]root.ComponentStatus(nil), next...)
 	if needClassic {
-		for _, c := range classic {
-			if c.ID == "system-image" {
-				c.ID = "classic-system-image"
-				out = append(out, c)
+		for _, comp := range classic {
+			if comp.ID == "system-image" {
+				comp.ID = "classic-system-image"
+				out = append(out, comp)
 			}
 		}
 	}
 	return out
 }
 
-// engineChecks is each engine's boot gate for the page, next to the root's one
+// EngineChecks is each engine's boot gate for the page, next to the root's one
 // check: the common items (path, ports, disk …) plus that engine's components,
 // emulator and acceleration, judged as a boot of it would be. accel is each
 // engine's own acceleration item, from the same per-engine probe and cache as
-// precheckBeforeLaunch, so one launcher's failure never blocks the other engine.
+// BeforeLaunch, so one launcher's failure never blocks the other engine.
 // Each existing instance has its own boot verdict; the other engine's
 // failures and new-instance notices are not common requirements.
-func (m *Manager) engineChecks(items []CheckItem, accel map[engine.Kind]CheckItem) []EngineCheck {
+func (c *Checker) EngineChecks(items []CheckItem, accel map[engine.Kind]CheckItem) []EngineCheck {
 	common := make([]CheckItem, 0, len(items))
 	for _, it := range items {
 		// these are about one engine's own files or launcher; each engine gets its own below
@@ -285,14 +329,14 @@ func (m *Manager) engineChecks(items []CheckItem, accel map[engine.Kind]CheckIte
 	}
 	var out []EngineCheck
 	for _, k := range []engine.Kind{engine.Classic, engine.Next} {
-		comps := componentsFor(m.Root, k)
+		comps := ComponentsFor(c.Root, k)
 		own := make([]CheckItem, 0, len(common)+1)
 		own = append(own, common...)
 		if it, ok := accel[k]; ok {
 			own = append(own, it)
 		}
-		out = append(out, engineCheck(k, comps, platformEmulatorItem(m.emulatorFactsFor(k)), own,
-			func(missing []string) string { return m.missingAdviceFor(k, missing) }))
+		out = append(out, engineCheck(k, comps, platformEmulatorItem(c.EmulatorFactsFor(k)), own,
+			func(missing []string) string { return c.MissingAdviceFor(k, missing) }))
 	}
 	return out
 }
@@ -303,8 +347,8 @@ func engineCheck(k engine.Kind, comps []root.ComponentStatus, emuItem CheckItem,
 	e := EngineCheck{Kind: string(k), Ready: true, Missing: missingComponentIDs(comps)}
 	items := make([]CheckItem, 0, len(common)+2)
 	items = append(items, common...)
-	items = append(items, componentsItem(comps, advice), emuItem)
-	if _, failed := firstBlockingFailure(items); failed {
+	items = append(items, ComponentsItem(comps, advice), emuItem)
+	if _, failed := FirstBlockingFailure(items); failed {
 		e.Ready = false
 	}
 	return e
@@ -314,69 +358,56 @@ func engineCheck(k engine.Kind, comps []root.ComponentStatus, emuItem CheckItem,
 // engine's table order.
 func missingComponentIDs(comps []root.ComponentStatus) []string {
 	var ids []string
-	for _, c := range comps {
-		if !c.Optional && !c.Installed {
-			ids = append(ids, c.ID)
+	for _, comp := range comps {
+		if !comp.Optional && !comp.Installed {
+			ids = append(ids, comp.ID)
 		}
 	}
 	return ids
 }
 
-// ComponentStatuses is root's component list in the JSON shape of check's "components" (every field always present),
-// which `components status` returns too. Never nil.
-func ComponentStatuses(comps []root.ComponentStatus) []ComponentStatus {
-	out := []ComponentStatus{}
-	for _, c := range comps {
-		out = append(out, ComponentStatus{
-			ID: c.ID, Name: c.Name, Version: c.Version, Build: c.Build,
-			Installed: c.Installed, Optional: c.Optional, LocalSDK: c.LocalSDK,
-		})
-	}
-	return out
-}
-
-// precheckBeforeLaunch: the blocking checks before a boot (path, components, emulator, acceleration, disk),
-// errs.PrecheckFailed / errs.NotReady for the first failing one; vulkan only warns. Order and messages as AUTO-MAS
-// check_before_launch. Host memory is not checked: the page file makes up for physical memory, so only the emulator
-// knows whether it gets the instance's memory, and a boot that does not is reported as such (bootOutOfMemory).
+// BeforeLaunch runs the blocking checks before a boot (path, components, emulator, acceleration, disk),
+// returning errs.PrecheckFailed / errs.NotReady for the first failing one; vulkan only warns. Order and messages as
+// AUTO-MAS check_before_launch. Host memory is not checked: the page file makes up for physical memory, so only the
+// emulator knows whether it gets the instance's memory, and a boot that does not is reported as such (bootOutOfMemory).
 //
 // k is the engine of the instance about to boot: the component check reads the same engine as prepareLaunch.
-func (m *Manager) precheckBeforeLaunch(ctx context.Context, k engine.Kind, launchDisk func() CheckItem) error {
-	comps := componentsFor(m.Root, k)
+func (c *Checker) BeforeLaunch(ctx context.Context, k engine.Kind, launchDisk func() CheckItem) error {
+	comps := ComponentsFor(c.Root, k)
 	items := []CheckItem{
-		pathItem(m.Root.Dir),
-		componentsItem(comps, func(missing []string) string { return m.missingAdviceFor(k, missing) }),
-		platformEmulatorItem(m.emulatorFactsFor(k)),
-		m.accelerationItem(ctx, true, k),
+		pathItem(c.Root.Dir),
+		ComponentsItem(comps, func(missing []string) string { return c.MissingAdviceFor(k, missing) }),
+		platformEmulatorItem(c.EmulatorFactsFor(k)),
+		c.accelerationItem(ctx, true, k),
 	}
 	if err := ctxErr(ctx); err != nil {
 		return err
 	}
 	items = append(items, launchDisk())
-	items = append(items, m.platformCheckItems()...)
+	items = append(items, c.platformCheckItems()...)
 	if err := ctxErr(ctx); err != nil {
 		return err
 	}
 	// Components that are not installed (ok == nil) are stopped by the components item first; only clear failures
 	// stop the boot.
-	if bad, failed := firstBlockingFailure(items); failed {
+	if bad, failed := FirstBlockingFailure(items); failed {
 		return precheckError(bad, func() error {
 			// MissingError returns *errs.Error: keep a nil pointer from becoming a non-nil error.
-			if e := m.Root.MissingErrorFor(string(k), requiredMissing(comps)); e != nil {
+			if e := c.Root.MissingErrorFor(string(k), requiredMissing(comps)); e != nil {
 				return e
 			}
 			return nil
 		})
 	}
-	vulkan := m.graphicsItem(ctx, true)
+	vulkan := c.graphicsItem(ctx, true)
 	if err := ctxErr(ctx); err != nil {
 		return err
 	}
 	if vulkan.OK != nil && !*vulkan.OK {
-		m.Log.Warnf("ModAVD 开机前检查：%s", itemMessage(vulkan))
+		c.log().Warnf("ModAVD 开机前检查：%s", itemMessage(vulkan))
 	}
 	items = append(items, vulkan)
-	m.Log.Infof("%s", precheckSummary(items))
+	c.log().Infof("%s", precheckSummary(items))
 	return nil
 }
 
@@ -392,10 +423,10 @@ func itemMessage(it CheckItem) string {
 	return it.Reason
 }
 
-// firstBlockingFailure is the first blocking failure. On macOS and Linux an unknown
+// FirstBlockingFailure is the first blocking failure. On macOS and Linux an unknown
 // blocking result also prevents readiness; a failed host query is no approval
 // to boot. The existing Windows treatment of unknown results is preserved.
-func firstBlockingFailure(items []CheckItem) (CheckItem, bool) {
+func FirstBlockingFailure(items []CheckItem) (CheckItem, bool) {
 	blockUnknown := runtime.GOOS == "darwin" || root.CurrentPlatform().Linux()
 	for _, it := range items {
 		if it.Blocking && ((it.OK != nil && !*it.OK) || (blockUnknown && it.OK == nil)) {
@@ -477,9 +508,9 @@ func portsItem(plan root.PortPlan, bad *errs.Error) (CheckItem, bool) {
 // own item (AUTO-MAS REQUIRED_COMPONENTS = platform tools, system image).
 func requiredComponents(comps []root.ComponentStatus) []root.ComponentStatus {
 	var out []root.ComponentStatus
-	for _, c := range comps {
-		if !c.Optional && c.ID != "emulator" {
-			out = append(out, c)
+	for _, comp := range comps {
+		if !comp.Optional && comp.ID != "emulator" {
+			out = append(out, comp)
 		}
 	}
 	return out
@@ -487,42 +518,42 @@ func requiredComponents(comps []root.ComponentStatus) []root.ComponentStatus {
 
 func requiredMissing(comps []root.ComponentStatus) []string {
 	var missing []string
-	for _, c := range requiredComponents(comps) {
-		if !c.Installed {
-			missing = append(missing, c.Name)
+	for _, comp := range requiredComponents(comps) {
+		if !comp.Installed {
+			missing = append(missing, comp.Name)
 		}
 	}
 	return missing
 }
 
-// missingFor is Root.Missing for an engine: every required component that is
+// MissingFor is Root.Missing for an engine: every required component that is
 // not installed. For the classic engine it is exactly Root.Missing().
-func missingFor(r *root.Root, k engine.Kind) []string {
+func MissingFor(r *root.Root, k engine.Kind) []string {
 	var missing []string
-	for _, c := range componentsFor(r, k) {
-		if !c.Optional && !c.Installed {
-			missing = append(missing, c.Name)
+	for _, comp := range ComponentsFor(r, k) {
+		if !comp.Optional && !comp.Installed {
+			missing = append(missing, comp.Name)
 		}
 	}
 	return missing
 }
 
-// componentsFor is the component list the boot checks read for engine k, so
-// prepareLaunch and precheckBeforeLaunch always judge the same engine. The
+// ComponentsFor is the component list the boot checks read for engine k, so
+// prepareLaunch and BeforeLaunch always judge the same engine. The
 // classic engine keeps root.Components() exactly; the new engine's list (its
 // launcher, the API 37 image) is root.EngineComponents.
-func componentsFor(r *root.Root, k engine.Kind) []root.ComponentStatus {
+func ComponentsFor(r *root.Root, k engine.Kind) []root.ComponentStatus {
 	return r.EngineComponents(string(k))
 }
 
-// componentsItem: advice gives the advice for the missing names.
-func componentsItem(comps []root.ComponentStatus, advice func(missing []string) string) CheckItem {
+// ComponentsItem: advice gives the advice for the missing names.
+func ComponentsItem(comps []root.ComponentStatus, advice func(missing []string) string) CheckItem {
 	required := requiredComponents(comps)
 	missing := requiredMissing(comps)
 	if len(missing) == 0 {
 		names := make([]string, len(required))
-		for k, c := range required {
-			names[k] = c.Name
+		for k, comp := range required {
+			names[k] = comp.Name
 		}
 		return CheckItem{ID: "components", Title: "组件", OK: checkOK(true), Blocking: true, Reason: strings.Join(names, "、")}
 	}
@@ -540,21 +571,21 @@ func ImageChoiceOf(r *root.Root) root.ImageChoice {
 	return r.ImageChoice(ok && engine.Offered(spec) && r.NextEngineAvailable())
 }
 
-// missingAdviceFor is the advice for one engine's missing components. A
+// MissingAdviceFor is the advice for one engine's missing components. A
 // missing Android 14 image says it is no longer downloaded, with no fetch
 // fallback for it; other missing parts keep their advice (the new engine's
 // image is fetched with components fetch --engine next, its own files only
 // come with the package).
-func (m *Manager) missingAdviceFor(k engine.Kind, missing []string) string {
+func (c *Checker) MissingAdviceFor(k engine.Kind, missing []string) string {
 	// only Windows stopped downloading the Android 14 image; other hosts keep the advice they had
 	if root.CurrentPlatform().Windows() && slices.Contains(missing, root.SystemImageName) {
 		rest := slices.DeleteFunc(slices.Clone(missing), func(name string) bool { return name == root.SystemImageName })
 		if len(rest) == 0 {
 			return root.ClassicImageMissing
 		}
-		return root.ClassicImageMissing + "；" + m.missingAdviceFor(k, rest)
+		return root.ClassicImageMissing + "；" + c.MissingAdviceFor(k, rest)
 	}
-	if e := m.Root.MissingErrorFor(string(k), missing); e != nil && e.Advice != "" {
+	if e := c.Root.MissingErrorFor(string(k), missing); e != nil && e.Advice != "" {
 		return e.Advice
 	}
 	if k == engine.Next {
@@ -563,8 +594,8 @@ func (m *Manager) missingAdviceFor(k engine.Kind, missing []string) string {
 	return root.FetchAdvice()
 }
 
-// emulatorFacts is what emulatorItem judges.
-type emulatorFacts struct {
+// EmulatorFacts is what emulatorItem judges.
+type EmulatorFacts struct {
 	Present    bool          // the key files are there (any build)
 	SelfBuilt  bool          // our own build (classic: root.SelfBuiltMark; next: the engine marker)
 	Version    string        // Pkg.Revision, "" when unknown
@@ -574,37 +605,41 @@ type emulatorFacts struct {
 	NotSelfBlt string        // why not our build, for the new engine ("" for classic)
 }
 
-// emulatorFactsFor is emulatorFacts for one engine: the classic engine reads
+// EmulatorFactsFor is EmulatorFacts for one engine: the classic engine reads
 // sdk\emulator exactly as before, the new engine its own directory and marker.
-func (m *Manager) emulatorFactsFor(k engine.Kind) emulatorFacts {
+func (c *Checker) EmulatorFactsFor(k engine.Kind) EmulatorFacts {
 	if k == engine.Next {
-		f := emulatorFacts{
+		f := EmulatorFacts{
 			Next:    true,
-			Present: m.Root.EmulatorPresentFor(root.NextEngineName),
-			Version: m.Root.EmulatorVersionFor(root.NextEngineName),
-			Shown:   m.Root.VersionTextFor(root.NextEngineName),
+			Present: c.Root.EmulatorPresentFor(root.NextEngineName),
+			Version: c.Root.EmulatorVersionFor(root.NextEngineName),
+			Shown:   c.Root.VersionTextFor(root.NextEngineName),
 		}
-		f.SelfBuilt, f.NotSelfBlt = m.Root.EmulatorSelfBuiltFor(root.NextEngineName)
-		f.Build, _ = m.Root.EmulatorBuildFor(root.NextEngineName)
+		f.SelfBuilt, f.NotSelfBlt = c.Root.EmulatorSelfBuiltFor(root.NextEngineName)
+		f.Build, _ = c.Root.EmulatorBuildFor(root.NextEngineName)
 		return f
 	}
-	return m.emulatorFacts()
+	return c.emulatorFacts()
 }
 
-func (m *Manager) emulatorFacts() emulatorFacts {
-	f := emulatorFacts{
-		Present:   m.Root.EmulatorPresent(),
-		SelfBuilt: m.Root.EmulatorSelfBuilt(),
-		Version:   m.Root.EmulatorVersion(),
-		Shown:     m.Root.VersionText(),
+func (c *Checker) emulatorFacts() EmulatorFacts {
+	f := EmulatorFacts{
+		Present:   c.Root.EmulatorPresent(),
+		SelfBuilt: c.Root.EmulatorSelfBuilt(),
+		Version:   c.Root.EmulatorVersion(),
+		Shown:     c.Root.VersionText(),
 	}
-	f.Build, _ = m.Root.EmulatorBuild()
+	f.Build, _ = c.Root.EmulatorBuild()
 	return f
 }
 
-// platformEmulatorItem keeps the Windows package contract unchanged. Other
+// PlatformEmulatorItem keeps the Windows package contract unchanged. Other
 // supported hosts each pin one official SDK emulator for the classic engine.
-func platformEmulatorItem(f emulatorFacts) CheckItem {
+func PlatformEmulatorItem(f EmulatorFacts) CheckItem {
+	return platformEmulatorItem(f)
+}
+
+func platformEmulatorItem(f EmulatorFacts) CheckItem {
 	if root.CurrentPlatform().Linux() && f.Present && !f.SelfBuilt && !f.Next {
 		item := CheckItem{ID: "emulator", Title: "模拟器版本", Blocking: true, OK: checkOK(root.OfficialEmulatorVersionSupported(f.Version)),
 			Reason: fmt.Sprintf("官方 Linux x64 Emulator %s（实验性支持）", f.Version)}
@@ -629,7 +664,7 @@ func platformEmulatorItem(f emulatorFacts) CheckItem {
 
 // emulatorItem: only the self-built emulator of the ModAVD package (user decision: Google's builds are not
 // supported), and its build must be new enough. Blocking.
-func emulatorItem(f emulatorFacts) CheckItem {
+func emulatorItem(f EmulatorFacts) CheckItem {
 	const title = "模拟器版本"
 	if !f.Present {
 		if f.Next {
@@ -692,45 +727,32 @@ func emulatorItem(f emulatorFacts) CheckItem {
 	}
 }
 
-// diskItem: free space of the volume holding <root>\avd (drive like `E:\`).
-func diskItem(drive string, free uint64, err error) CheckItem {
+// DiskItem checks the free space of the volume holding <root>\avd (drive like `E:\`).
+func DiskItem(drive string, free uint64, err error) CheckItem {
 	if err != nil {
 		return CheckItem{ID: "disk", Title: "磁盘", OK: nil, Blocking: true, Reason: fmt.Sprintf("查不了 %s 的剩余空间: %v", drive, err)}
 	}
 	text := fmt.Sprintf("实例所在盘 %s 剩余 %.1f GB", drive, float64(free)/(1<<30))
-	if free >= minFreeDiskGBToBoot<<30 {
+	if free >= MinFreeDiskGBToBoot<<30 {
 		return CheckItem{ID: "disk", Title: "磁盘", OK: checkOK(true), Blocking: true, Reason: text}
 	}
 	return CheckItem{
 		ID: "disk", Title: "磁盘", OK: checkOK(false), Blocking: true,
-		Reason: fmt.Sprintf("%s，低于开机所需的 %d GB：数据盘随游戏写入增长，盘写满时实例数据会损坏", text, minFreeDiskGBToBoot),
+		Reason: fmt.Sprintf("%s，低于开机所需的 %d GB：数据盘随游戏写入增长，盘写满时实例数据会损坏", text, MinFreeDiskGBToBoot),
 		Advice: fmt.Sprintf("清理 %s 的空间，或把 ModAVD 根目录放到空间更大的盘", drive),
 	}
 }
 
-// launchDiskItem is called only on a cold launch with the instance's start
-// lock held. Reclaim a verified interrupted Next copy before testing the
-// unchanged host-space floor; standalone health checks remain read-only.
-// A verified abandoned host copy can consume launch space even when KernelSU
-// is disabled for this boot. The actual resize still has its own KernelSU gate.
-func (m *Manager) launchDiskItem(in *avd.Instance, spec engine.Spec) CheckItem {
-	if spec.Kind == engine.Next && spec.Disk.Grow && in.NextPlay() {
-		if err := m.clearInterruptedNextGrow(in, spec); err != nil {
-			m.Log.Warnf("实例 %d 开机前无法清理扩容临时副本，未动原盘: %v", in.Index, err)
-		}
-	}
-	return m.diskItemNow()
+// DiskItemNow checks the current free space of the volume holding <root>\avd.
+func (c *Checker) DiskItemNow() CheckItem {
+	target := DiskExistingAncestor(c.Root.AvdHome())
+	drive := DiskDrive(target)
+	free, err := c.diskFree(target)
+	return DiskItem(drive, free, err)
 }
 
-func (m *Manager) diskItemNow() CheckItem {
-	target := diskExistingAncestor(m.Root.AvdHome())
-	drive := diskDrive(target)
-	free, err := hostDiskFree(target)
-	return diskItem(drive, free, err)
-}
-
-// diskExistingAncestor is path or its nearest existing parent.
-func diskExistingAncestor(path string) string {
+// DiskExistingAncestor is path or its nearest existing parent.
+func DiskExistingAncestor(path string) string {
 	cur := filepath.Clean(path)
 	for !fileOrDirExists(cur) {
 		parent := filepath.Dir(cur)
@@ -742,9 +764,9 @@ func diskExistingAncestor(path string) string {
 	return cur
 }
 
-// diskDrive is the volume root of path (`E:\`, `\\server\share\`), like Python's Path.anchor; path itself when it has
+// DiskDrive is the volume root of path (`E:\`, `\\server\share\`), like Python's Path.anchor; path itself when it has
 // no volume.
-func diskDrive(path string) string {
+func DiskDrive(path string) string {
 	if v := filepath.VolumeName(path); v != "" {
 		return v + `\`
 	}
@@ -753,11 +775,6 @@ func diskDrive(path string) string {
 
 // ---- hardware virtualization -------------------------------------------------------------------------------------
 
-type accelResult struct {
-	OK     bool
-	Detail string
-}
-
 var accelCache = struct {
 	sync.Mutex
 	m map[string]accelCacheEntry
@@ -765,16 +782,54 @@ var accelCache = struct {
 
 type accelCacheEntry struct {
 	at  time.Time
-	res accelResult
+	res AccelResult
 }
 
-func (m *Manager) accelerationItem(ctx context.Context, useCache bool, k engine.Kind) CheckItem {
-	return m.accelerationCheckItem(ctx, useCache, k, false)
+func accelCacheKey(rootDir string, k engine.Kind) string {
+	key := strings.ToLower(rootDir)
+	if runtime.GOOS == "darwin" || runtime.GOOS == "linux" {
+		// Paths can be case sensitive; different roots must not share a result.
+		key = rootDir
+	}
+	if k == engine.Next {
+		// The same root can have both engines: their launchers give different results.
+		key += "|" + root.NextEngineName
+	}
+	return key
 }
 
-func (m *Manager) accelerationCheckItem(ctx context.Context, useCache bool, k engine.Kind, engineScoped bool) CheckItem {
+// SetAccelCacheForTest seeds the in-process acceleration cache for integration tests.
+func SetAccelCacheForTest(rootDir string, k engine.Kind, res AccelResult) {
+	key := accelCacheKey(rootDir, k)
+	accelCache.Lock()
+	accelCache.m[key] = accelCacheEntry{at: time.Now(), res: res}
+	accelCache.Unlock()
+}
+
+// ClearAccelCacheForTest removes an entry seeded by SetAccelCacheForTest.
+func ClearAccelCacheForTest(rootDir string, k engine.Kind) {
+	key := accelCacheKey(rootDir, k)
+	accelCache.Lock()
+	delete(accelCache.m, key)
+	accelCache.Unlock()
+}
+
+// CachedAccelForTest reads the cached acceleration entry for integration tests.
+func CachedAccelForTest(rootDir string, k engine.Kind) (AccelResult, bool) {
+	key := accelCacheKey(rootDir, k)
+	accelCache.Lock()
+	e, ok := accelCache.m[key]
+	accelCache.Unlock()
+	return e.res, ok
+}
+
+func (c *Checker) accelerationItem(ctx context.Context, useCache bool, k engine.Kind) CheckItem {
+	return c.accelerationCheckItem(ctx, useCache, k, false)
+}
+
+func (c *Checker) accelerationCheckItem(ctx context.Context, useCache bool, k engine.Kind, engineScoped bool) CheckItem {
 	spec, _ := engine.For(k)
-	exe := m.accelCheckExe(spec)
+	exe := c.AccelCheckExe(spec)
 	if !fileOrDirExists(exe) {
 		if spec.AccelCheck.Exe != spec.Launcher {
 			// A probe that is its own program (the new engine's
@@ -788,25 +843,30 @@ func (m *Manager) accelerationCheckItem(ctx context.Context, useCache bool, k en
 		}
 		return CheckItem{ID: "acceleration", Title: "硬件虚拟化", OK: nil, Blocking: true, Reason: "模拟器组件还没装好，装好后再检查"}
 	}
-	res := m.checkAcceleration(ctx, useCache, k)
+	res := c.checkAcceleration(ctx, useCache, k)
 	summary := accelSummary(res.Detail)
-	m.Log.Debugf("-accel-check 输出: %s", summary)
+	c.log().Debugf("-accel-check 输出: %s", summary)
 	if engineScoped {
 		return accelItemForEngine(res, summary, true)
 	}
 	return accelItem(res, summary)
 }
 
-// accelCheckExe is spec's probe program: <sdk>\emulator\<Dir>\<Exe>.
-func (m *Manager) accelCheckExe(spec engine.Spec) string {
-	return filepath.Join(m.Root.RuntimeSDK(), "emulator", spec.Dir, spec.AccelCheck.Exe)
+// AccelCheckExe is spec's probe program: <sdk>\emulator\<Dir>\<Exe>.
+func (c *Checker) AccelCheckExe(spec engine.Spec) string {
+	return filepath.Join(c.Root.RuntimeSDK(), "emulator", spec.Dir, spec.AccelCheck.Exe)
 }
 
-func accelItem(res accelResult, summary string) CheckItem {
+// AccelItem builds the host acceleration check item from a parsed probe result.
+func AccelItem(res AccelResult) CheckItem {
+	return accelItem(res, accelSummary(res.Detail))
+}
+
+func accelItem(res AccelResult, summary string) CheckItem {
 	return accelItemForEngine(res, summary, false)
 }
 
-func accelItemForEngine(res accelResult, summary string, engineScoped bool) CheckItem {
+func accelItemForEngine(res AccelResult, summary string, engineScoped bool) CheckItem {
 	if res.OK {
 		return CheckItem{ID: "acceleration", Title: "硬件虚拟化", OK: checkOK(true), Blocking: true, Reason: accelOKText(summary)}
 	}
@@ -839,16 +899,8 @@ var accelCommandContext = exec.CommandContext
 // checkAcceleration is the engine's acceleration probe (the classic launcher's -accel-check, AUTO-MAS
 // check_acceleration; the new engine's emulator-check.exe accel), cached per root and engine for 120 s: it runs before
 // every boot, but several boots within seconds need not start it again.
-func (m *Manager) checkAcceleration(ctx context.Context, useCache bool, k engine.Kind) accelResult {
-	key := strings.ToLower(m.Root.Dir)
-	if runtime.GOOS == "darwin" || runtime.GOOS == "linux" {
-		// Paths can be case sensitive; different roots must not share a result.
-		key = m.Root.Dir
-	}
-	if k == engine.Next {
-		// The same root can have both engines: their launchers give different results.
-		key += "|" + root.NextEngineName
-	}
+func (c *Checker) checkAcceleration(ctx context.Context, useCache bool, k engine.Kind) AccelResult {
+	key := accelCacheKey(c.Root.Dir, k)
 	if useCache {
 		accelCache.Lock()
 		e, ok := accelCache.m[key]
@@ -860,9 +912,11 @@ func (m *Manager) checkAcceleration(ctx context.Context, useCache bool, k engine
 	cctx, cancel := context.WithTimeout(ctx, accelCheckTimeout)
 	defer cancel()
 	spec, _ := engine.For(k)
-	exe := m.accelCheckExe(spec)
+	exe := c.AccelCheckExe(spec)
 	cmd := accelCommandContext(cctx, exe, spec.AccelCheck.Args...)
-	cmd.Env = m.ADB.Env()
+	if c.Env != nil {
+		cmd.Env = c.Env()
+	}
 	// Like the boot itself (launch.go): our working directory may be anywhere, the emulator's own is always there.
 	cmd.Dir = filepath.Dir(exe)
 	host.HideConsoleCmd(cmd)
@@ -871,20 +925,20 @@ func (m *Manager) checkAcceleration(ctx context.Context, useCache bool, k engine
 	cmd.Stdout, cmd.Stderr = &out, &out
 	err := cmd.Run()
 	text := adb.DecodeOutput(out.Bytes())
-	var res accelResult
+	var res AccelResult
 	var exitErr *exec.ExitError
 	switch {
 	case err == nil:
 		res = parseAccelProbe(0, text, spec.AccelCheck.Code)
 	case ctx.Err() != nil:
 		// The caller gave up: not a result, not cached.
-		return accelResult{OK: false, Detail: "已取消"}
+		return AccelResult{OK: false, Detail: "已取消"}
 	case cctx.Err() != nil:
-		res = accelResult{OK: false, Detail: fmt.Sprintf("-accel-check 超时（%.0f 秒）", accelCheckTimeout.Seconds())}
+		res = AccelResult{OK: false, Detail: fmt.Sprintf("-accel-check 超时（%.0f 秒）", accelCheckTimeout.Seconds())}
 	case errors.As(err, &exitErr):
 		res = parseAccelProbe(exitErr.ExitCode(), text, spec.AccelCheck.Code)
 	default:
-		res = accelResult{OK: false, Detail: err.Error()}
+		res = AccelResult{OK: false, Detail: err.Error()}
 	}
 	accelCache.Lock()
 	accelCache.m[key] = accelCacheEntry{at: time.Now(), res: res}
@@ -898,7 +952,8 @@ var hvfNameVersion = regexp.MustCompile(`(?m)^Hypervisor\.Framework OS X Version
 
 var kvmUsable = regexp.MustCompile(`(?mi)^KVM(?:[[:blank:]]*\([^\r\n]*\))?[[:blank:]]+is installed and usable\.?[[:blank:]]*\r?$`)
 
-func parseAccelCheck(code int, output string) accelResult {
+// ParseAccelCheck parses the output of an acceleration check command.
+func ParseAccelCheck(code int, output string) AccelResult {
 	text := strings.TrimSpace(output)
 	ready := strings.Contains(strings.ToLower(text), "usable")
 	if root.CurrentPlatform().Linux() {
@@ -909,15 +964,15 @@ func parseAccelCheck(code int, output string) accelResult {
 	if runtime.GOOS == "darwin" {
 		ready = root.CurrentPlatform().GuestABI == "arm64-v8a" && hvfNameVersion.MatchString(text)
 	}
-	return accelResult{OK: code == 0 && ready, Detail: text}
+	return AccelResult{OK: code == 0 && ready, Detail: text}
 }
 
-// parseAccelProbe is parseAccelCheck plus, with checkCode, the framed return
+// parseAccelProbe is ParseAccelCheck plus, with checkCode, the framed return
 // code: a non-zero number between `accel:` and `accel` is a failure even when
-// the explanation says usable. The classic engine keeps parseAccelCheck's
+// the explanation says usable. The classic engine keeps ParseAccelCheck's
 // reading (checkCode false), unchanged.
-func parseAccelProbe(code int, output string, checkCode bool) accelResult {
-	res := parseAccelCheck(code, output)
+func parseAccelProbe(code int, output string, checkCode bool) AccelResult {
+	res := ParseAccelCheck(code, output)
 	if checkCode {
 		if n, ok := accelFrameCode(output); ok && n != 0 {
 			res.OK = false
@@ -1048,4 +1103,39 @@ func platformPackageAdvice() string {
 		return "请把 ModAVD 的 macos-arm64 内测包解压到这个目录（解压后应有 sdk/emulator）"
 	}
 	return testPackageAdvice
+}
+
+func fileOrDirExists(path string) bool {
+	if path == "" {
+		return false
+	}
+	_, err := os.Lstat(path)
+	return err == nil
+}
+
+func cutRunes(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n]) + "…"
+}
+
+func tail(s string, n int) string {
+	s = strings.TrimSpace(s)
+	if len(s) <= n {
+		return s
+	}
+	cut := len(s) - n
+	for cut < len(s) && (s[cut]&0xC0) == 0x80 {
+		cut++
+	}
+	return s[cut:]
+}
+
+func ctxErr(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return errs.Wrap(errs.Canceled, err, "已取消")
+	}
+	return nil
 }

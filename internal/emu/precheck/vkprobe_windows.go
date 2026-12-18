@@ -1,6 +1,6 @@
 //go:build windows
 
-package emu
+package precheck
 
 import (
 	"errors"

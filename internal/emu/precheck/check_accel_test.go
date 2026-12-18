@@ -1,6 +1,6 @@
 //go:build windows
 
-package emu
+package precheck
 
 // The acceleration probe with the real outputs in ref\accel-real-output.txt:
 // the classic launcher prints its welcome banner and an ERROR line, the new
@@ -120,7 +120,7 @@ func TestAccelRealOutputs(t *testing.T) {
 // the package advice, not as a generic unsupported emulator.
 func TestEmulatorItemNextMarkerProblem(t *testing.T) {
 	for _, state := range []root.EngineSelfBuiltState{root.EngineMarkerMissing, root.EngineMarkerInvalid, root.EngineMarkerMismatch} {
-		it := emulatorItem(emulatorFacts{Present: true, Next: true, Version: "37.9.9", NotSelfBlt: state.CheckProblem()})
+		it := emulatorItem(EmulatorFacts{Present: true, Next: true, Version: "37.9.9", NotSelfBlt: state.CheckProblem()})
 		if it.OK == nil || *it.OK || !strings.Contains(it.Reason, state.CheckProblem()) || it.Advice != root.NextPackageAdvice {
 			t.Errorf("%s: %+v", state, it)
 		}
@@ -135,7 +135,7 @@ func TestAccelProbeCommand(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := New(r, nil)
+	c := &Checker{Root: r}
 	sdk := r.RuntimeSDK()
 	for _, p := range []string{
 		filepath.Join(sdk, "emulator", "emulator.exe"),
@@ -166,7 +166,7 @@ func TestAccelProbeCommand(t *testing.T) {
 	}
 
 	standIn(accelNextOK, 0)
-	it := m.accelerationItem(context.Background(), false, engine.Next)
+	it := c.accelerationItem(context.Background(), false, engine.Next)
 	if it.OK == nil || !*it.OK {
 		t.Fatalf("next probe = %+v", it)
 	}
@@ -178,7 +178,7 @@ func TestAccelProbeCommand(t *testing.T) {
 	}
 
 	standIn(accelClassicMissingCLI, 1)
-	it = m.accelerationItem(context.Background(), false, engine.Classic)
+	it = c.accelerationItem(context.Background(), false, engine.Classic)
 	if it.OK == nil || *it.OK {
 		t.Fatalf("classic failure = %+v", it)
 	}
@@ -188,7 +188,7 @@ func TestAccelProbeCommand(t *testing.T) {
 
 	// The probe's exit code alone fails it, even with the success text.
 	standIn(accelNextOK, 1)
-	if it := m.accelerationItem(context.Background(), false, engine.Next); it.OK == nil || *it.OK {
+	if it := c.accelerationItem(context.Background(), false, engine.Next); it.OK == nil || *it.OK {
 		t.Fatalf("next exit 1 = %+v", it)
 	}
 
@@ -197,7 +197,7 @@ func TestAccelProbeCommand(t *testing.T) {
 	if err := os.Remove(filepath.Join(sdk, "emulator", root.NextEngineDir, root.NextEngineCheck)); err != nil {
 		t.Fatal(err)
 	}
-	it = m.accelerationItem(context.Background(), false, engine.Next)
+	it = c.accelerationItem(context.Background(), false, engine.Next)
 	if it.OK == nil || *it.OK || !strings.Contains(it.Reason, "新引擎目录里没有 emulator-check.exe，包不完整") {
 		t.Fatalf("missing probe = %+v", it)
 	}

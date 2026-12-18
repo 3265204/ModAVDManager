@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"modavd/internal/emu/precheck"
 	"modavd/internal/engine"
 	"modavd/internal/root"
 	"modavd/internal/windowrec"
@@ -107,7 +108,7 @@ func TestE33RootCheckWindowLayouts(t *testing.T) {
 		for _, k := range []engine.Kind{engine.Next, engine.Classic} {
 			// Same required-component preflight used by prepareLaunch (the
 			// create setup boot), without host-dependent probes or any boot.
-			it := componentsItem(componentsFor(r, k), func(missing []string) string { return m.missingAdviceFor(k, missing) })
+			it := precheck.ComponentsItem(precheck.ComponentsFor(r, k), func(missing []string) string { return m.prechecker().MissingAdviceFor(k, missing) })
 			if it.OK == nil || *it.OK != (k == engine.Next) {
 				t.Errorf("create setup preflight %s: %+v", k, it)
 			}

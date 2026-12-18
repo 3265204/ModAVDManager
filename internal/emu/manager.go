@@ -21,6 +21,7 @@ import (
 
 	"modavd/internal/adb"
 	"modavd/internal/avd"
+	"modavd/internal/emu/precheck"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/guest"
@@ -65,9 +66,7 @@ const (
 	fallbackKillMin        = 1 * time.Second
 	fallbackKillMax        = 5 * time.Second
 	fallbackForceKillWait  = 1 * time.Second
-	minFreeDiskGBToBoot    = 8
-	accelCheckTimeout      = 60 * time.Second
-	vulkanProbeTimeout     = 30 * time.Second
+	minFreeDiskGBToBoot    = precheck.MinFreeDiskGBToBoot
 	logKeepPerInstance     = 10
 	logsDirMaxBytes        = 1 << 30
 	guestDirtyExpireCs     = 200

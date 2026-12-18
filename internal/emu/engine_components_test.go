@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"modavd/internal/emu/precheck"
 	"modavd/internal/engine"
 	"modavd/internal/root"
 	"modavd/internal/testutil"
@@ -52,10 +53,10 @@ func TestBootComponentChecksUseInstanceEngine(t *testing.T) {
 		writeTestFile(t, filepath.Join(img, f), "x")
 	}
 
-	if missing := missingFor(r, engine.Next); len(missing) != 0 {
+	if missing := precheck.MissingFor(r, engine.Next); len(missing) != 0 {
 		t.Errorf("new engine: missing %v, want nothing", missing)
 	}
-	classic := missingFor(r, engine.Classic)
+	classic := precheck.MissingFor(r, engine.Classic)
 	for _, name := range []string{root.EmulatorName, root.SystemImageName} {
 		if !slices.Contains(classic, name) {
 			t.Errorf("classic: missing %v, want %q", classic, name)
@@ -63,11 +64,11 @@ func TestBootComponentChecksUseInstanceEngine(t *testing.T) {
 	}
 
 	// The precheck's components item judges the same lists.
-	nextItem := componentsItem(componentsFor(r, engine.Next), func([]string) string { return "" })
+	nextItem := precheck.ComponentsItem(precheck.ComponentsFor(r, engine.Next), func([]string) string { return "" })
 	if nextItem.OK == nil || !*nextItem.OK {
 		t.Errorf("new engine components item: %+v", nextItem)
 	}
-	classicItem := componentsItem(componentsFor(r, engine.Classic), func([]string) string { return "" })
+	classicItem := precheck.ComponentsItem(precheck.ComponentsFor(r, engine.Classic), func([]string) string { return "" })
 	if classicItem.OK == nil || *classicItem.OK {
 		t.Errorf("classic components item: %+v", classicItem)
 	}
@@ -77,7 +78,7 @@ func TestBootComponentChecksUseInstanceEngine(t *testing.T) {
 	if err := os.Remove(filepath.Join(dir, spec.Launcher)); err != nil {
 		t.Fatal(err)
 	}
-	if missing := missingFor(r, engine.Next); !slices.Contains(missing, root.EmulatorName) {
+	if missing := precheck.MissingFor(r, engine.Next); !slices.Contains(missing, root.EmulatorName) {
 		t.Errorf("new engine without launcher: missing %v, want %q", missing, root.EmulatorName)
 	}
 }
@@ -105,34 +106,34 @@ func TestComponentChecksDoNotCrossEngines(t *testing.T) {
 		writeTestFile(t, filepath.Join(classicImg, f), "x")
 	}
 
-	nextBefore := missingFor(r, engine.Next)
+	nextBefore := precheck.MissingFor(r, engine.Next)
 	if len(nextBefore) != 0 {
 		t.Fatalf("new engine complete root misses %v", nextBefore)
 	}
-	classicBefore := missingFor(r, engine.Classic)
+	classicBefore := precheck.MissingFor(r, engine.Classic)
 	// only the classic image goes: the new engine's list does not change
 	if err := os.RemoveAll(classicImg); err != nil {
 		t.Fatal(err)
 	}
-	if nextAfter := missingFor(r, engine.Next); !slices.Equal(nextBefore, nextAfter) {
+	if nextAfter := precheck.MissingFor(r, engine.Next); !slices.Equal(nextBefore, nextAfter) {
 		t.Errorf("classic image missing changed the new engine's list: %v -> %v", nextBefore, nextAfter)
 	}
-	if m := missingFor(r, engine.Classic); !slices.Contains(m, root.SystemImageName) {
+	if m := precheck.MissingFor(r, engine.Classic); !slices.Contains(m, root.SystemImageName) {
 		t.Errorf("classic misses %v, want %q", m, root.SystemImageName)
 	}
 	for _, f := range []string{"system.img", "vendor.img", "kernel-ranchu", "ramdisk.img"} {
 		writeTestFile(t, filepath.Join(classicImg, f), "x")
 	}
 
-	classicBefore = missingFor(r, engine.Classic)
+	classicBefore = precheck.MissingFor(r, engine.Classic)
 	// only the API 37 image goes: the classic list (create / start precheck) does not change
 	if err := os.RemoveAll(nextImg); err != nil {
 		t.Fatal(err)
 	}
-	if classicAfter := missingFor(r, engine.Classic); !slices.Equal(classicBefore, classicAfter) {
+	if classicAfter := precheck.MissingFor(r, engine.Classic); !slices.Equal(classicBefore, classicAfter) {
 		t.Errorf("API 37 image missing changed the classic list: %v -> %v", classicBefore, classicAfter)
 	}
-	nextMissing := missingFor(r, engine.Next)
+	nextMissing := precheck.MissingFor(r, engine.Next)
 	if !slices.Contains(nextMissing, root.NextSystemImageName) || slices.Contains(nextMissing, root.SystemImageName) {
 		t.Errorf("new engine misses %v, want only %q", nextMissing, root.NextSystemImageName)
 	}
@@ -164,7 +165,7 @@ func TestEngineChecksPerInstanceEngine(t *testing.T) {
 	m := &Manager{Root: r}
 	common := []CheckItem{{ID: "path", OK: checkOK(true), Blocking: true}}
 	byKind := map[string]EngineCheck{}
-	for _, c := range m.engineChecks(common, nil) {
+	for _, c := range m.prechecker().EngineChecks(common, nil) {
 		byKind[c.Kind] = c
 	}
 	if !byKind[string(engine.Next)].Ready {
@@ -233,7 +234,7 @@ func TestEngineChecksAccelerationPerEngine(t *testing.T) {
 	}
 	for _, c := range cases {
 		byKind := map[string]EngineCheck{}
-		for _, e := range m.engineChecks(common, map[engine.Kind]CheckItem{engine.Classic: c.classic, engine.Next: c.next}) {
+		for _, e := range m.prechecker().EngineChecks(common, map[engine.Kind]CheckItem{engine.Classic: c.classic, engine.Next: c.next}) {
 			byKind[e.Kind] = e
 		}
 		for kind, want := range map[string]bool{string(engine.Classic): c.wantClassic, string(engine.Next): c.wantNext} {
@@ -287,14 +288,14 @@ func TestPrecheckEmulatorItemUsesInstanceEngine(t *testing.T) {
 	writeNextEngine(t, r, spec)
 
 	m := &Manager{Root: r}
-	item := platformEmulatorItem(m.emulatorFactsFor(engine.Next))
+	item := precheck.PlatformEmulatorItem(m.prechecker().EmulatorFactsFor(engine.Next))
 	if item.OK == nil || !*item.OK {
 		t.Fatalf("new engine item: %+v", item)
 	}
 	if !strings.Contains(item.Reason, "37.9.9") || strings.Contains(item.Reason, "1.2.3") {
 		t.Fatalf("the new engine's item reads the classic version: %q", item.Reason)
 	}
-	classic := platformEmulatorItem(m.emulatorFactsFor(engine.Classic))
+	classic := precheck.PlatformEmulatorItem(m.prechecker().EmulatorFactsFor(engine.Classic))
 	if classic.OK == nil || *classic.OK {
 		t.Fatalf("classic item: %+v", classic)
 	}

@@ -1,6 +1,6 @@
 //go:build !windows
 
-package emu
+package precheck
 
 import (
 	"context"
@@ -8,8 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
+	"modavd/internal/engine"
 	"modavd/internal/logx"
 	"modavd/internal/root"
 )
@@ -26,7 +26,7 @@ func TestCheckKeepsTheSystemImageRowOffWindows(t *testing.T) {
 	if err != nil {
 		t.Skipf("no root here: %v", err)
 	}
-	m := New(r, logx.New((&logx.Collector{}).Sink()))
+	c := &Checker{Root: r, Log: logx.New((&logx.Collector{}).Sink())}
 	p := root.CurrentPlatform()
 	if err := os.MkdirAll(filepath.Join(r.RuntimeSDK(), "platform-tools"), 0o755); err != nil {
 		t.Fatal(err)
@@ -34,16 +34,9 @@ func TestCheckKeepsTheSystemImageRowOffWindows(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(r.RuntimeSDK(), "platform-tools", p.ADB), []byte("adb"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	key := strings.ToLower(r.Dir)
-	accelCache.Lock()
-	accelCache.m[key] = accelCacheEntry{at: time.Now(), res: accelResult{OK: true, Detail: "ok"}}
-	accelCache.Unlock()
-	t.Cleanup(func() {
-		accelCache.Lock()
-		delete(accelCache.m, key)
-		accelCache.Unlock()
-	})
-	res, err := m.Check(context.Background(), CheckOptions{})
+	SetAccelCacheForTest(r.Dir, engine.Classic, AccelResult{OK: true, Detail: "ok"})
+	t.Cleanup(func() { ClearAccelCacheForTest(r.Dir, engine.Classic) })
+	res, err := c.Check(context.Background(), CheckOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

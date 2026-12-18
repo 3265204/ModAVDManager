@@ -1,9 +1,8 @@
 //go:build windows
 
-package emu
+package precheck
 
 import (
-	"encoding/json"
 	"errors"
 	"reflect"
 	"strings"
@@ -70,21 +69,21 @@ func TestParseAccelCheck(t *testing.T) {
 		{0, "WHPX is not installed", false},
 	}
 	for _, c := range cases {
-		if got := parseAccelCheck(c.code, c.out); got.OK != c.ok {
-			t.Errorf("parseAccelCheck(%d, %q).OK = %v, want %v", c.code, c.out, got.OK, c.ok)
+		if got := ParseAccelCheck(c.code, c.out); got.OK != c.ok {
+			t.Errorf("ParseAccelCheck(%d, %q).OK = %v, want %v", c.code, c.out, got.OK, c.ok)
 		}
 	}
-	if got := parseAccelCheck(0, "  x \n"); got.Detail != "x" {
+	if got := ParseAccelCheck(0, "  x \n"); got.Detail != "x" {
 		t.Errorf("detail not trimmed: %q", got.Detail)
 	}
 }
 
 func TestAccelItem(t *testing.T) {
-	it := accelItem(accelResult{OK: true, Detail: "WHPX(10.0.26200) is installed and usable."}, "WHPX(10.0.26200) is installed and usable.")
+	it := accelItem(AccelResult{OK: true, Detail: "WHPX(10.0.26200) is installed and usable."}, "WHPX(10.0.26200) is installed and usable.")
 	if it.ID != "acceleration" || it.OK == nil || !*it.OK || !it.Blocking || it.Reason != "可用（WHPX 10.0.26200）" {
 		t.Fatalf("ok item = %+v", it)
 	}
-	it = accelItem(accelResult{OK: false}, "")
+	it = accelItem(AccelResult{OK: false}, "")
 	if it.OK == nil || *it.OK || !strings.Contains(it.Reason, "检查结果：无输出") || it.Advice != accelAdvice {
 		t.Fatalf("failed item = %+v", it)
 	}
@@ -113,11 +112,11 @@ func opsTestComponents(adb, emulator, image bool) []root.ComponentStatus {
 func TestComponentsItem(t *testing.T) {
 	advice := func(missing []string) string { return "补:" + strings.Join(missing, ",") }
 	// The emulator is judged by its own item, optional ones not at all.
-	it := componentsItem(opsTestComponents(true, false, true), advice)
+	it := ComponentsItem(opsTestComponents(true, false, true), advice)
 	if it.OK == nil || !*it.OK || it.Reason != "平台工具（adb）、系统镜像 Android 14 Google APIs x86_64" {
 		t.Fatalf("complete = %+v", it)
 	}
-	it = componentsItem(opsTestComponents(false, true, false), advice)
+	it = ComponentsItem(opsTestComponents(false, true, false), advice)
 	if it.OK == nil || *it.OK || !it.Blocking {
 		t.Fatalf("missing must fail: %+v", it)
 	}
@@ -162,23 +161,23 @@ func TestEngineCheck(t *testing.T) {
 }
 
 func TestEmulatorItem(t *testing.T) {
-	it := emulatorItem(emulatorFacts{})
+	it := emulatorItem(EmulatorFacts{})
 	if it.OK == nil || *it.OK || it.Reason != "这个目录里还没有 ModAVD 内测包" || it.Advice != testPackageAdvice {
 		t.Fatalf("absent = %+v", it)
 	}
-	it = emulatorItem(emulatorFacts{Present: true, Version: "37.1.11"})
+	it = emulatorItem(EmulatorFacts{Present: true, Version: "37.1.11"})
 	if it.OK == nil || *it.OK || it.Reason != "这里的模拟器（37.1.11）不是 ModAVD 内测包里的版本，只支持内测包" {
 		t.Fatalf("google build = %+v", it)
 	}
-	it = emulatorItem(emulatorFacts{Present: true})
+	it = emulatorItem(EmulatorFacts{Present: true})
 	if !strings.Contains(it.Reason, "（版本未知）") {
 		t.Fatalf("unknown version = %+v", it)
 	}
-	it = emulatorItem(emulatorFacts{Present: true, SelfBuilt: true, Version: "37.2.10", Shown: "0.35.0", Build: root.LegacyEmuBuild(35)})
+	it = emulatorItem(EmulatorFacts{Present: true, SelfBuilt: true, Version: "37.2.10", Shown: "0.35.0", Build: root.LegacyEmuBuild(35)})
 	if it.OK == nil || !*it.OK || it.Reason != "内测包 0.35.0（37.2.10）" {
 		t.Fatalf("ok = %+v", it)
 	}
-	it = emulatorItem(emulatorFacts{Present: true, SelfBuilt: true, Version: "37.2.10", Shown: "0.24.0", Build: root.LegacyEmuBuild(24)})
+	it = emulatorItem(EmulatorFacts{Present: true, SelfBuilt: true, Version: "37.2.10", Shown: "0.24.0", Build: root.LegacyEmuBuild(24)})
 	if it.OK == nil || *it.OK || it.Reason != "内测包版本过旧（0.24.0）" || !strings.Contains(it.Advice, "0.25.0") {
 		t.Fatalf("too old = %+v", it)
 	}
@@ -188,7 +187,7 @@ func TestEmulatorItem(t *testing.T) {
 		if !parsed {
 			t.Fatalf("parse %s", id)
 		}
-		it = emulatorItem(emulatorFacts{Present: true, SelfBuilt: true, Version: "37.2.10", Shown: id, Build: b})
+		it = emulatorItem(EmulatorFacts{Present: true, SelfBuilt: true, Version: "37.2.10", Shown: id, Build: b})
 		if it.OK == nil || *it.OK != ok {
 			t.Fatalf("build %s = %+v", id, it)
 		}
@@ -199,32 +198,32 @@ func TestEmulatorItem(t *testing.T) {
 	if strings.Contains(it.Advice, "「") {
 		t.Fatalf("advice must not point at AUTO-MAS buttons: %q", it.Advice)
 	}
-	it = emulatorItem(emulatorFacts{Present: true, SelfBuilt: true, Version: "37.2.10"})
+	it = emulatorItem(EmulatorFacts{Present: true, SelfBuilt: true, Version: "37.2.10"})
 	if it.OK == nil || *it.OK || it.Reason != "内测包版本过旧（未标版本号）" {
 		t.Fatalf("no build id = %+v", it)
 	}
 }
 
 func TestDiskItem(t *testing.T) {
-	it := diskItem(`E:\`, 8<<30, nil)
+	it := DiskItem(`E:\`, 8<<30, nil)
 	if it.OK == nil || !*it.OK || it.Reason != `实例所在盘 E:\ 剩余 8.0 GB` {
 		t.Fatalf("enough = %+v", it)
 	}
-	it = diskItem(`E:\`, 8<<30-1, nil)
+	it = DiskItem(`E:\`, 8<<30-1, nil)
 	if it.OK == nil || *it.OK || !strings.Contains(it.Reason, "低于开机所需的 8 GB") || !strings.Contains(it.Advice, `E:\`) {
 		t.Fatalf("short = %+v", it)
 	}
-	if it := diskItem(`E:\`, 0, errors.New("denied")); it.OK != nil || it.Reason != `查不了 E:\ 的剩余空间: denied` {
+	if it := DiskItem(`E:\`, 0, errors.New("denied")); it.OK != nil || it.Reason != `查不了 E:\ 的剩余空间: denied` {
 		t.Fatalf("unreadable = %+v", it)
 	}
-	if got := diskDrive(`D:\r\avd`); got != `D:\` {
-		t.Fatalf("diskDrive = %q", got)
+	if got := DiskDrive(`D:\r\avd`); got != `D:\` {
+		t.Fatalf("DiskDrive = %q", got)
 	}
-	if got := diskDrive(`\\srv\share\avd`); got != `\\srv\share\` {
-		t.Fatalf("diskDrive UNC = %q", got)
+	if got := DiskDrive(`\\srv\share\avd`); got != `\\srv\share\` {
+		t.Fatalf("DiskDrive UNC = %q", got)
 	}
-	if got := diskExistingAncestor(`C:\Windows\no-such-dir-modavd\a\b`); !strings.EqualFold(got, `C:\Windows`) {
-		t.Fatalf("diskExistingAncestor = %q", got)
+	if got := DiskExistingAncestor(`C:\Windows\no-such-dir-modavd\a\b`); !strings.EqualFold(got, `C:\Windows`) {
+		t.Fatalf("DiskExistingAncestor = %q", got)
 	}
 }
 
@@ -236,11 +235,11 @@ func TestFirstBlockingFailureAndPrecheckError(t *testing.T) {
 		{ID: "disk", OK: checkOK(false), Blocking: true, Reason: "r", Advice: "a"},
 		{ID: "ports", OK: checkOK(false), Blocking: true},
 	}
-	bad, failed := firstBlockingFailure(items)
+	bad, failed := FirstBlockingFailure(items)
 	if !failed || bad.ID != "disk" {
 		t.Fatalf("first failure = %+v %v", bad, failed)
 	}
-	if _, failed := firstBlockingFailure(items[:3]); failed {
+	if _, failed := FirstBlockingFailure(items[:3]); failed {
 		t.Fatal("ok=nil and non-blocking items must not fail")
 	}
 
@@ -275,26 +274,5 @@ func TestPrecheckSummary(t *testing.T) {
 	}
 	if itemMessage(CheckItem{Reason: "r"}) != "r" || itemMessage(CheckItem{Reason: "r", Advice: "a"}) != "r。a" {
 		t.Fatal("itemMessage")
-	}
-}
-
-func TestRootInfoSetBuild(t *testing.T) {
-	var info RootInfo
-	info.SetBuild(root.LegacyEmuBuild(41))
-	if info.BuildID != "mas-41" || info.Build != 41 {
-		t.Fatalf("mas-41: %+v", info)
-	}
-	b, _ := root.ParseEmuBuild("0.42.0")
-	info.SetBuild(b)
-	if info.BuildID != "0.42.0" || info.Build != 0 {
-		t.Fatalf("0.42.0: %+v", info)
-	}
-	info.SetBuild(root.EmuBuild{})
-	if info.BuildID != "" || info.Build != 0 {
-		t.Fatalf("unknown: %+v", info)
-	}
-	out, _ := json.Marshal(info)
-	if strings.Contains(string(out), "build_id") || !strings.Contains(string(out), `"build":0`) {
-		t.Fatalf("unknown JSON: %s", out)
 	}
 }

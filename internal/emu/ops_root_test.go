@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"modavd/internal/avd"
+	"modavd/internal/emu/precheck"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/logx"
@@ -232,13 +233,13 @@ func TestOpsCheckOnEmptyRoot(t *testing.T) {
 	if m.Root.Components() == nil {
 		t.Skip("root.Components not implemented yet")
 	}
-	saved := vulkanProbeArgv
-	defer func() { vulkanProbeArgv = saved }()
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	vulkanProbeArgv = func() ([]string, error) { return []string{exe, "-test.run=^TestVulkanProbeHelperProcess$"}, nil }
+	defer precheck.SetVulkanProbeArgvForTest(func() ([]string, error) {
+		return []string{exe, "-test.run=^TestVulkanProbeHelperProcess$"}, nil
+	})()
 	t.Setenv("MODAVD_TEST_VKPROBE_CHILD", "1")
 
 	res, err := m.Check(ctx, CheckOptions{})
