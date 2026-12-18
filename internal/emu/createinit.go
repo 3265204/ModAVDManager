@@ -2,9 +2,7 @@ package emu
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"strings"
 	"time"
@@ -12,7 +10,6 @@ import (
 	"modavd/internal/adb"
 	"modavd/internal/avd"
 	"modavd/internal/emu/bootwait"
-	emudiag "modavd/internal/emu/diag"
 	"modavd/internal/emu/provision"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
@@ -42,11 +39,9 @@ const (
 	creationFailed   = provision.Failed
 
 	// DefaultCreateTimeout bounds create's whole setup (create --timeout): three boots, the bridge script, a shutdown.
-	DefaultCreateTimeout = 20 * time.Minute
-	// Disk setup and app compilation on a new guest can take longer than a normal boot.
-	createBootTimeout = 10 * time.Minute
+	DefaultCreateTimeout = provision.DefaultCreateTimeout
 	// createStopTimeout bounds the shutdown at the end of the setup, also after the setup's own deadline passed.
-	createStopTimeout = 3 * time.Minute
+	createStopTimeout = provision.SetupStopTimeout
 
 	interruptedCreation = provision.Interrupted
 )
@@ -62,187 +57,69 @@ var (
 	createLaunchGoneWait = 30 * time.Second
 )
 
-// setupNew is the setup of a new instance (or a retry of one that failed); the create lock is held by the caller and
-// released here. cfg is the instance's config.ini as the caller read it.
-func (m *Manager) setupNew(ctx context.Context, i int, cfg *avd.Ini, req CreateRequest, lock *host.FileLock) (_ *InstanceInfo, retErr error) {
+// setupNew binds the guest and current instance to one provisioning transaction.
+func (m *Manager) setupNew(ctx context.Context, i int, cfg *avd.Ini, req CreateRequest, lock *host.FileLock) (info *InstanceInfo, retErr error) {
 	defer lock.Unlock()
 	defer func() {
 		if retErr != nil {
 			retErr = m.withCreateErrorState(i, retErr, true)
 		}
 	}()
-	// a log older than this attempt is from an earlier boot of the index: not this failure's
-	began := time.Now().Add(-2 * time.Second)
-	if err := m.creationAttempt().Set(i, creationCreating, "", ""); err != nil {
-		return nil, err
+	var sr *StartResult
+	returnInfo := func(ctx context.Context) error {
+		var err error
+		info, err = m.Info(ctx, i)
+		return err
 	}
-	timeout := req.Timeout
-	if timeout <= 0 {
-		timeout = DefaultCreateTimeout
-	}
-	cctx, cancel := context.WithTimeout(ctx, timeout)
-	canceled := m.creationAttempt().WatchCancel(cctx, cancel, i)
-	defer func() {
-		cancel()
-		<-canceled
-		if err := os.Remove(m.creationAttempt().CancelPath(i)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			m.Log.Warnf("实例 %d 没清理新建取消标记: %v", i, err)
-		}
-	}()
-	// Publish the attempt before any qemu probe / leftover shutdown, so stop --all
-	// can find a resume even with no qemu. Before this point the new attempt is
-	// not published; target discovery is a snapshot, not a barrier to future creates.
-	if req.Resume {
-		if err := m.stopCreateLeftover(ctx, i); err != nil {
-			// the leftover being stopped booted earlier: its log is the one that matters
-			m.recordCreationFailure(i, err, m.newestEmulatorLog(i, time.Time{}))
-			return nil, err
-		}
-	}
-	bridge := m.bridgeWanted(i, cfg)
-	// the progress is also kept on disk, for status / list in other processes (AUTO-MAS, the manager)
-	defer m.removeCreateProgress(i)
-	boot := provision.StageBoot
-	if req.Resume {
-		boot = provision.StageColdBoot // the instance has booted before
-	}
-	plan := provision.Plan(boot, !m.initialized(i), bridge, root.CurrentPlatform().Linux())
-	what := "开机设置、宿主输入法、首次初始化"
-	if root.CurrentPlatform().Linux() {
-		what = "首次初始化"
-	}
-	if bridge {
-		what += "、arm64 执行桥"
-	}
-	k, _ := instanceEngine(m.Root, i)
-	if k == engine.Next {
-		plan = provision.NextPlan(boot, false)
-		what = "首次初始化（关蓝牙）"
-		if (&avd.Instance{Config: cfg, Engine: k}).NextPlay() {
-			what = "Google Play 系统首次初始化"
-			settings, _ := instsettings.Load(avd.Dir(m.Root, i), os.Getenv)
-			if settings.NextKernelSU != "off" {
-				plan = provision.NextPlan(boot, true)
+	setup := provision.Setup{Attempt: m.creationAttempt(), Progress: m.createProgressStore(), Log: m.Log}
+	retErr = setup.Run(ctx, provision.SetupRequest{
+		Index: i, Resume: req.Resume, Timeout: req.Timeout, Progress: req.Progress, LogToInstance: req.LogToInstance,
+	}, provision.SetupEffects{
+		Plan: func() provision.SetupPlan {
+			runtime := provision.SetupPlan{Bridge: m.bridgeWanted(i, cfg), Initialized: m.initialized(i), Linux: root.CurrentPlatform().Linux()}
+			runtime.Engine, _ = instanceEngine(m.Root, i)
+			if runtime.Engine == engine.Next {
+				runtime.NextPlay = (&avd.Instance{Config: cfg, Engine: runtime.Engine}).NextPlay()
+				if runtime.NextPlay {
+					settings, _ := instsettings.Load(avd.Dir(m.Root, i), os.Getenv)
+					runtime.ExtendedNextSetup = settings.NextKernelSU != "off"
+				}
 			}
-		}
-	}
-	prog := provision.NewProgress(i, plan, func() string {
-		if mk, ok := m.readSetupMarker(i); ok {
-			return mk.LogFile
-		}
-		return ""
+			return runtime
+		},
+		StopLeftover: func(ctx context.Context) error { return m.stopCreateLeftover(ctx, i) },
+		Boot: func(ctx context.Context, noBridge bool, timeout time.Duration, progress func(Progress)) (string, error) {
+			var err error
+			sr, err = createStart(m, ctx, i, StartOptions{creating: true, NoBridge: noBridge, Timeout: timeout, Progress: progress})
+			if sr == nil {
+				return "", err
+			}
+			return sr.LogFile, err
+		},
+		Verify: func(ctx context.Context, bridge bool) error {
+			err := createCheck(m, ctx, i, bridge, sr)
+			if err == nil && bridge && sr.Launched && root.CurrentPlatform().Windows() {
+				m.trimAfterBridge(ctx, i)
+			}
+			return err
+		},
+		Stop: func(ctx context.Context) error {
+			return createStop(m, context.WithValue(ctx, stopOriginKey{}, "create-final"), i)
+		},
+		KeepRunningOnError: installerXNeedsRecovery,
+		CurrentBootLog: func() string {
+			if marker, ok := m.readSetupMarker(i); ok {
+				return marker.LogFile
+			}
+			return ""
+		},
+		NewestLog: func(since time.Time) string { return m.newestEmulatorLog(i, since) },
+		Complete:  returnInfo,
 	})
-	timing := provision.NewTiming(m.Root, k, plan, time.Now(), DefaultCreateTimeout)
-	// The CLI has no manager log. Keep the whole trace across reboots and
-	// append after shutdown, when the emulator can no longer overwrite it.
-	var trace strings.Builder
-	traceProgress := provision.ProgressTrace{Index: i, Line: func(line string) {
-		m.Log.Infof("%s", line)
-		if req.LogToInstance {
-			trace.WriteString(emudiag.EmulatorLogLine(line))
-		}
-	}}
-	prog.OnEvent(func(ev Progress) {
-		now := time.Now()
-		traceProgress.Observe(now, ev)
-		timing.Update(&ev, prog.Position(), now)
-		m.writeCreateProgress(i, ev)
-		if req.Progress != nil {
-			req.Progress(ev)
-		}
-	})
-	prog.Stage("create", fmt.Sprintf("实例 %d：后台无头开机，做完%s后正常关机（一般几分钟）", i, what))
-	m.Log.Infof("实例 %d 新建后的初始化：后台无头开机，做完%s后正常关机", i, what)
-
-	sr, err := createStart(m, cctx, i, StartOptions{creating: true, NoBridge: !bridge, Timeout: createBootTimeout, Progress: prog.Boot})
-	logFile := ""
-	if sr != nil {
-		logFile = sr.LogFile
+	if retErr != nil {
+		return nil, retErr
 	}
-	defer func() {
-		traceProgress.Finish(time.Now())
-		if trace.Len() > 0 {
-			if logFile == "" {
-				logFile = m.newestEmulatorLog(i, began)
-			}
-			emudiag.AppendEmulatorLogText(logFile, trace.String())
-		}
-	}()
-
-	if err == nil {
-		err = createCheck(m, cctx, i, bridge, sr)
-		if err == nil && bridge && sr.Launched && root.CurrentPlatform().Windows() {
-			m.trimAfterBridge(cctx, i)
-		}
-	}
-	// An installer rollback may still need the running guest. All other outcomes shut it down on a separate deadline.
-	installerUnsafe := installerXNeedsRecovery(err)
-	var stopErr error
-	if !installerUnsafe {
-		if err == nil {
-			prog.Stage("create_stop", fmt.Sprintf("实例 %d 初始化做完，先 sync 再正常关机", i))
-		} else {
-			prog.PausedAt("create_stop", fmt.Sprintf("实例 %d 初始化没做完，先 sync 再正常关机", i))
-		}
-		sctx, scancel := context.WithTimeout(context.WithoutCancel(ctx), createStopTimeout)
-		stopErr = createStop(m, context.WithValue(sctx, stopOriginKey{}, "create-final"), i)
-		scancel()
-		if err == nil && stopErr != nil {
-			err = errs.Wrap(errs.As(stopErr).Code, stopErr, fmt.Sprintf("实例 %d 初始化做完了，但没能正常关机: %s", i, errs.As(stopErr).Message))
-		}
-	}
-	if err == nil {
-		err = m.creationAttempt().Finish(cctx, i)
-	}
-	if err != nil {
-		switch {
-		case installerUnsafe:
-		case ctx.Err() == nil && cctx.Err() == context.DeadlineExceeded:
-			err = errs.Wrap(errs.Timeout, err, fmt.Sprintf("实例 %d 新建后的初始化 %.0f 分钟没做完", i, timeout.Minutes()))
-		case ctx.Err() != nil && errs.CodeOf(err) != errs.Canceled:
-			err = errs.Wrap(errs.Canceled, err, "已取消")
-		}
-		// Start (including a bridge restart) can say it left qemu running. The
-		// cleanup above has since stopped it; persist the final state instead.
-		if errs.CodeOf(err) == errs.Canceled {
-			if stopErr == nil {
-				err = errs.Wrap(errs.Canceled, err, "新建初始化已取消，已关机")
-			} else {
-				// Keep the cancellation code, but do not hide that the cleanup could not
-				// confirm the shutdown: the emulator may still be running in the background.
-				err = errs.Wrap(errs.Canceled, err,
-					fmt.Sprintf("新建初始化已取消，但关机未确认：%s", errs.As(stopErr).Message))
-			}
-		}
-		if logFile == "" {
-			logFile = m.newestEmulatorLog(i, began)
-		}
-		e := errs.As(err)
-		m.recordCreationFailure(i, err, logFile)
-		advice := e.Advice
-		if !installerUnsafe {
-			if errs.CodeOf(err) == errs.Canceled && stopErr != nil {
-				// The background emulator may still be running: confirm the shutdown before
-				// pointing the user at resuming or deleting the instance.
-				advice = fmt.Sprintf("先用 modavd stop %d 确认关机", i)
-			} else {
-				advice = fmt.Sprintf("用 modavd create --resume %d 重新初始化，或者 modavd delete %d --yes 删掉", i, i)
-			}
-		}
-		if logFile != "" {
-			advice += "；日志见 " + logFile
-		}
-		return nil, &errs.Error{Code: e.Code, Message: fmt.Sprintf("ModAVD 实例 %d 新建失败：%s", i, e.Message),
-			Advice: advice, Cause: err}
-	}
-	prog.Stage("done", fmt.Sprintf("实例 %d 新建完成，已关机；第一次开机不用再做初始化", i))
-	if !req.Resume {
-		if err := provision.SaveTiming(m.Root, k, timing); err != nil {
-			m.Log.Debugf("create timing (%s): %v", k, err)
-		}
-	}
-	m.Log.Infof("实例 %d 新建完成", i)
-	return m.Info(ctx, i)
+	return info, nil
 }
 
 // trimAfterBridge is optional. Keep the shutdown budget and finishCreation's
@@ -291,12 +168,6 @@ func (m *Manager) stopCreateLeftover(ctx context.Context, i int) error {
 			WithAdvice(fmt.Sprintf("用 modavd stop %d 关掉它，再重试", i))
 	}
 	return nil
-}
-
-func (m *Manager) recordCreationFailure(i int, err error, logFile string) {
-	if serr := m.creationAttempt().Set(i, creationFailed, errs.As(err).Message, logFile); serr != nil {
-		m.Log.Warnf("实例 %d 没记下「新建失败」: %v", i, serr)
-	}
 }
 
 // checkCreated: what the setup's boot was for is all there, read from the running guest before it shuts down.
