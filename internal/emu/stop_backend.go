@@ -3,13 +3,13 @@ package emu
 import (
 	"context"
 	"fmt"
-	"modavd/internal/emu/contract"
-	"modavd/internal/emu/shutdown"
 	"slices"
 	"strings"
 	"time"
 
 	"modavd/internal/adb"
+	"modavd/internal/emu/contract"
+	"modavd/internal/emu/shutdown"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
@@ -203,4 +203,8 @@ func waitQemuExit(ctx context.Context, p host.Process, d time.Duration) bool {
 			return false
 		}
 	}
+}
+
+func shutdownPolicy() shutdown.Policy {
+	return shutdown.Policy{HomeWait: homeWait, Resends: shutdownResends, ResendGap: shutdownResendGap, ResendMinLeft: shutdownResendMinLeft}
 }
