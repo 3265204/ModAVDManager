@@ -261,29 +261,10 @@ func (m *Manager) instanceInfoSnapshot(ctx context.Context, in *avd.Instance, p 
 		info.SetupStep, info.SetupProgress, info.SetupUnfinished, info.BootProgress = "", 0, "", 0
 	}
 
-	fps, fpsInvalid := in.FPSSetting()
-	cfg := InstanceConfig{MemoryMB: avd.MemoryFor(m.Root, i), FPS: fps, FPSInvalid: fpsInvalid, Resolution: in.Resolution()}
-	if n, ok := in.CPU(); ok {
-		cfg.CPU = n
-	}
-	if n, ok := in.DataPartitionGB(); ok {
-		cfg.DataPartitionGB = n
-	}
-	meta := m.Root.InstanceMeta(i)
-	cfg.DPISetting = avd.DPIMeta(meta)
-	cfg.Width, cfg.Height, cfg.DPI = in.Display(cfg.DPISetting)
-	cfg.Orientation = in.Orientation()
-	info.Regional = regionalConfig(meta)
-	cfg.DataDiskMode = avd.DataDiskManual
-	if avd.DataDiskAutoMeta(meta) && (in.Engine != engine.Next || in.NextPlay()) {
-		cfg.DataDiskMode = avd.DataDiskAuto
-	}
-	cfg.Sound = avd.SoundModeMeta(meta)
-	cfg.AppKeepalive = keepBackgroundApps(meta)
-	if in.NextPlay() {
-		cfg.AppKeepalive = nextKeepBackgroundApps(meta)
-	}
+	cfg, meta := m.instanceConfig(in)
 	info.Config = cfg
+	info.Regional = regionalConfig(meta)
+
 	// The render setting config.ini has now (ModAVD/ModAVD#612): what the user chose, shown apart from the renderer
 	// the last detection found (Renderer, SoftwareRenderer, below).
 	// Classic ignores this key, even though its config.ini normally contains "host".

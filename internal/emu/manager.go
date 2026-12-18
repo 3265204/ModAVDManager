@@ -29,10 +29,6 @@ import (
 	"modavd/internal/root"
 )
 
-// bootPollInterval: how often the boot wait asks whether Android has booted (AUTO-MAS _wait_boot: every second). A
-// variable for tests.
-var bootPollInterval = time.Second
-
 // Timeouts, from AUTO-MAS constants.py where they exist there.
 const (
 	DefaultBootTimeout = contract.DefaultBootTimeout
@@ -51,8 +47,6 @@ const (
 	fallbackKillMax       = shutdown.FallbackKillMax
 	fallbackForceKillWait = shutdown.FallbackForceKillWait
 	minFreeDiskGBToBoot   = precheck.MinFreeDiskGBToBoot
-	logKeepPerInstance    = contract.LogKeepPerInstance
-	logsDirMaxBytes       = contract.LogsDirMaxBytes
 	guestTmpDir           = "/data/local/tmp"
 	sdcardMountWait       = 60 * time.Second
 )

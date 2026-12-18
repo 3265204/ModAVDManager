@@ -197,3 +197,32 @@ func formatApplied(applied map[string]any) string {
 	}
 	return strings.Join(parts, ", ")
 }
+
+// instanceConfig projects the persisted hardware and policy settings for List
+// and Info. It returns the same metadata snapshot used by the callers; it
+// neither probes the guest nor writes settings.
+func (m *Manager) instanceConfig(in *avd.Instance) (InstanceConfig, *jsonord.Obj) {
+	i := in.Index
+	fps, fpsInvalid := in.FPSSetting()
+	cfg := InstanceConfig{MemoryMB: avd.MemoryFor(m.Root, i), FPS: fps, FPSInvalid: fpsInvalid, Resolution: in.Resolution()}
+	if n, ok := in.CPU(); ok {
+		cfg.CPU = n
+	}
+	if n, ok := in.DataPartitionGB(); ok {
+		cfg.DataPartitionGB = n
+	}
+	meta := m.Root.InstanceMeta(i)
+	cfg.DPISetting = avd.DPIMeta(meta)
+	cfg.Width, cfg.Height, cfg.DPI = in.Display(cfg.DPISetting)
+	cfg.Orientation = in.Orientation()
+	cfg.DataDiskMode = avd.DataDiskManual
+	if avd.DataDiskAutoMeta(meta) && (in.Engine != engine.Next || in.NextPlay()) {
+		cfg.DataDiskMode = avd.DataDiskAuto
+	}
+	cfg.Sound = avd.SoundModeMeta(meta)
+	cfg.AppKeepalive = keepBackgroundApps(meta)
+	if in.NextPlay() {
+		cfg.AppKeepalive = nextKeepBackgroundApps(meta)
+	}
+	return cfg, meta
+}

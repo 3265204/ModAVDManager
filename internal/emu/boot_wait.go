@@ -345,3 +345,7 @@ func sleepOrDone(ctx context.Context, d time.Duration) bool {
 		return true
 	}
 }
+
+// bootPollInterval: how often the boot wait asks whether Android has booted (AUTO-MAS _wait_boot: every second). A
+// variable for tests.
+var bootPollInterval = time.Second
