@@ -105,6 +105,7 @@ GET `/api/keymap/vendor-sources?vendor=ldplayer` 列出安装，带 `sourceInsta
 | POST | `/api/instances/{i}/input` | `{type:"tap", x, y}`（坐标是这台实例显示的像素（1280×720 或 1920×1080，竖屏时宽高对调））或 `{type:"key", key:"back"\|"home"\|"recents"}` | `{}` |
 | GET | `/api/instances/{i}/screenshot` | 可选查询参数 `after`，填上次返回的 `X-Shot-Frame`，实时取图的首次请求留空 | Windows 上共享内存的当前方向 `image/png` 和帧标识 `X-Shot-Frame`（可用时）。帧没变回 204，没开机回 409，共享内存不可用时报错。`Cache-Control: no-store`。读到客体方向前按实例设置的方向转。macOS 仍使用 adb 截图。 |
 | GET | `/api/instances/{i}/screenshot?format=rgba` | Windows 画面弹窗使用，可选 `after` 同上 | `application/octet-stream`，共享内存的 RGBA 像素，按原始行顺序发送。响应头 `X-Shot-Width`、`X-Shot-Height` 是原始像素尺寸，`X-Shot-Stride` 是每行字节数，`X-Shot-Rotation` 是逆时针旋转角度（0、90、180、270）。`X-Shot-Frame`（可用时）包括方向，帧没变回 204。未开机回 409，共享内存不可用时报错。 |
+| GET | `/api/instances/{i}/screenshot?format=thumbnail` | Windows 实例卡片使用，`edge` 为目标长边像素数（1–1024），可选 `after` 同上 | PNG 保持原比例和当前方向，长边上限向上取整到 128 的倍数，小图保持原尺寸。帧标识包含尺寸档位，帧和档位均未变化时回 204。 |
 | GET | `/api/instances/{i}/log?kind=emulator\|logcat&lines=300` | | `text/plain; charset=utf-8`，最新那份日志的末尾；没有回 404 |
 | GET | `/api/instances/{i}/proxy` | | `ProxyView`，见下 |
 | PUT | `/api/instances/{i}/proxy` | `{enabled?: bool, server?: string, apps?: [string]}` | `ProxyView`：给出的项换成新值，没给的不变；一项都没给回 400 `usage`。`server` 可以不写协议（探测出来）或写 `auto`（取这台电脑的代理设置）；第一次打开没给地址也按 `auto`。地址探测不到回 502 `proxy_unavailable`。实例开着就马上生效，几秒内回 |
@@ -277,7 +278,7 @@ Apple Silicon macOS 的组件下载/导入使用 API35 Google Play ARM64 r9，�
 
 ### 更新 `UpdateView`
 
-`update.Status` 的全部字段（和 `modavd update --json` 的 `data` 相同：`root`、`updatable`、`not_updatable_reason`、`current_version`、`current_build`、`source`、`cdk_set`、`github_token_set`、`checked`、`check_error`、`latest_version`、`latest_source`、`update_available`、`required_automas`、`required_updater`、`next_only`、`release_url`、`phase`、`prepared_version`、`last_result`、`recovered`、`updated`、`message`、`notices`），加上 `checking`、`checked_at`（RFC 3339，本次启动后没查过是 `""`）、`error`（上次检查的错误对象，没有是 `null`）、`can_install`（可以试 `POST /api/update/apply`：管理器知道怎么重新打开自己）、`prepared_update`（已有比当前版本新的暂存包）、`install_by_cli`（`can_install` 的反面：只能用命令行装）、`handoff`（上次点「更新」交给命令行以后命令行留下的结果 `{id, at, ok, updated, version, message, error: {code, message, advice} | null}`；没有收到本次交接 ID、结果已被任一窗口领取、或者结果超过 30 分钟，是 `null`）。
+`update.Status` 的全部字段（和 `modavd update --json` 的 `data` 相同：`root`、`updatable`、`not_updatable_reason`、`current_version`、`current_build`、`source`、`cdk_set`、`github_token_set`、`checked`、`check_error`、`latest_version`、`latest_source`、`update_available`、`required_automas`、`required_updater`、`updater_upgrade_required`（可选，存在新版但必须先升级更新器；不改变 update_available 的含义）、`next_only`、`release_url`、`phase`、`prepared_version`、`last_result`、`recovered`、`updated`、`message`、`advice`（可选，更新器需先升级时的操作说明）、`notices`），加上 `checking`、`checked_at`（RFC 3339，本次启动后没查过是 `""`）、`error`（上次检查的错误对象，没有是 `null`）、`can_install`（可以试 `POST /api/update/apply`：管理器知道怎么重新打开自己）、`prepared_update`（已有比当前版本新的暂存包）、`install_by_cli`（`can_install` 的反面：只能用命令行装）、`handoff`（上次点「更新」交给命令行以后命令行留下的结果 `{id, at, ok, updated, version, message, error: {code, message, advice} | null}`；没有收到本次交接 ID、结果已被任一窗口领取、或者结果超过 30 分钟，是 `null`）。
 
 - `last_update_failure` 为管理器发起的更新最近一次失败的详情 `{code, message, advice}`，重新打开管理器仍可查询。成功交接、已安装版本变化或有更新的 `last_result` 后返回 `null`。
 - 打开设置页时检查一次更新，也可手动点「检查更新」。GitHub token 用于 GitHub 的版本查询和附件下载。

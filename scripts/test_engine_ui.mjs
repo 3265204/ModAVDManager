@@ -977,6 +977,27 @@ function settingsNextWithFPS(fps, invalid = false) {
     ports: {}, screencap: {} };
 }
 
+test('smart memory optimization is shown only for supported Next instances and sends one boolean', async () => {
+  const next = settingsNextWithFPS(60);
+  const supported = { ...next, engine_caps: { ...next.engine_caps, smart_memory_optimization: true } };
+  assert.equal((await settings(next)).control('s-smart-memory'), undefined);
+  assert.equal((await settings({ ...supported, engine: 'classic' })).control('s-smart-memory'), undefined);
+  for (const initial of [undefined, true]) {
+    const s = await settings({ ...supported, config: { ...supported.config, smart_memory_optimization: initial } });
+    const input = s.control('s-smart-memory');
+    assert.equal(input.checked, initial === true);
+    assert.equal(input.getAttribute('aria-describedby'), 's-smart-memory-h');
+    assert.equal(s.control('s-smart-memory-h').textContent, '运行时智能管理内存，减低内存使用率，可能对游戏流畅性造成影响');
+    assert.equal(s.dlg.options.actions.ok.getAttribute('aria-disabled'), 'true');
+    await s.dlg.options.onSubmit();
+    assert.deepEqual(s.patches, []);
+    input.checked = !input.checked;
+    await s.dlg.form.dispatch('change');
+    await s.dlg.options.onSubmit();
+    assert.deepEqual(s.patches, [{ path: '/api/instances/3', body: { smart_memory_optimization: initial !== true } }]);
+  }
+});
+
 test('invalid saved Next rate is announced and the suggested 60 can be saved without changing the input', async () => {
   const s = await settings(settingsNextWithFPS(60, true));
   assert.equal(s.control('s-fps').value, '60');

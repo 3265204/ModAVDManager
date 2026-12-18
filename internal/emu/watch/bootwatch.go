@@ -200,7 +200,16 @@ func RunBootWatch(args []string, w io.Writer, newSvc func(*root.Root, *logx.Logg
 		cancel()
 	}()
 	if overlayOnly {
+		smartDone := make(chan struct{})
+		go func() {
+			defer close(smartDone)
+			if s.WatchSmartMemory != nil {
+				s.WatchSmartMemory(ctx, i, q)
+			}
+		}()
 		watch.WatchOverlayMarks(ctx, emuoverlay.WatchRecoverEvery)
+		cancel()
+		<-smartDone
 		return 0
 	}
 	if exe, err := os.Executable(); err == nil {

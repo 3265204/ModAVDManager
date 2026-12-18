@@ -27,10 +27,11 @@ type EngineCaps struct {
 	KernelSU        bool `json:"kernelsu"`
 	GuestLibPatches bool `json:"guest_lib_patches"`
 	// Next Play applies the per-app proxy at cold boot, not at save time.
-	AppProxy      bool `json:"app_proxy"`
-	ProxyNextBoot bool `json:"proxy_next_boot,omitempty"`
-	AppKeepalive  bool `json:"app_keepalive"`
-	Diagnostics   bool `json:"diagnostics"`
+	AppProxy                bool `json:"app_proxy"`
+	ProxyNextBoot           bool `json:"proxy_next_boot,omitempty"`
+	AppKeepalive            bool `json:"app_keepalive"`
+	SmartMemoryOptimization bool `json:"smart_memory_optimization,omitempty"`
+	Diagnostics             bool `json:"diagnostics"`
 	// GLES32: the reported OpenGL ES 3.2 switch (it needs the execution
 	// bridge's writable system image).
 	GLES32 bool `json:"gles32"`

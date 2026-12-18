@@ -37,6 +37,7 @@ type Service struct {
 	ScriptServerUp    func() (bool, error)
 	EnsureScriptSrv   func(context.Context) (bool, error)
 	ShareScriptSrv    func(context.Context, int) (bool, error)
+	WatchSmartMemory  func(context.Context, int, host.Process)
 }
 
 func (s *Service) log() *logx.Logger {

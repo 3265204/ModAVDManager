@@ -1654,5 +1654,9 @@
   "；最后成功采样 %s：提交 %d MB，OS 提交峰值 %d MB，工作集 %d MB；采样最大提交 %d MB，工作集 %d MB": "; last successful sample %s: committed %d MB, OS commit peak %d MB, working set %d MB; sampled max committed %d MB, working set %d MB",
   "；最近读取失败：%v": "; latest read failure: %v",
   "；没有成功样本": "; no successful samples",
-  "；电脑：物理内存可用 %d / %d MB，提交 %d / %d MB": "; computer: available physical memory %d / %d MB, committed %d / %d MB"
+  "；电脑：物理内存可用 %d / %d MB，提交 %d / %d MB": "; computer: available physical memory %d / %d MB, committed %d / %d MB",
+  "智能优化内存需要 Windows 新引擎、Google Play 镜像和 KernelSU": "Smart memory optimization requires the new engine on Windows, a Google Play image, and KernelSU",
+  "实例 %d 智能优化内存未能裁剪工作集: %v": "Instance %d smart memory optimization could not trim the working set: %v",
+  "实例 %d 已回收安卓干净文件缓存并裁剪 QEMU 工作集": "Instance %d reclaimed clean Android file cache and trimmed the QEMU working set",
+  "实例 %d 安卓冷文件缓存不足，仅裁剪 QEMU 工作集": "Instance %d has too little cold Android file cache; only the QEMU working set was trimmed"
 }

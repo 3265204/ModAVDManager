@@ -57,7 +57,8 @@ type InstanceConfig struct {
 	// "always", "window" (only a boot with the emulator window) or "off" (the default).
 	Sound avd.SoundMode `json:"sound"`
 	// AppKeepalive leaves third-party apps running in the background from the next boot.
-	AppKeepalive bool `json:"app_keepalive"`
+	AppKeepalive            bool `json:"app_keepalive"`
+	SmartMemoryOptimization bool `json:"smart_memory_optimization,omitempty"`
 }
 
 type InstanceInfo struct {
@@ -257,8 +258,9 @@ type UpdateRequest struct {
 	// with DataPartitionGB.
 	DataDiskAuto bool
 	// Sound sets the sound mode from the next boot (avd.SoundKey; ModAVD/ModAVD#373).
-	Sound        *avd.SoundMode
-	AppKeepalive *bool
+	Sound                   *avd.SoundMode
+	AppKeepalive            *bool
+	SmartMemoryOptimization *bool
 }
 
 type UpdateResult struct {

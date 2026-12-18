@@ -31,8 +31,10 @@ var classicShared = map[string]bool{
 	"vcruntime140_threads.dll": true,
 }
 
-// Called with the existing start/create locks held. A missing or unreadable
-// registration/config is not permission to discard an installed Classic.
+// needsRetainedClassic is a read-only snapshot used by update advice without
+// start/create locks. Retention during the transaction is rechecked while
+// holding those locks. An unreadable or ambiguous registration/config still
+// requires Classic.
 func (u *Updater) needsRetainedClassic() bool {
 	meta, err := u.Root.ReadMetadata()
 	if err != nil {
@@ -274,8 +276,10 @@ func (u *Updater) checkKnownClassicSource(ctx context.Context, check retainedSou
 	return classicRetentionBytes(donor.files)
 }
 
+const classicOverlayAdvice = "若手工覆盖过新版，请备份实例并恢复覆盖前的完整根目录，再使用管理器内更新。不要继续手工覆盖或删除实例。"
+
 func classicOverlayError(err error) error {
-	return errs.As(err).WithAdvice("若手工覆盖过新版，请备份实例并恢复覆盖前的完整根目录，再使用管理器内更新。不要继续手工覆盖或删除实例。")
+	return errs.As(err).WithAdvice(classicOverlayAdvice)
 }
 
 func classicRepairAdvice(err error) error {

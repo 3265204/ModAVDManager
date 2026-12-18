@@ -1224,6 +1224,10 @@ const VulkanProbeArg = precheck.VulkanProbeArg
 
 func RunVulkanProbe(w io.Writer) int { return precheck.RunVulkanProbe(w) }
 
+func AccelerationProbeOK(code int, output string, checkCode bool) bool {
+	return precheck.AccelerationProbeOK(code, output, checkCode)
+}
+
 func ComponentStatuses(comps []root.ComponentStatus) []ComponentStatus {
 	return precheck.ComponentStatuses(comps)
 }
@@ -1677,6 +1681,9 @@ func (m *Manager) watchService() *emuwatch.Service {
 		ScriptServerUp:  func() (bool, error) { return scriptServerUp(m) },
 		EnsureScriptSrv: func(ctx context.Context) (bool, error) { return ensureScriptServer(ctx, m) },
 		ShareScriptSrv:  func(ctx context.Context, console int) (bool, error) { return shareScriptServer(ctx, m, console) },
+		WatchSmartMemory: func(ctx context.Context, i int, q host.Process) {
+			(&bootWatch{m: m, i: i, q: q}).watchSmartMemory(ctx)
+		},
 	}
 }
 
