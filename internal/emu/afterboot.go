@@ -122,7 +122,11 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 			return r, err
 		}
 		if !r.nextRestart {
-			trace.run("captive-portal", func() { m.setupCaptivePortalHTTPSURL(ctx, i, settings.CaptivePortalHTTPSURL) })
+			if captivePortalFallback(runtime.GOOS == "windows", inst.NextPlay(), settings) {
+				trace.run("captive-portal", func() { m.startCaptivePortalFallback(ctx, i) })
+			} else {
+				trace.run("captive-portal", func() { m.setupCaptivePortalHTTPSURL(ctx, i, settings.CaptivePortalHTTPSURL) })
+			}
 		}
 		if rooted && !r.nextRestart {
 			if inst.NextPlay() {

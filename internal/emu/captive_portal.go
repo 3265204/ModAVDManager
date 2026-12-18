@@ -6,11 +6,15 @@ import (
 	"time"
 
 	"modavd/internal/adb"
+	"modavd/internal/guest"
 	"modavd/internal/instsettings"
 )
 
 const (
-	captivePortalHTTPSKey    = "captive_portal_https_url"
+	captivePortalHTTPSKey = "captive_portal_https_url"
+	// nextPlayFallbackHTTPSURL is what a Windows new-engine Play guest switches to when the stock probe fails in it
+	// (ModAVD/ModAVD#717): reachable from mainland China, plain HTTP 204 over a valid certificate.
+	nextPlayFallbackHTTPSURL = "https://connect.rom.miui.com/generate_204"
 	readCaptivePortalHTTPS   = "settings get global " + captivePortalHTTPSKey
 	writeCaptivePortalHTTPS  = "settings put global " + captivePortalHTTPSKey + " "
 	captivePortalHTTPSBudget = 5 * time.Second
@@ -21,7 +25,7 @@ func captivePortalHTTPSCommand(url string) string {
 	return writeCaptivePortalHTTPS + "'" + strings.ReplaceAll(url, "'", "'\"'\"'") + "'"
 }
 
-// setupCaptivePortalHTTPSURL is opt-in on both engines. It does not change HTTPS
+// setupCaptivePortalHTTPSURL saves a URL pinned in modavd.toml. It does not change HTTPS
 // certificate validation, the HTTP probe, or the active network. A NetworkMonitor
 // that is already running keeps its old URL until the guest reconnects that network.
 func (m *Manager) setupCaptivePortalHTTPSURL(ctx context.Context, i int, url string) {
@@ -53,6 +57,26 @@ func (m *Manager) setupCaptivePortalHTTPSURL(ctx context.Context, i int, url str
 		m.Log.Warnf("实例 %d 未能读回 HTTPS 联网探测地址，无法确认已保存", i)
 	case probeSaved:
 		m.Log.Infof("实例 %d 已保存 HTTPS 联网探测地址，请在安卓重连网络后验证", i)
+	}
+}
+
+// captivePortalFallback reports whether the guest checks its stock probe itself: a Windows new-engine Play guest
+// with no URL pinned in modavd.toml. Other guest images are left as they are.
+func captivePortalFallback(windows, nextPlay bool, settings instsettings.Settings) bool {
+	return windows && nextPlay && settings.CaptivePortalHTTPSURL == ""
+}
+
+// startCaptivePortalFallback starts the guest's check in the background (modavd-netprobe.sh): with no probe URL
+// set, it waits for Android's verdict on its network, and only when the stock probe failed saves
+// nextPlayFallbackHTTPSURL and reconnects that network once, so this boot validates too. A boot does not wait
+// for it: the network comes up and is judged a few seconds after Android reports the boot finished.
+func (m *Manager) startCaptivePortalFallback(ctx context.Context, i int) {
+	script, ok := m.pushGuestScript(ctx, i, guest.NetProbe)
+	if !ok {
+		return
+	}
+	if result := m.shell(ctx, i, "sh "+script+" daemon "+nextPlayFallbackHTTPSURL, 10*time.Second); result.Code != 0 && ctx.Err() == nil {
+		m.Log.Warnf("实例 %d 联网检测的兜底检查未启动（退出码 %d）", i, result.Code)
 	}
 }
 
