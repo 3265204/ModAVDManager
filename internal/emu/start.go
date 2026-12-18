@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"modavd/internal/avd"
-	emuoverlay "modavd/internal/emu/overlay"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
@@ -303,50 +302,12 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	var qemu host.Process
 	earlyRestarted := false   // earlyGuestFixes restarted zygote during the boot
 	var earlyMounted []string // the fixes earlyGuestFixes mounted during the boot
-	// The boot screen over the emulator's window (overlay.go): started once, by the first point at which this start knows
-	// it works on a boot that has a window; the guard that goes with it ends with the start.
-	// The round of this attempt is in the setup marker or the setup record before the overlay is started (overlay.go).
-	roundID := newRound()
-	var overlay *overlayHandle
-	if opt.bridgeBoot != nil {
-		roundID, overlay = opt.bridgeBoot.State().Round, opt.bridgeBoot.overlay
-	} else {
-		defer func() { overlay.Release() }()
-		// this start's bar, under its round, for the boot screen and status (bootprogress.go); the task publishes its own.
-		// What a start that was killed left is gone before anything of this one is shown.
-		m.clearBootProgress(i)
-		prog.pub = func(step string, done int) { m.publishBootProgress(i, roundID, step, done) }
-		defer m.clearBootProgress(i)
-	}
+	// Own the window cover, watchdog and progress for exactly this round.
+	bootRound := m.beginBootRound(i, inst.Engine, opt.bridgeBoot, prog)
+	defer bootRound.close()
 	prog.bootExpect = m.bootProgressStore().Estimate(i)
 	if opt.creating {
-		// create's own bar goes by the emulator log's milestones, and its CLI prints a line per event: the old pace
 		prog.bootTick = bootReportInterval
-	}
-	watching := false
-	// The boot watch of the qemu is the one process that lives as long as it, so the layer that gives the windows back
-	// when the overlay and this start are both gone. On Next this is the watch's only job.
-	watchQemu := func(q host.Process) {
-		if overlay != nil && !watching && q.PID != 0 && q.Created != 0 {
-			watching = true
-			m.startBootWatch(i, q, inst.Engine)
-		}
-	}
-	// roundPublished: the round is in the setup marker or the record. Without it (the write failed) this round has no boot
-	// screen: an overlay could not tell its round from none, and a cover that nothing tracks must not take the keyboard.
-	roundPublished := true
-	coverWindow := func(windowed bool, q host.Process) {
-		if windowed && overlay == nil {
-			if !roundPublished {
-				m.Log.Warnf("实例 %d 这一轮的标记写不进去，这次不起开机遮罩（开机照常进行）", i)
-				return
-			}
-			overlay = m.startBootOverlay(i, roundID)
-			if opt.bridgeBoot != nil {
-				opt.bridgeBoot.overlay = overlay
-			}
-		}
-		watchQemu(q)
 	}
 	// owed: errors from here on leave a boot whose setup the next start finishes
 	owed := func(err error) error {
@@ -356,23 +317,8 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 		return bootsetup.WithAdvice(err, bootsetup.Advice(marker.Until(), time.Now()))
 	}
 	onQemu := func(q host.Process) {
-		watchQemu(q)
-		if marker == nil {
-			return
-		}
-		if marker.QemuPID == 0 && q.Created != 0 {
-			marker.QemuPID, marker.QemuCreated = q.PID, q.Created
-			// only a launched boot gets here (an owed marker has its qemu recorded already): count from qemu itself
-			if started := q.StartedAt(); mode == setupLaunched && !started.IsZero() {
-				marker.ValidUntil = started.Add(window).Unix()
-			}
-			marker.AliveMS = readyClockMS()
-			m.writeSetupMarker(i, *marker)
-		} else if now := readyClockMS(); heartbeatDue(marker.AliveMS, now) {
-			// the boot wait says it is alive: what status waits for before the setup's own record exists (bootready.go)
-			marker.AliveMS = now
-			m.writeSetupMarker(i, *marker)
-		}
+		bootRound.watch(q)
+		m.observeSetupMarker(i, marker, q, mode == setupLaunched, window)
 	}
 	// the data prefetch of the launch (dataprefetch.go) ends with this start, whichever way it ends
 	endDataPrefetch := func() {}
@@ -445,12 +391,12 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 				}
 				// this start works on the boot now: what status waits for until the setup's record comes (bootready.go)
 				mk.AliveMS = readyClockMS()
-				mk.Round = roundID
-				roundPublished = m.writeSetupMarker(i, mk) == nil
+				mk.Round = bootRound.id
+				bootRound.published = m.writeSetupMarker(i, mk) == nil
 				marker = &mk
 				mode = setupOwed
 				windowed, known := m.qemuWindowedOf(i, p)
-				coverWindow(known && windowed, p)
+				bootRound.cover(known && windowed, p)
 				if regularFile(mk.LogFile) {
 					res.LogFile = mk.LogFile // exactly this boot's emulator log (the IME channel is read from it)
 				}
@@ -553,10 +499,10 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			// emulator.exe, and the deadline counts from the launch (qemu starts right after it; onQemu moves it to
 			// qemu's own start). Before the overlay: the round is published first.
 			marker = &setupMarker{EmulatorPID: p.PID, EmulatorCreated: p.Created, LogFile: plan.logPath,
-				Orientation: inst.Orientation(), ValidUntil: launchedAt.Add(window).Unix(), AliveMS: readyClockMS(), Round: roundID,
+				Orientation: inst.Orientation(), ValidUntil: launchedAt.Add(window).Unix(), AliveMS: readyClockMS(), Round: bootRound.id,
 				NextServices: (*bootsetup.ServiceExpectation)(nextIntent)}
-			roundPublished = m.writeSetupMarker(i, *marker) == nil
-			coverWindow(launchWindow, host.Process{})
+			bootRound.published = m.writeSetupMarker(i, *marker) == nil
+			bootRound.cover(launchWindow, host.Process{})
 			if launchWindow && inst.Engine == engine.Next {
 				// The engine is headless; the window is the manager's own program. Not waited
 				// for: the boot goes on whether it starts or not (a failure is only a warning).
@@ -714,32 +660,32 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 		mode = setupOwed
 		windowed, known := m.qemuWindowedOf(i, qemu)
 		marker = &setupMarker{QemuPID: qemu.PID, QemuCreated: qemu.Created, LogFile: res.LogFile,
-			ValidUntil: time.Now().Add(SetupMarkerGrace).Unix(), AliveMS: readyClockMS(), Round: roundID}
-		roundPublished = m.writeSetupMarker(i, *marker) == nil
+			ValidUntil: time.Now().Add(SetupMarkerGrace).Unix(), AliveMS: readyClockMS(), Round: bootRound.id}
+		bootRound.published = m.writeSetupMarker(i, *marker) == nil
 		// the record of the boot before names this same qemu and is done: it is of another round, and is taken away
 		// before the overlay is started anyway
 		m.readiness().Remove(i)
-		coverWindow(known && windowed, qemu)
+		bootRound.cover(known && windowed, qemu)
 	}
 
 	// A boot this start sets up is "starting" for status until that is done (bootready.go); an adopt that owes
 	// nothing only checks, and the instance stays online.
 	// A take-over that finds it has real work to do (the first-boot setup, installing the host input method) starts
 	// the record at that point (progressor.needReady).
-	begin := func() *readyTracker { return m.readiness().Begin(i, qemu, bootID, roundID) }
+	begin := func() *readyTracker { return m.readiness().Begin(i, qemu, bootID, bootRound.id) }
 	if mode != setupAdopted || !m.initialized(i) {
 		if mode == setupAdopted {
 			// A failed first setup can be resumed even when another launcher started QEMU.
 			marker = &setupMarker{QemuPID: qemu.PID, QemuCreated: qemu.Created, LogFile: res.LogFile,
-				Orientation: inst.Orientation(), ValidUntil: time.Now().Add(SetupMarkerGrace).Unix(), AliveMS: readyClockMS(), Round: roundID}
-			roundPublished = m.writeSetupMarker(i, *marker) == nil
+				Orientation: inst.Orientation(), ValidUntil: time.Now().Add(SetupMarkerGrace).Unix(), AliveMS: readyClockMS(), Round: bootRound.id}
+			bootRound.published = m.writeSetupMarker(i, *marker) == nil
 		}
 		prog.ready = begin()
 		if prog.ready != nil && mode == setupAdopted {
 			// a take-over that has the first-boot setup to do: the boot screen, after the record (a launched or owed boot has it
 			// since before)
 			windowed, known := m.qemuWindowedOf(i, qemu)
-			coverWindow(known && windowed, qemu)
+			bootRound.cover(known && windowed, qemu)
 		}
 	} else {
 		// A take-over that finds real work to do (first-boot setup, installing the input method) on a boot with a window
@@ -748,7 +694,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			t := begin()
 			if t != nil {
 				windowed, known := m.qemuWindowedOf(i, qemu)
-				coverWindow(known && windowed, qemu)
+				bootRound.cover(known && windowed, qemu)
 			}
 			return t
 		}
@@ -905,9 +851,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	}
 	// the setup is recorded as done: the boot screen gives the windows back within a look; not left to chance when this
 	// start is about to return
-	if opt.bridgeBoot == nil {
-		overlay.Confirm(emuoverlay.ConfirmWait)
-	}
+	bootRound.confirm()
 
 	// the first-boot setup changed mas-avd.json (initialized, launcher, renderer): build the result from disk again.
 	// An ordinary start is complete at ready, so use its caller's context.

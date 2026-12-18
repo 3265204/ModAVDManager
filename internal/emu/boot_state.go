@@ -8,6 +8,8 @@ import (
 	"modavd/internal/emu/bootready"
 	"modavd/internal/emu/bootsetup"
 	"modavd/internal/emu/contract"
+	emuoverlay "modavd/internal/emu/overlay"
+	"modavd/internal/engine"
 	"modavd/internal/host"
 )
 
@@ -116,4 +118,80 @@ func (m *Manager) releaseSetupMarker(i int) {
 // heartbeatDue: the boot wait refreshes the setup marker's AliveMS (last: when it did, now: the counter), at most this\n// often.
 func heartbeatDue(last, now int64) bool {
 	return now-last >= readyHeartbeatEvery.Milliseconds() || now < last
+}
+
+// bootRound binds the visible progress and window keeper to one Start attempt.
+// It is not the owner of the start/stop locks. A bridge task owns its own
+// overlay across child boots and is the only party that releases that handle.
+type bootRound struct {
+	m         *Manager
+	i         int
+	kind      engine.Kind
+	task      *bridgeBoot
+	id        string
+	overlay   *overlayHandle
+	published bool
+	watched   bool
+}
+
+func (m *Manager) beginBootRound(i int, k engine.Kind, task *bridgeBoot, progress *progressor) *bootRound {
+	r := &bootRound{m: m, i: i, kind: k, task: task, id: newRound(), published: true}
+	if task != nil {
+		r.id, r.overlay = task.State().Round, task.overlay
+	} else {
+		m.clearBootProgress(i)
+		progress.pub = func(step string, done int) { m.publishBootProgress(i, r.id, step, done) }
+	}
+	return r
+}
+
+func (r *bootRound) close() {
+	if r.task == nil {
+		r.m.clearBootProgress(r.i)
+		r.overlay.Release()
+	}
+}
+
+func (r *bootRound) confirm() {
+	if r.task == nil {
+		r.overlay.Confirm(emuoverlay.ConfirmWait)
+	}
+}
+
+func (r *bootRound) watch(q host.Process) {
+	if r.overlay != nil && !r.watched && q.PID != 0 && q.Created != 0 {
+		r.watched = true
+		r.m.startBootWatch(r.i, q, r.kind)
+	}
+}
+
+func (r *bootRound) cover(windowed bool, q host.Process) {
+	if windowed && r.overlay == nil {
+		if !r.published {
+			r.m.Log.Warnf("实例 %d 这一轮的标记写不进去，这次不起开机遮罩（开机照常进行）", r.i)
+			return
+		}
+		r.overlay = r.m.startBootOverlay(r.i, r.id)
+		if r.task != nil {
+			r.task.overlay = r.overlay
+		}
+	}
+	r.watch(q)
+}
+
+func (m *Manager) observeSetupMarker(i int, marker *setupMarker, q host.Process, launched bool, window time.Duration) {
+	if marker == nil {
+		return
+	}
+	if marker.QemuPID == 0 && q.Created != 0 {
+		marker.QemuPID, marker.QemuCreated = q.PID, q.Created
+		if started := q.StartedAt(); launched && !started.IsZero() {
+			marker.ValidUntil = started.Add(window).Unix()
+		}
+		marker.AliveMS = readyClockMS()
+		m.writeSetupMarker(i, *marker)
+	} else if now := readyClockMS(); heartbeatDue(marker.AliveMS, now) {
+		marker.AliveMS = now
+		m.writeSetupMarker(i, *marker)
+	}
 }
