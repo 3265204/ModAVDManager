@@ -48,7 +48,7 @@ func TestAfterBootCaptivePortalHTTPSURLBothEngines(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if err := m.writeInitMeta(inst.Index, true, "pixel", "", false, "", nil); err != nil {
+			if err := writeInitMetaFixture(m.Root, inst.Index, true, "pixel", "", false, "", nil); err != nil {
 				t.Fatal(err)
 			}
 			f := &nextBootFake{}

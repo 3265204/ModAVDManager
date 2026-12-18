@@ -310,7 +310,7 @@ func TestAppRootTakeoverKeepsPending(t *testing.T) {
 	fastDebloatWait(t)
 	in := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
 	i := in.Index
-	if err := m.writeInitMeta(i, true, "pixel", "", false, "", nil); err != nil {
+	if err := writeInitMetaFixture(m.Root, i, true, "pixel", "", false, "", nil); err != nil {
 		t.Fatal(err)
 	}
 	m.guestTune().RecordPreinstalledVersion(i)
@@ -436,7 +436,7 @@ func TestAppRootUnreadableSettingsDoNotRevoke(t *testing.T) {
 			fastDebloatWait(t)
 			in := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
 			i := in.Index
-			if err := m.writeInitMeta(i, true, "pixel", "", false, "", nil); err != nil {
+			if err := writeInitMetaFixture(m.Root, i, true, "pixel", "", false, "", nil); err != nil {
 				t.Fatal(err)
 			}
 			m.guestTune().RecordPreinstalledVersion(i)

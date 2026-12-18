@@ -1,6 +1,7 @@
 package emu
 
 import (
+	"modavd/internal/emu/bootsetup"
 	"strings"
 	"testing"
 
@@ -45,4 +46,9 @@ func usePictures(t *testing.T, dir string) {
 	old := picturesDir
 	picturesDir = func() (string, string) { return dir, "" }
 	t.Cleanup(func() { picturesDir = old })
+}
+
+// writeInitMetaFixture seeds the ordinary first-boot record for integration tests.
+func writeInitMetaFixture(r *root.Root, i int, ok bool, launcher, renderer string, software bool, gpuMode string, failures []string) error {
+	return bootsetup.RecordInitialization(r, i, ok, launcher, renderer, software, gpuMode, failures)
 }

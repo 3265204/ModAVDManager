@@ -231,7 +231,7 @@ func TestE25R3SameBootStartRetriesRequiredProxyReceipt(t *testing.T) {
 	r, _ := portPlanRoot(t)
 	m := New(r, nil)
 	in := nextBootInstance(t, m, CreateRequest{})
-	if err := m.writeInitMeta(in.Index, true, "pixel", "", false, "host", nil); err != nil {
+	if err := writeInitMetaFixture(m.Root, in.Index, true, "pixel", "", false, "host", nil); err != nil {
 		t.Fatal(err)
 	}
 	m.guestTune().RecordPreinstalledVersion(in.Index)

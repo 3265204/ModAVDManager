@@ -50,7 +50,7 @@ func TestCreateNextRunsSetup(t *testing.T) {
 	var h createHooks
 	h.start = func(m *Manager, _ context.Context, i int, _ StartOptions) (*StartResult, error) {
 		// The one next step after the boot: recorded as initialized.
-		if err := m.writeInitMeta(i, true, "", "", false, "host", nil); err != nil {
+		if err := writeInitMetaFixture(m.Root, i, true, "", "", false, "host", nil); err != nil {
 			return nil, err
 		}
 		return &StartResult{LogFile: `D:\r\logs\mas_1-next.log`}, nil
@@ -215,7 +215,7 @@ func TestCreateNextResume(t *testing.T) {
 
 	h.check = nil
 	h.start = func(m *Manager, _ context.Context, i int, _ StartOptions) (*StartResult, error) {
-		if err := m.writeInitMeta(i, true, "", "", false, "host", nil); err != nil {
+		if err := writeInitMetaFixture(m.Root, i, true, "", "", false, "host", nil); err != nil {
 			return nil, err
 		}
 		return &StartResult{LogFile: `D:\r\logs\mas_1-next2.log`}, nil

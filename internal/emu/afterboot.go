@@ -582,11 +582,7 @@ func (m *Manager) waitSDCardUntil(ctx context.Context, i int, halt func() bool) 
 
 // initialized: mas-avd.json instances.<i>.initialized is truthy (Python `if not meta.get("initialized")`).
 func (m *Manager) initialized(i int) bool {
-	meta := m.Root.InstanceMeta(i)
-	if meta == nil {
-		return false
-	}
-	return jsonTruthy(meta.Get("initialized"))
+	return bootsetup.Initialized(m.Root, i)
 }
 
 // jsonTruthy is Python's truth value of a JSON value.
@@ -612,44 +608,4 @@ func lastNonEmptyLine(out string) string {
 
 func orText(s, def string) string {
 	return contract.OrText(s, def)
-}
-
-// pyList renders a list of strings the way AUTO-MAS's messages show one (Python repr): ['a', 'b'], so multi-line
-// adb output stays on one line.
-func pyList(items []string) string {
-	quoted := make([]string, len(items))
-	for k, s := range items {
-		quoted[k] = pyRepr(s)
-	}
-	return "[" + strings.Join(quoted, ", ") + "]"
-}
-
-// pyRepr is Python's repr of a str: single quotes unless the text has a single and no double quote; backslash, the
-// quote, \n \r \t and other control characters escaped; printable non-ASCII kept.
-func pyRepr(s string) string {
-	quote := byte('\'')
-	if strings.Contains(s, "'") && !strings.Contains(s, `"`) {
-		quote = '"'
-	}
-	var b strings.Builder
-	b.WriteByte(quote)
-	for _, r := range s {
-		switch {
-		case r == '\\' || r == rune(quote):
-			b.WriteByte('\\')
-			b.WriteRune(r)
-		case r == '\n':
-			b.WriteString(`\n`)
-		case r == '\r':
-			b.WriteString(`\r`)
-		case r == '\t':
-			b.WriteString(`\t`)
-		case r < 0x20 || r == 0x7f:
-			fmt.Fprintf(&b, `\x%02x`, r)
-		default:
-			b.WriteRune(r)
-		}
-	}
-	b.WriteByte(quote)
-	return b.String()
 }

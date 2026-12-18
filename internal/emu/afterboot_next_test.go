@@ -99,7 +99,7 @@ func TestAfterBootNextNoProcessKeepsAppRoot(t *testing.T) {
 	noQemuProcesses(t)
 	fastDebloatWait(t)
 	inst := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
-	if err := m.writeInitMeta(inst.Index, true, "pixel", "", false, "", nil); err != nil {
+	if err := writeInitMetaFixture(m.Root, inst.Index, true, "pixel", "", false, "", nil); err != nil {
 		t.Fatal(err)
 	}
 	m.guestTune().RecordPreinstalledVersion(inst.Index)
@@ -137,7 +137,7 @@ func TestAfterBootNextInvalidAppRootKeepsState(t *testing.T) {
 	fakeNextQemu(t)
 	fastDebloatWait(t)
 	inst := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
-	if err := m.writeInitMeta(inst.Index, true, "pixel", "", false, "", nil); err != nil {
+	if err := writeInitMetaFixture(m.Root, inst.Index, true, "pixel", "", false, "", nil); err != nil {
 		t.Fatal(err)
 	}
 	m.guestTune().RecordPreinstalledVersion(inst.Index)
@@ -1120,7 +1120,7 @@ func TestAfterBootNextHostIme(t *testing.T) {
 			}))
 			inst := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
 			if tc.initialized {
-				if err := m.writeInitMeta(inst.Index, true, "pixel", "", false, "host", nil); err != nil {
+				if err := writeInitMetaFixture(m.Root, inst.Index, true, "pixel", "", false, "host", nil); err != nil {
 					t.Fatal(err)
 				}
 				m.guestTune().RecordPreinstalledVersion(inst.Index)
@@ -1205,7 +1205,7 @@ func TestAfterBootNextAllowInstallSources(t *testing.T) {
 			m := New(r, nil)
 			inst := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
 			if tc.initialized {
-				if err := m.writeInitMeta(inst.Index, true, "pixel", "", false, "host", nil); err != nil {
+				if err := writeInitMetaFixture(m.Root, inst.Index, true, "pixel", "", false, "host", nil); err != nil {
 					t.Fatal(err)
 				}
 				m.guestTune().RecordPreinstalledVersion(inst.Index)
@@ -1238,7 +1238,7 @@ func TestAfterBootNextAllowInstallSourcesFailure(t *testing.T) {
 		}
 	}))
 	inst := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
-	if err := m.writeInitMeta(inst.Index, true, "pixel", "", false, "host", nil); err != nil {
+	if err := writeInitMetaFixture(m.Root, inst.Index, true, "pixel", "", false, "host", nil); err != nil {
 		t.Fatal(err)
 	}
 	m.guestTune().RecordPreinstalledVersion(inst.Index)
@@ -1341,7 +1341,7 @@ func TestAfterBootNextSecondBootChecks(t *testing.T) {
 	inst := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
 	i := inst.Index
 	writeNextLauncherAPK(t, m)
-	if err := m.writeInitMeta(i, true, guesthome.Package, "", false, "host", nil); err != nil {
+	if err := writeInitMetaFixture(m.Root, i, true, guesthome.Package, "", false, "host", nil); err != nil {
 		t.Fatal(err)
 	}
 	fastDebloatWait(t)
@@ -1374,7 +1374,7 @@ func TestRecheckRenderer(t *testing.T) {
 	i := inst.Index
 	const nvidia = "GLES: Google (NVIDIA Corporation), Android Emulator OpenGL ES Translator (NVIDIA GeForce RTX 4080/PCIe/SSE2), OpenGL ES 3.0"
 	const lavapipe = "GLES: Google (Google Inc.), Android Emulator OpenGL ES Translator (lavapipe (Mesa 24.2)), OpenGL ES 3.2"
-	if err := m.writeInitMeta(i, true, "pixel", nvidia, false, "host", nil); err != nil {
+	if err := writeInitMetaFixture(m.Root, i, true, "pixel", nvidia, false, "host", nil); err != nil {
 		t.Fatal(err)
 	}
 	f := &nextBootFake{gles: lavapipe}
@@ -1498,7 +1498,7 @@ func TestRecheckRendererOnlyOnLaunchedBoot(t *testing.T) {
 			ctx := context.Background()
 			inst := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
 			i := inst.Index
-			if err := m.writeInitMeta(i, true, guesthome.Package, nvidia, false, "host", nil); err != nil {
+			if err := writeInitMetaFixture(m.Root, i, true, guesthome.Package, nvidia, false, "host", nil); err != nil {
 				t.Fatal(err)
 			}
 			m.guestTune().RecordPreinstalledVersion(i)
@@ -1682,7 +1682,7 @@ func TestAfterBootNextPixelRecordChecksHome(t *testing.T) {
 			inst := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
 			i := inst.Index
 			writeNextLauncherAPK(t, m)
-			if err := m.writeInitMeta(i, true, "pixel", "", false, "host", nil); err != nil {
+			if err := writeInitMetaFixture(m.Root, i, true, "pixel", "", false, "host", nil); err != nil {
 				t.Fatal(err)
 			}
 			fastDebloatWait(t)

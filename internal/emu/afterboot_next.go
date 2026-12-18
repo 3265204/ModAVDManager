@@ -6,10 +6,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"modavd/internal/emu/guesthome"
 	"time"
 
+	"modavd/internal/adb"
 	"modavd/internal/avd"
+	"modavd/internal/emu/bootsetup"
 	"modavd/internal/emu/guesttune"
 	"modavd/internal/errs"
 	"modavd/internal/guestpatch"
@@ -134,108 +135,34 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 	}
 	prog.needReady()
 	prog.emit("first_boot", fmt.Sprintf("实例 %d：新引擎首次开机，关蓝牙", i), progressFirstBoot)
-	m.Log.Infof("ModAVD 实例 %d 首次开机，正在初始化（新引擎）", i)
-	var failures []string
-	if linkerUnknown {
-		// Not written as a finished setup: the next start checks the mount again.
-		failures = append(failures, "linker64 符号名补丁挂没挂上不确定（再运行一次 start 核对）")
-	}
-	bluetooth := trace.Begin("bluetooth-disable")
-	if res := m.shell(ctx, i, "svc bluetooth disable", 0); res.Code != 0 {
-		bluetooth.End("error")
-		failures = append(failures, "关闭蓝牙: "+res.Out)
-	} else {
-		bluetooth.End("ok")
-	}
-	if err := ctxErr(ctx); err != nil {
+	if err := bootsetup.InitializeNext(m.Root, i, m.Log, trace, bootsetup.NextInput{
+		Rooted: rooted, Launched: mode == setupLaunched, LinkerUnknown: linkerUnknown, LogPath: logPath,
+	}, bootsetup.NextInitialization{
+		ClassicInitialization: bootsetup.ClassicInitialization{
+			Basic:               func() adb.Result { return m.shell(ctx, i, "svc bluetooth disable", 0) },
+			DisablePreinstalled: func() string { return m.guestTune().DisableNextPreinstalled(ctx, i, nextPreinstalledPolicy) },
+			Launcher:            func() string { return m.guestHome().Install(ctx, i, inst.Engine, rooted) },
+			Renderer:            func(mode string) (string, bool, bool) { return m.guestTune().RendererState(ctx, i, mode) },
+		},
+		Check: func() error {
+			if err := ctxErr(ctx); err != nil {
+				return err
+			}
+			if m.bootWindowClosingFor(i, p) {
+				return errBootClosing
+			}
+			return nil
+		},
+		LauncherAvailable:  func() bool { return regularFile(m.Root.LauncherAPK()) },
+		GPUConfig:          func() string { return inst.Config.Value("hw.gpu.mode") },
+		Orientation:        func() error { return m.setupOrientation(ctx, inst, orientation) },
+		Zone:               func() error { return m.applyZoneOnce(i, mode) },
+		Language:           func() error { return m.applyRegional(ctx, i, mode) },
+		RecordPreinstalled: func() { m.guestTune().RecordPreinstalledVersion(i) },
+	}); err != nil {
 		return r, err
-	}
-	// The user may have closed the window meanwhile: that is a normal shutdown, not a
-	// failed initial setup to record.
-	if m.bootWindowClosingFor(i, p) {
-		return r, errBootClosing
-	}
-	// The rest of the first-boot setup, in the order the user sees it: apps gone,
-	// launcher, renderer, orientation, language/time zone. A failed one is kept in
-	// initErrors for the next boot and never stops this one.
-	debloat := trace.Begin("first-boot-debloat")
-	if f := m.guestTune().DisableNextPreinstalled(ctx, i, nextPreinstalledPolicy); f != "" {
-		debloat.End("error")
-		failures = append(failures, f)
-	} else {
-		debloat.End("ok")
-	}
-	// A root without the launcher APK is no failure to record, as in classic firstBootInit (the record says
-	// "pixel" and the next boot's ensure step tries again). An install that fails with the APK there is one.
-	launcher := "pixel"
-	if regularFile(m.Root.LauncherAPK()) {
-		launch := trace.Begin("launcher-install")
-		launcher = m.guestHome().Install(ctx, i, inst.Engine, rooted)
-		if launcher != guesthome.Package {
-			launch.End("error")
-			failures = append(failures, "安装应用列表桌面失败（桌面仍是原生 Pixel）")
-		} else {
-			launch.End("ok")
-		}
-	}
-	gpuMode := inst.Config.Value("hw.gpu.mode")
-	renderTiming := trace.Begin("renderer-check")
-	renderer, software, rendererOK := m.guestTune().RendererState(ctx, i, gpuMode)
-	if rendererOK {
-		renderTiming.End("observed")
-	} else {
-		renderTiming.End("unconfirmed")
-	}
-	// The setting is recorded only from a read that gave a renderer on a boot this process launched with it: a
-	// taken-over qemu may run another setting, and an empty read is no detection at all. Without the record the next
-	// launched boot reads again (recheckRenderer, ModAVD/ModAVD#612).
-	recordedGpuMode := ""
-	if rendererOK && mode == setupLaunched {
-		recordedGpuMode = gpuMode
-	}
-	rotate := trace.Begin("orientation")
-	if err := m.setupOrientation(ctx, inst, orientation); err != nil {
-		rotate.End("error")
-		failures = append(failures, err.Error())
-	} else {
-		rotate.End("returned")
-	}
-	zone := trace.Begin("time-zone")
-	if err := m.applyZoneOnce(i, mode); err != nil {
-		zone.End("error")
-		failures = append(failures, fmt.Sprintf("实例 %d 没能记下时区已设置，下次开机再设一次: %v", i, err))
-	} else {
-		zone.End("returned")
-	}
-	if rooted {
-		regional := trace.Begin("language")
-		if err := m.applyRegional(ctx, i, mode); err != nil {
-			regional.End("error")
-			failures = append(failures, fmt.Sprintf("实例 %d 语言设置未完成，下次继续: %v", i, err))
-		} else {
-			regional.End("returned")
-		}
-	}
-	if err := ctxErr(ctx); err != nil {
-		return r, err
-	}
-	if m.bootWindowClosingFor(i, p) {
-		return r, errBootClosing
-	}
-	if err := m.writeInitMeta(i, len(failures) == 0, launcher, renderer, software, recordedGpuMode, failures); err != nil {
-		m.Log.Warnf("ModAVD 实例 %d 初始化结果没写进 mas-avd.json，下次开机重做: %v", i, err)
-	}
-	if len(failures) == 0 {
-		// The debloat manifest version is recorded only with a setup that had no failure: a failed step keeps
-		// initialized=false and the next boot redoes the first boot, the debloat included.
-		m.guestTune().RecordPreinstalledVersion(i)
 	}
 	r.FirstBoot = true
-	if len(failures) > 0 {
-		m.Log.Warnf("ModAVD 实例 %d 初始化有失败项，下次开机重试: %s", i, pyList(failures))
-	} else {
-		m.Log.Infof("ModAVD 实例 %d 初始化完成（新引擎，日志 %s）", i, logPath)
-	}
 	return m.afterBootNextHostIme(ctx, i, prog, r, needConsoleFallback)
 }
 
