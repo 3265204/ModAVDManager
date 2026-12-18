@@ -3287,9 +3287,20 @@ func (m *Manager) guestTune() guesttune.Service {
 	return guesttune.Service{Root: m.Root, Log: m.Log, ADB: m.ADB, Shell: m.shell, Su: m.su, PushGuestScript: m.pushGuestScript}
 }
 
+const nextPlayFallbackHTTPSURL = guesttune.NextPlayFallbackHTTPSURL
+
+func captivePortalFallback(windows, nextPlay bool, settings instsettings.Settings) bool {
+	return guesttune.CaptivePortalFallback(windows, nextPlay, settings)
+}
+
 func (m *Manager) setupCaptivePortalHTTPSURL(ctx context.Context, i int, url string) {
 	s := m.guestTune()
 	s.SetupCaptivePortalHTTPSURL(ctx, i, url)
+}
+
+func (m *Manager) startCaptivePortalFallback(ctx context.Context, i int) {
+	s := m.guestTune()
+	s.StartCaptivePortalFallback(ctx, i)
 }
 
 func (m *Manager) setupAppKeepalive(ctx context.Context, i int) {

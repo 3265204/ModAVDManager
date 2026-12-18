@@ -3,15 +3,16 @@ package emu
 import (
 	"context"
 	"fmt"
-	"modavd/internal/emu/guestfix"
-	"modavd/internal/emu/guesttune"
+	"runtime"
+	"strings"
+	"time"
 
 	emuboot "modavd/internal/emu/boot"
 	"modavd/internal/emu/contract"
 	emudiag "modavd/internal/emu/diag"
+	"modavd/internal/emu/guestfix"
+	"modavd/internal/emu/guesttune"
 	"modavd/internal/emu/hostsched"
-	"strings"
-	"time"
 
 	"modavd/internal/adb"
 	"modavd/internal/avd"
@@ -119,7 +120,11 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 			return r, err
 		}
 		if !r.nextRestart {
-			trace.Run("captive-portal", func() { m.setupCaptivePortalHTTPSURL(ctx, i, settings.CaptivePortalHTTPSURL) })
+			if captivePortalFallback(runtime.GOOS == "windows", inst.NextPlay(), settings) {
+				trace.Run("captive-portal", func() { m.startCaptivePortalFallback(ctx, i) })
+			} else {
+				trace.Run("captive-portal", func() { m.setupCaptivePortalHTTPSURL(ctx, i, settings.CaptivePortalHTTPSURL) })
+			}
 		}
 		if rooted && !r.nextRestart {
 			if inst.NextPlay() {

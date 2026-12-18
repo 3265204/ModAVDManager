@@ -1757,12 +1757,19 @@ func TestAfterBootCaptivePortalHTTPSURLBothEngines(t *testing.T) {
 			var calls []string
 			guestURL, denied := oldURL, false
 			m.ADB.Exec = func(ctx context.Context, args []string, out, stderr io.Writer) int {
+				if slices.Contains(args, "push") && args[len(args)-1] == guest.Remote(guest.NetProbe) {
+					calls = append(calls, "push")
+					return 0
+				}
 				if len(args) > 1 && args[len(args)-2] == "shell" {
 					cmd := args[len(args)-1]
 					switch cmd {
 					case guesttune.ReadCaptivePortalHTTPS:
 						calls = append(calls, "get")
 						fmt.Fprintln(out, guestURL)
+						return 0
+					case "sh " + guest.Remote(guest.NetProbe) + " daemon " + nextPlayFallbackHTTPSURL:
+						calls = append(calls, "check")
 						return 0
 					case guesttune.CaptivePortalHTTPSCommand(url):
 						calls = append(calls, "put")
@@ -1795,9 +1802,17 @@ func TestAfterBootCaptivePortalHTTPSURLBothEngines(t *testing.T) {
 					t.Fatalf("boot = %+v, err = %v, probe calls = %v, want %v", got, err, calls, wantCalls)
 				}
 			}
-			run()
-			if guestURL != oldURL {
-				t.Fatal("auto replaced an existing guest setting")
+			if inst.NextPlay() {
+				// The guest's script decides; the manager neither reads nor writes the setting itself.
+				run("push", "check")
+				if guestURL != oldURL {
+					t.Fatal("the fallback check changed the guest setting from the host")
+				}
+			} else {
+				run()
+				if guestURL != oldURL {
+					t.Fatal("non-Play instance changed its existing probe")
+				}
 			}
 			settings.CaptivePortalHTTPSURL = url
 			run("get", "put", "get")
