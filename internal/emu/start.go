@@ -497,10 +497,11 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 		prog.bootTick = bootReportInterval
 	}
 	watching := false
+	smartWatchOn := smartMemorySupported(inst) && smartMemoryEnabled(m.Root.InstanceMeta(i))
 	// The boot watch of the qemu is the one process that lives as long as it, so the layer that gives the windows back
-	// when the overlay and this start are both gone. On Next this is the watch's only job.
+	// when the overlay and this start are both gone. Next also uses it for opt-in smart memory.
 	watchQemu := func(q host.Process) {
-		if overlay != nil && !watching && q.PID != 0 && q.Created != 0 {
+		if (overlay != nil || smartWatchOn) && !watching && q.PID != 0 && q.Created != 0 {
 			watching = true
 			m.startBootWatch(i, q, inst.Engine)
 		}
@@ -1073,7 +1074,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	}
 	// The boot watch re-runs a start after a guest-only reboot; the new engine's
 	// first version does not use it (ENGINE-DESIGN §3.3b, to be verified on a device).
-	if opt.watchQemu == nil && inst.Engine != engine.Next {
+	if opt.watchQemu == nil && (inst.Engine != engine.Next || (smartMemorySupported(inst) && smartMemoryEnabled(m.Root.InstanceMeta(i)))) {
 		m.startBootWatch(i, qemu, inst.Engine)
 	}
 	// the setup is recorded as done: the boot screen gives the windows back within a look; not left to chance when this
