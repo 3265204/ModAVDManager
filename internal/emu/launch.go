@@ -9,7 +9,6 @@ import (
 	"modavd/internal/emu/hostlaunch"
 	"modavd/internal/emu/runtimeproc"
 	"os"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -21,7 +20,6 @@ import (
 	"modavd/internal/errs"
 	"modavd/internal/host"
 	"modavd/internal/instsettings"
-	"modavd/internal/keymap"
 	"modavd/internal/root"
 )
 
@@ -324,65 +322,22 @@ func launchArgsFor(k engine.Kind, inst *avd.Instance, console, memoryMB int, o h
 	return ops.LaunchArgs(inst.Name, console, memoryMB, o, qemuExtra...)
 }
 
-// startEmulator starts emulator.exe with StartOrphan (AUTO-MAS launch_emulator): never as our child, so whoever ends
-// modavd's process tree (an MCP client disconnecting, a job object) cannot cut the guest's power. Output goes to
-// plan.logPath, the working directory is the emulator's own.
+// startEmulator binds the private ADB environment and existing runner to this launch.
 func (m *Manager) startEmulator(ctx context.Context, i int, plan *launchPlan, newStop func() bool,
 	spawn func(string, []string, host.StartOptions) (host.Process, error)) (host.Process, error) {
-	cache := m.Root.ShaderCacheDir()
-	if err := os.MkdirAll(cache, 0o755); err != nil {
-		return host.Process{}, errs.Wrap(errs.Internal, err, fmt.Sprintf("建着色器缓存目录 %s 失败: %v", cache, err))
-	}
-	if err := os.MkdirAll(filepath.Dir(plan.logPath), 0o755); err != nil {
-		return host.Process{}, errs.Wrap(errs.Internal, err, fmt.Sprintf("建日志目录 %s 失败: %v",
-			filepath.Dir(plan.logPath), err))
-	}
-	env := plan.env
-	if root.CurrentPlatform().Windows() && !slices.Contains(plan.args, "-no-window") {
-		// Keymap writes take this same lock and probe the running process.
-		// Release it only after the launcher exists or its spawn has failed.
-		lock, err := m.Root.LockInstanceConfig(i)
-		if err != nil {
-			return host.Process{}, err
-		}
-		defer lock.Unlock()
-		if err := ctxErr(ctx); err != nil {
-			return host.Process{}, err
-		}
-		target, err := m.Root.LaunchRuntime()
-		if err != nil {
-			return host.Process{}, err
-		}
-		m = m.withRuntime(target)
-		attach, err := keymap.CheckLaunch(m.Root, i, m.Root.EmulatorExe())
-		if err != nil {
-			return host.Process{}, err
-		}
-		env = append(env, hostlaunch.KeymapEnv(m.Root, i, attach)...)
-	}
-	exe := launcherExe(m.Root, plan.engine)
-	env, err := m.emulatorEnv(plan.engine, i, cache, env...)
-	if err != nil {
-		return host.Process{}, err
-	}
-	options := host.StartOptions{
-		Dir:        filepath.Dir(exe),
-		Env:        env,
-		OutputPath: plan.logPath,
-	}
-	// Lock acquisition and reading the selected keymap can both take time.
-	if newStop != nil && newStop() {
-		return host.Process{}, errBootStopped
-	}
-	if err := ctxErr(ctx); err != nil {
-		return host.Process{}, err
-	}
-	p, err := spawn(exe, plan.args, options)
-	if err != nil {
-		return host.Process{}, errs.Wrap(errs.LaunchFailed, err,
-			fmt.Sprintf("ModAVD 实例 %d 启动失败（%s 没能运行）: %v", i, filepath.Base(exe), err))
-	}
-	return p, nil
+	return hostlaunch.Spawn(ctx, m.Root, i, hostlaunch.SpawnPlan{
+		Engine: plan.engine, Args: plan.args, Env: plan.env, LogPath: plan.logPath,
+	}, hostlaunch.SpawnEffects{
+		Executable: launcherExe,
+		Environment: func(r *root.Root, selected bool, k engine.Kind, index int, cache string, env ...string) ([]string, error) {
+			mm := m
+			if selected {
+				mm = m.withRuntime(r)
+			}
+			return mm.emulatorEnv(k, index, cache, env...)
+		},
+		Stopped: newStop, Start: spawn,
+	})
 }
 
 func joinInts(v []int, sep string) string {
