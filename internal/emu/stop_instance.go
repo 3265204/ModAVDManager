@@ -4,8 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"path/filepath"
+	"slices"
 	"time"
 
+	"modavd/internal/avd"
 	"modavd/internal/errs"
 	"modavd/internal/host"
 	"modavd/internal/root"
@@ -107,4 +110,52 @@ func justLaunched(p host.Process, waitStarted time.Time, booting bool) bool {
 	}
 	at := p.StartedAt()
 	return !at.IsZero() && !at.Before(waitStarted.Add(-2*time.Second))
+}
+
+// StopTargets is a sorted snapshot of this root's running instances and instances
+// busy with creation, a bridge task's restart or a launcher that is still alive
+// without a registered qemu, including gaps without qemu. The process scan,
+// metadata, locks and the launcher identity need no adb: List would start the
+// private server and ask each instance, up to 5 s out of a 30 s shutdown budget.
+func (m *Manager) StopTargets(ctx context.Context) ([]int, error) {
+	if err := requireLifecycle(); err != nil {
+		return nil, err
+	}
+	if err := ctxErr(ctx); err != nil {
+		return nil, err
+	}
+	insts, err := avd.List(m.Root)
+	if err != nil {
+		return nil, err
+	}
+	indexes := make([]int, len(insts))
+	for k, in := range insts {
+		indexes[k] = in.Index
+	}
+	procs, err := m.qemus(indexes)
+	if err != nil {
+		return nil, err
+	}
+	targets := make([]int, 0, len(indexes))
+	for _, i := range indexes {
+		if _, ok := procs[i]; !ok {
+			if state, _, _ := m.creationAttempt().State(i); state != creationCreating && !m.lockHeld(i, bridgeBootLock) {
+				// Same judgement as Stop's unregisteredLauncher: a launcher that is still alive may register its
+				// qemu yet, so the instance is a target and Stop reports the real (uncertain) result.
+				_, alive := m.unregisteredLauncherOf(i)
+				// A window program left running without its engine is stopped too.
+				_, windowed := m.windowProgramOf(i, nil)
+				if !alive && !windowed {
+					continue
+				}
+			}
+		}
+		targets = append(targets, i)
+	}
+	slices.Sort(targets)
+	return slices.Compact(targets), nil
+}
+
+func (m *Manager) stoppedQemuPath(i int) string {
+	return filepath.Join(m.Root.AvdHome(), "."+root.AvdName(i)+".last-stop")
 }

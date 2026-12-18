@@ -5,8 +5,10 @@ import (
 	"time"
 
 	"modavd/internal/emu/bootwait"
+	"modavd/internal/emu/runtimeproc"
 	"modavd/internal/engine"
 	"modavd/internal/host"
+	"modavd/internal/root"
 )
 
 // startedBoot is one boot this process launched: how to recognize it later.
@@ -121,3 +123,54 @@ func qemuAfterSetup(old, now host.Process, found bool) (host.Process, bool) {
 }
 
 // errAdoptedGone is the cause of waitBoot's error when the qemu it adopted exited before Android was up.
+
+// qemuScan, when a test sets it, replaces the process scan behind List, Info, StopTargets and qemuOf (not findQemu), so
+// a test sees exactly the qemu processes it wants. nil: the real scan of the Manager's root. The real scan does not
+// take another root's mas_<i> for the test root's (adb.QemuBelongsTo: the runtime file in
+// %LOCALAPPDATA%\Temp\avd\running, before it exists the run lock in the instance directory), but a test should not
+// depend on what runs on the machine either.
+var qemuScan func(indexes []int) map[int]host.Process
+
+// Keep the scan hook local for Manager integration tests.
+func scanQemuOf(roots []*root.Root, indexes []int) (map[int]host.Process, error) {
+	return runtimeproc.Scan(roots, indexes, listQemuProcesses)
+}
+
+// listQemuProcesses is the host snapshot API; tests inject platform failures here.
+var listQemuProcesses = host.ListProcesses
+
+// scanQemu finds the qemu processes of the given indexes of m's root with one process snapshot.
+func (m *Manager) scanQemu(indexes []int) (map[int]host.Process, error) {
+	if m.Root == nil {
+		return map[int]host.Process{}, nil
+	}
+	return scanQemuOf([]*root.Root{m.Root}, indexes)
+}
+
+// findQemu is the qemu process of instance i of m's root (always a real process scan, see qemuScan).
+func (m *Manager) findQemu(i int) (host.Process, bool, error) {
+	procs, err := m.scanQemu([]int{i})
+	if err != nil {
+		return host.Process{}, false, err
+	}
+	p, ok := procs[i]
+	return p, ok, nil
+}
+
+// qemus is the process scan of the queries: qemuScan when a test set it, else m.scanQemu.
+func (m *Manager) qemus(indexes []int) (map[int]host.Process, error) {
+	if qemuScan != nil {
+		return qemuScan(indexes), nil
+	}
+	return m.scanQemu(indexes)
+}
+
+// qemuOf is the qemu process of instance i of m's root, through qemuScan.
+func (m *Manager) qemuOf(i int) (host.Process, bool, error) {
+	procs, err := m.qemus([]int{i})
+	if err != nil {
+		return host.Process{}, false, err
+	}
+	p, ok := procs[i]
+	return p, ok, nil
+}

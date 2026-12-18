@@ -23,7 +23,6 @@ import (
 	"modavd/internal/avd"
 	"modavd/internal/emu/contract"
 	"modavd/internal/emu/precheck"
-	"modavd/internal/emu/runtimeproc"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
@@ -141,32 +140,6 @@ func consolePortOfSerial(serial string) (int, bool) {
 	return port, true
 }
 
-// Keep the scan hook local for Manager integration tests.
-func scanQemuOf(roots []*root.Root, indexes []int) (map[int]host.Process, error) {
-	return runtimeproc.Scan(roots, indexes, listQemuProcesses)
-}
-
-// listQemuProcesses is the host snapshot API; tests inject platform failures here.
-var listQemuProcesses = host.ListProcesses
-
-// scanQemu finds the qemu processes of the given indexes of m's root with one process snapshot.
-func (m *Manager) scanQemu(indexes []int) (map[int]host.Process, error) {
-	if m.Root == nil {
-		return map[int]host.Process{}, nil
-	}
-	return scanQemuOf([]*root.Root{m.Root}, indexes)
-}
-
-// findQemu is the qemu process of instance i of m's root (always a real process scan, see qemuScan).
-func (m *Manager) findQemu(i int) (host.Process, bool, error) {
-	procs, err := m.scanQemu([]int{i})
-	if err != nil {
-		return host.Process{}, false, err
-	}
-	p, ok := procs[i]
-	return p, ok, nil
-}
-
 // tail keeps the last n bytes of s (on a rune boundary), whitespace-trimmed.
 func tail(s string, n int) string {
 	return contract.Tail(s, n)
@@ -237,10 +210,6 @@ func (m *Manager) lockBridgeOperation(i int) (*host.FileLock, error) {
 // restarts zygote, only when it can take this lock.
 func (m *Manager) guestLockPath(i int) string {
 	return filepath.Join(m.Root.AvdHome(), "."+root.AvdName(i)+".guest.lock")
-}
-
-func (m *Manager) stoppedQemuPath(i int) string {
-	return filepath.Join(m.Root.AvdHome(), "."+root.AvdName(i)+".last-stop")
 }
 
 // instanceAuxPrefix is what every auxiliary file of instance i under avd\ is
