@@ -126,53 +126,32 @@ func (m *Manager) probeUpdatedBridge(ctx context.Context, i int, q host.Process)
 // new files on disk but the old libraries in memory.
 func (m *Manager) confirmBridgeBoot(ctx context.Context, i int, opt StartOptions, snap *bridgeSnapshot) (*StartResult, error) {
 	dir := avd.Dir(m.Root, i)
-	if !regularFile(bridgeMarker(m.Root, i)) || !regularFile(filepath.Join(dir, "system.img.qcow2")) {
-		return nil, bridgejournal.RecoveryError(i, errs.New(errs.NotReady, "执行桥开机标记或系统覆盖层缺失，请从实例备份恢复"), "")
-	}
-	retry := opt.bridgeBoot != nil
-	if snap.Retry || snap.RetryBoot {
-		snap.Retry, snap.RetryBoot = false, false
-		if err := snap.Save(dir); err != nil {
-			return nil, bridgejournal.RecoveryError(i, err, "")
-		}
-	}
-	res, err := bridgeStart(m, ctx, i, StartOptions{Window: opt.Window, Headless: opt.Headless, Timeout: opt.Timeout,
-		Progress: opt.Progress, bridgeBoot: opt.bridgeBoot, NoBridge: true, bridgeLocked: true, bridgeRecovery: true,
-		prefetchPackage: opt.prefetchPackage})
+	ready := regularFile(bridgeMarker(m.Root, i)) && regularFile(filepath.Join(dir, "system.img.qcow2"))
+	var res *StartResult
+	err := bridgejournal.Confirm(ctx, i, dir, snap, ready, opt.bridgeBoot != nil, bridgejournal.ConfirmationEffects{
+		Boot: func(ctx context.Context) (bridgejournal.BootEvidence, error) {
+			var err error
+			res, err = bridgeStart(m, ctx, i, StartOptions{Window: opt.Window, Headless: opt.Headless, Timeout: opt.Timeout,
+				Progress: opt.Progress, bridgeBoot: opt.bridgeBoot, NoBridge: true, bridgeLocked: true, bridgeRecovery: true,
+				prefetchPackage: opt.prefetchPackage})
+			return bridgeBootEvidence(res), err
+		},
+		Probe:         func(ctx context.Context, q host.Process) (string, error) { return m.probeUpdatedBridge(ctx, i, q) },
+		Commit:        func(checked string) error { return m.finishBridgeUpdate(i, checked) },
+		DiscardBackup: func() { m.discardUnusedBridgeBackup(i) },
+	})
 	if err != nil {
-		if retry {
-			return nil, snap.BootFailure(ctx, dir, i, err, "")
-		}
-		return nil, bridgejournal.RecoveryError(i, err, "")
-	}
-	if !res.Launched && (!retry || snap.PreviousQemu == 0 || res.qemu.Created <= snap.PreviousQemu) {
-		err := errs.Newf(errs.Busy, "请先正常关闭实例 %d，再开机核对更新后的执行桥", i)
-		if retry {
-			snap.RetryBoot = true
-			if e := snap.Save(dir); e != nil {
-				return nil, bridgejournal.RecoveryError(i, e, "")
-			}
-			return nil, bridgejournal.RetryError(i, err, "")
-		}
 		return nil, err
 	}
-	id, err := m.probeUpdatedBridge(ctx, i, res.qemu)
-	if err != nil {
-		if retry {
-			return nil, snap.BootFailure(ctx, dir, i, err, "")
-		}
-		return nil, bridgejournal.RecoveryError(i, err, "")
-	}
-	// Only an explicit keep-current may also accept the complete previous payload.
-	if id != snap.Payload && (retry || id != snap.Previous) {
-		return nil, bridgejournal.RecoveryError(i, errs.Newf(errs.NotReady, "实例 %d 冷启动后未能确认执行桥文件与更新一致", i), "")
-	}
-	if err := m.finishBridgeUpdate(i, id); err != nil {
-		return nil, bridgejournal.RecoveryError(i, err, "")
-	}
-	m.discardUnusedBridgeBackup(i)
 	res.Instance.BridgeRecovery, res.Instance.BridgeRetry, res.Instance.Busy = false, false, ""
 	return res, nil
+}
+
+func bridgeBootEvidence(sr *StartResult) bridgejournal.BootEvidence {
+	if sr == nil {
+		return bridgejournal.BootEvidence{}
+	}
+	return bridgejournal.BootEvidence{Launched: sr.Launched, Process: sr.qemu}
 }
 
 // RestoreBridge is an explicit manager action on a stopped instance. Never stop a running
@@ -241,17 +220,20 @@ func (m *Manager) recoverBridge(ctx context.Context, i int, keep bool) (*StartRe
 	if err != nil {
 		return nil, err
 	}
-	res, err := bridgeStart(m, ctx, i, StartOptions{Window: true, NoBridge: true, bridgeLocked: true, bridgeRecovery: true})
+	var res *StartResult
+	err = bridgejournal.ConfirmRestored(ctx, i, snap, bridgejournal.RestoreConfirmation{
+		Boot: func(ctx context.Context) (bridgejournal.BootEvidence, error) {
+			var err error
+			res, err = bridgeStart(m, ctx, i, StartOptions{Window: true, NoBridge: true, bridgeLocked: true, bridgeRecovery: true})
+			return bridgeBootEvidence(res), err
+		},
+		ReadPrevious:  func(ctx context.Context) string { return bridgeGuestIDHook(m, ctx, i, false) },
+		Commit:        func(checked string) error { return m.finishBridgeUpdate(i, checked) },
+		DiscardBackup: func() { bridgebackup.Discard(dir) },
+	})
 	if err != nil {
-		return nil, bridgejournal.RecoveryError(i, err, "")
+		return nil, err
 	}
-	if res == nil || !res.Launched || bridgeGuestIDHook(m, ctx, i, false) != snap.Previous {
-		return nil, bridgejournal.RecoveryError(i, errs.Newf(errs.NotReady, "实例 %d 未能确认恢复后的执行桥已加载", i), "")
-	}
-	if err := m.finishBridgeUpdate(i, "hold "+snap.Payload); err != nil {
-		return nil, errs.Wrap(errs.Internal, err, "未能保存执行桥恢复结果").WithAdvice(bridgejournal.UpdateAdvice(i, ""))
-	}
-	bridgebackup.Discard(dir)
 	res.Instance.BridgeRecovery = false
 	res.Instance.Busy = ""
 	return res, nil
