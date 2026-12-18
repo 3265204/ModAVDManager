@@ -320,7 +320,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	}
 	onQemu := func(q host.Process) {
 		bootRound.watch(q)
-		m.observeSetupMarker(i, marker, q, mode == setupLaunched, window)
+		m.bootSetupStore().Observe(i, marker, q, mode == setupLaunched, window, readyClockMS)
 	}
 	// the data prefetch of the launch (dataprefetch.go) ends with this start, whichever way it ends
 	endDataPrefetch := func() {}
@@ -370,50 +370,15 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			m.Log.Infof("ModAVD 实例 %d 已在运行（pid %d）", i, p.PID)
 			prog.emit("launch", fmt.Sprintf("实例 %d 已在运行（pid %d），不重新开机", i, p.PID), progressLaunch)
 			adopted, adoptedAt = &p, time.Now()
-			mk, ok := m.readSetupMarker(i)
-			if ok && mk.Matches(p) {
-				// The receipt requirement is not subject to the deadline on
-				// resuming ordinary boot tuning.
-				nextIntent = (*nextServiceExpect)(mk.NextServices)
-			}
-			now := time.Now()
-			switch use, stale := bootsetup.Use(mk, ok, p, now); {
-			case use:
-				m.Log.Infof("实例 %d 这次开机后的设置还没做完（拉起它的那次启动被取消或超时了），这次接着做完", i)
-				if mk.QemuPID == 0 {
-					// matched by its parent emulator.exe: from now on by qemu itself
-					mk.QemuPID, mk.QemuCreated = p.PID, p.Created
-				}
-				if mk.ValidUntil == 0 {
-					// written by an older modavd: keep the deadline it was just judged by, so the messages can name it
-					mk.ValidUntil = mk.Deadline(p).Unix()
-				}
-				// this start works on the boot now: what status waits for until the setup's record comes (bootready.go)
-				mk.AliveMS = readyClockMS()
-				mk.Round = bootRound.id
-				bootRound.published = m.writeSetupMarker(i, mk) == nil
-				marker = &mk
-				mode = setupOwed
+			state := m.bootSetupStore().Adopt(i, p, bootRound.id, readyClockMS)
+			nextIntent = (*nextServiceExpect)(state.Services)
+			if state.Pending != nil {
+				bootRound.published, marker, mode = state.Published, state.Pending, setupOwed
 				windowed, known := m.qemuWindowedOf(i, p)
 				bootRound.cover(known && windowed, p)
-				if regularFile(mk.LogFile) {
-					res.LogFile = mk.LogFile // exactly this boot's emulator log (the IME channel is read from it)
+				if regularFile(marker.LogFile) {
+					res.LogFile = marker.LogFile
 				}
-			case stale:
-				// this boot has run long enough to be in use; the interrupted start is long past
-				why := "读不出这次开机的时间"
-				if d := mk.Deadline(p); !d.IsZero() {
-					why = "接着做设置的期限 " + bootsetup.ClockText(d, now) + " 已过"
-				}
-				m.Log.Infof("实例 %d 的开机设置标记已过期（%s），按已在运行的实例处理，客体库补丁等下次开机再挂", i, why)
-				// Keep the only copy of a pending proxy requirement until
-				// the service record has been written successfully.
-				if nextIntent == nil || !nextIntent.Proxy {
-					m.removeSetupMarker(i)
-				}
-			default:
-				// absent, unreadable or naming another process (that boot is over): an ordinary adopt
-				m.removeSetupMarker(i)
 			}
 			if res.LogFile == "" {
 				// the output of the emulator that runs it, when it was started into <root>\logs (by modavd or AUTO-MAS)

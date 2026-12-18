@@ -68,12 +68,11 @@ func (m *Manager) startBar(i int, startHeld bool) int {
 }
 
 const (
-	readyStepBoot       = contract.ReadyStepBoot
-	readyStepTune       = contract.ReadyStepTune
-	readyStepSDCard     = contract.ReadyStepSDCard
-	readyAfterBootMax   = bootready.AfterBootMax
-	readySDCardFrom     = bootready.SDCardFrom
-	readyHeartbeatEvery = 5 * time.Second
+	readyStepBoot     = contract.ReadyStepBoot
+	readyStepTune     = contract.ReadyStepTune
+	readyStepSDCard   = contract.ReadyStepSDCard
+	readyAfterBootMax = bootready.AfterBootMax
+	readySDCardFrom   = bootready.SDCardFrom
 )
 
 var bootSetupCap = bootready.DefaultCap
@@ -94,7 +93,7 @@ func (m *Manager) readiness() bootready.Store {
 			use, _ := bootsetup.Use(mk, ok, q, now)
 			return bootready.Marker{Round: mk.Round, AliveMS: mk.AliveMS}, use
 		},
-		ReleaseHeartbeat: m.releaseSetupMarker,
+		ReleaseHeartbeat: m.bootSetupStore().ReleaseHeartbeat,
 	}
 }
 
@@ -104,20 +103,6 @@ func (m *Manager) guestBootIDOf(ctx context.Context, i int) func() string {
 		_, id, _ := m.guestBoot(ctx, i, false)
 		return id
 	}
-}
-
-// releaseSetupMarker stops the heartbeat of the instance's setup marker (the readers then do not wait for a record
-// that will not come); best effort.
-func (m *Manager) releaseSetupMarker(i int) {
-	if mk, ok := m.readSetupMarker(i); ok && mk.AliveMS != 0 {
-		mk.AliveMS = 0
-		m.writeSetupMarker(i, mk)
-	}
-}
-
-// heartbeatDue: the boot wait refreshes the setup marker's AliveMS (last: when it did, now: the counter), at most this\n// often.
-func heartbeatDue(last, now int64) bool {
-	return now-last >= readyHeartbeatEvery.Milliseconds() || now < last
 }
 
 // bootRound binds the visible progress and window keeper to one Start attempt.
@@ -177,21 +162,4 @@ func (r *bootRound) cover(windowed bool, q host.Process) {
 		}
 	}
 	r.watch(q)
-}
-
-func (m *Manager) observeSetupMarker(i int, marker *setupMarker, q host.Process, launched bool, window time.Duration) {
-	if marker == nil {
-		return
-	}
-	if marker.QemuPID == 0 && q.Created != 0 {
-		marker.QemuPID, marker.QemuCreated = q.PID, q.Created
-		if started := q.StartedAt(); launched && !started.IsZero() {
-			marker.ValidUntil = started.Add(window).Unix()
-		}
-		marker.AliveMS = readyClockMS()
-		m.writeSetupMarker(i, *marker)
-	} else if now := readyClockMS(); heartbeatDue(marker.AliveMS, now) {
-		marker.AliveMS = now
-		m.writeSetupMarker(i, *marker)
-	}
 }
