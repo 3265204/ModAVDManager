@@ -180,6 +180,33 @@ func (r *Root) nextOnlyManifest() (installedWindowManifest, bool) {
 	return m, found
 }
 
+// versionFromNextPackage selects the Next package version without treating
+// an ordinary manual overlay of Next onto Classic as a finished update.
+func (r *Root) versionFromNextPackage(classic EmuBuild, haveClassic bool) (v EmuBuild, handled, valid bool) {
+	var sdk string
+	var proof retainedProof
+	if haveClassic {
+		if !CurrentPlatform().Windows() || r.LocalSDKRoot() != "" {
+			return EmuBuild{}, false, false
+		}
+		sdk = filepath.Join(r.RuntimeSDK(), "emulator")
+		var ok bool
+		proof, ok = verifyRetainedClassic(sdk, r.ManifestPath(), classic)
+		if !ok {
+			return EmuBuild{}, false, false
+		}
+	}
+	m, nextOnly := r.nextOnlyManifest()
+	if !nextOnly {
+		return EmuBuild{}, false, false
+	}
+	v, valid = r.installedNextVersion(m)
+	if valid && proof.refreshIDs {
+		r.refreshRetainedIDs(sdk, proof)
+	}
+	return v, true, valid
+}
+
 // installedNextVersion ties the package version to the installed engine,
 // not to missing Classic metadata or the component's own (possibly older) version.
 func (r *Root) installedNextVersion(m installedWindowManifest) (EmuBuild, bool) {
