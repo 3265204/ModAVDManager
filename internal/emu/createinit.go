@@ -6,13 +6,13 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
 	"modavd/internal/adb"
 	"modavd/internal/avd"
 	"modavd/internal/emu/bootwait"
+	emudiag "modavd/internal/emu/diag"
 	"modavd/internal/emu/provision"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
@@ -140,7 +140,7 @@ func (m *Manager) setupNew(ctx context.Context, i int, cfg *avd.Ini, req CreateR
 		line := fmt.Sprintf(format, args...)
 		m.Log.Infof("%s", line)
 		if req.LogToInstance {
-			trace.WriteString(instanceLogLine(line))
+			trace.WriteString(emudiag.EmulatorLogLine(line))
 		}
 	}
 	var lastStep string
@@ -182,7 +182,7 @@ func (m *Manager) setupNew(ctx context.Context, i int, cfg *avd.Ini, req CreateR
 			if logFile == "" {
 				logFile = m.newestEmulatorLog(i, began)
 			}
-			appendInstanceLogText(logFile, trace.String())
+			emudiag.AppendEmulatorLogText(logFile, trace.String())
 		}
 	}()
 
@@ -418,26 +418,6 @@ func (m *Manager) createProgressPath(i int) string        { return m.createProgr
 func (m *Manager) writeCreateProgress(i int, ev Progress) { m.createProgressStore().Write(i, ev) }
 func (m *Manager) removeCreateProgress(i int)             { m.createProgressStore().Remove(i) }
 func (m *Manager) createPercent(i int) (int, CreateETA)   { return m.createProgressStore().Read(i) }
-
-// newestEmulatorLog is the newest logs\mas_<i>-*.log written at or after since ("" when none).
-func (m *Manager) newestEmulatorLog(i int, since time.Time) string {
-	files, err := managedLogFiles(m.Root.LogsDir())
-	if err != nil {
-		return ""
-	}
-	prefix := fmt.Sprintf("mas_%d-", i)
-	best := logFile{}
-	for _, f := range files {
-		if strings.HasPrefix(f.Name, prefix) && strings.HasSuffix(f.Name, ".log") && !f.Mtime.Before(since) &&
-			f.Mtime.After(best.Mtime) {
-			best = f
-		}
-	}
-	if best.Path == "" {
-		return ""
-	}
-	return filepath.Clean(best.Path)
-}
 
 // nextCreateNeedsADB limits the first-boot probe to fresh rooted Play
 // create launches, not normal starts, adoption or the post-install reboot.

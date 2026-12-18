@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"sort"
+	"strings"
 	"testing"
 	"time"
 
@@ -361,5 +362,17 @@ func TestPruneLogDirPreservesTimingSidecars(t *testing.T) {
 		if _, err := os.Stat(path); err != nil {
 			t.Errorf("missing retained fixture %s: %v", filepath.Base(path), err)
 		}
+	}
+}
+
+func TestAppendInstanceLog(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "qemu.log")
+	AppendEmulatorLog(path, "实例 2 宿主调度: 实际优先级高于正常（0x8000）")
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), "[ModAVD] 实例 2 宿主调度: 实际优先级高于正常（0x8000）\r\n") {
+		t.Fatalf("log = %q", b)
 	}
 }

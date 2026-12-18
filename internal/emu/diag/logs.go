@@ -3,6 +3,7 @@ package diag
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -368,4 +369,47 @@ func PrivateServerProcess(r *root.Root) host.Process {
 		return host.Process{}
 	}
 	return p
+}
+
+// NewestEmulatorLog is the newest logs\mas_<i>-*.log written at or after since ("" when none).
+func NewestEmulatorLog(logsDir string, i int, since time.Time) string {
+	files, err := ManagedLogFiles(logsDir)
+	if err != nil {
+		return ""
+	}
+	prefix := fmt.Sprintf("mas_%d-", i)
+	best := LogFile{}
+	for _, f := range files {
+		if strings.HasPrefix(f.Name, prefix) && strings.HasSuffix(f.Name, ".log") && !f.Mtime.Before(since) &&
+			f.Mtime.After(best.Mtime) {
+			best = f
+		}
+	}
+	if best.Path == "" {
+		return ""
+	}
+	return filepath.Clean(best.Path)
+}
+
+// AppendEmulatorLog puts post-boot diagnostics in the emulator log too. The CLI's logger ends with the command,
+// while the emulator log remains in the root and is included in a later problem package.
+func AppendEmulatorLog(path, msg string) {
+	AppendEmulatorLogText(path, EmulatorLogLine(msg))
+}
+
+// Format at event time, even when a CLI create writes the trace after shutdown.
+func EmulatorLogLine(msg string) string {
+	return time.Now().Format("2006-01-02 15:04:05.000") + " [ModAVD] " + msg + "\r\n"
+}
+
+func AppendEmulatorLogText(path, text string) {
+	if path == "" {
+		return
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o644)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	_, _ = f.WriteString(text)
 }

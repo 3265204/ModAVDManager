@@ -3,13 +3,12 @@ package emu
 import (
 	"context"
 	"fmt"
-	emudiag "modavd/internal/emu/diag"
 	"modavd/internal/emu/guesttune"
 	"modavd/internal/emu/runtimeproc"
 
 	"modavd/internal/emu/contract"
+	emudiag "modavd/internal/emu/diag"
 	"modavd/internal/emu/hostsched"
-	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -309,12 +308,12 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 		// problem package
 		tuning := fmt.Sprintf("实例 %d 宿主调度: %s", i, note)
 		m.Log.Infof("%s", tuning)
-		appendInstanceLog(logPath, tuning)
+		emudiag.AppendEmulatorLog(logPath, tuning)
 		if root.CurrentPlatform().Windows() {
 			// hybrid cores or not (ModAVD/ModAVD#290): whether the line above matters on this host
 			coresText := fmt.Sprintf("实例 %d 宿主处理器核: %s", i, host.CoreClassesText(host.CoreClasses()))
 			m.Log.Infof("%s", coresText)
-			appendInstanceLog(logPath, coresText)
+			emudiag.AppendEmulatorLog(logPath, coresText)
 		}
 	}
 	shot := func() {
@@ -563,29 +562,6 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 	clock()
 	prog.readyPercent(total, total)
 	return r, ctxErr(ctx)
-}
-
-// appendInstanceLog puts post-boot diagnostics in the emulator log too. The CLI's logger ends with the command,
-// while the emulator log remains in the root and is included in a later problem package.
-func appendInstanceLog(path, msg string) {
-	appendInstanceLogText(path, instanceLogLine(msg))
-}
-
-// Format at event time, even when a CLI create writes the trace after shutdown.
-func instanceLogLine(msg string) string {
-	return time.Now().Format("2006-01-02 15:04:05.000") + " [ModAVD] " + msg + "\r\n"
-}
-
-func appendInstanceLogText(path, text string) {
-	if path == "" {
-		return
-	}
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o644)
-	if err != nil {
-		return
-	}
-	defer f.Close()
-	_, _ = f.WriteString(text)
 }
 
 // afterBootFindQemu is how afterBoot finds the qemu it tunes and checks for a stop (m.findQemu, the real scan; a

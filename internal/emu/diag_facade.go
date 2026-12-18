@@ -315,3 +315,7 @@ func bootTimeoutError(i int, timeout time.Duration, logsDir, logPath string) err
 func emulatorExitedError(i int, code, logPath string) error {
 	return emudiag.EmulatorExitedError(i, code, logPath)
 }
+
+func (m *Manager) newestEmulatorLog(i int, since time.Time) string {
+	return emudiag.NewestEmulatorLog(m.Root.LogsDir(), i, since)
+}
