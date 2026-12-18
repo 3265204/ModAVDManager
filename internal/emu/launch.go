@@ -513,3 +513,8 @@ func regularFile(path string) bool {
 	st, err := os.Stat(path)
 	return err == nil && st.Mode().IsRegular()
 }
+
+// bootSettings binds the settings module to a Manager log and one instance.
+func (m *Manager) bootSettings(inst *avd.Instance) instsettings.Settings {
+	return instsettings.BootSettings(inst.Index, inst.Dir, inst.Engine, m.Log)
+}
