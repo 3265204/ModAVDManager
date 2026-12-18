@@ -1,4 +1,4 @@
-package emu
+package windowproc
 
 import (
 	"errors"
@@ -29,7 +29,7 @@ func TestWindowedFrom(t *testing.T) {
 		{"qemu-system-aarch64", windowArgs, nil, true, true},
 		{"qemu-system-x86_64.exe", nil, errors.New("access denied"), false, false},
 	} {
-		w, k := windowedFrom(c.name, c.cmdline, c.err)
+		w, k := ClassicWindowed(c.name, c.cmdline, c.err)
 		if w != c.windowed || k != c.known {
 			t.Errorf("%s %v %v: windowed %v known %v, want %v %v", c.name, c.cmdline, c.err, w, k, c.windowed, c.known)
 		}
@@ -40,18 +40,18 @@ func TestWindowedFrom(t *testing.T) {
 // one that names none, or the same, adopts it.
 func TestWindowConflict(t *testing.T) {
 	for _, c := range []struct {
-		opt      StartOptions
+		opt      ModeRequest
 		windowed bool
 		want     string // "" = adopted
 	}{
-		{StartOptions{}, true, ""},
-		{StartOptions{}, false, ""},
-		{StartOptions{Window: true}, true, ""},
-		{StartOptions{Headless: true}, false, ""},
-		{StartOptions{Window: true}, false, "正以无头方式运行，运行中不能换成带窗口"},
-		{StartOptions{Headless: true}, true, "正带窗口运行，运行中不能换成无头"},
+		{ModeRequest{}, true, ""},
+		{ModeRequest{}, false, ""},
+		{ModeRequest{Window: true}, true, ""},
+		{ModeRequest{Headless: true}, false, ""},
+		{ModeRequest{Window: true}, false, "正以无头方式运行，运行中不能换成带窗口"},
+		{ModeRequest{Headless: true}, true, "正带窗口运行，运行中不能换成无头"},
 	} {
-		err := windowConflict(3, c.opt, c.windowed)
+		err := AdoptionConflict(3, c.opt, c.windowed)
 		if c.want == "" {
 			if err != nil {
 				t.Errorf("%+v on windowed=%v: %v", c.opt, c.windowed, err)

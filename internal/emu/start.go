@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"modavd/internal/avd"
+	"modavd/internal/emu/windowproc"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
@@ -361,7 +362,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 					// The new engine's window is a separate program: it can be added to a
 					// running headless instance, no restart needed.
 					m.attachWindow(ctx, inst, p)
-				} else if err := windowConflict(i, opt, windowed); err != nil {
+				} else if err := windowproc.AdoptionConflict(i, windowproc.ModeRequest{Window: opt.Window, Headless: opt.Headless}, windowed); err != nil {
 					return nil, err
 				}
 			}
