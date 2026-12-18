@@ -136,32 +136,15 @@ func (m *Manager) setupNew(ctx context.Context, i int, cfg *avd.Ini, req CreateR
 	// The CLI has no manager log. Keep the whole trace across reboots and
 	// append after shutdown, when the emulator can no longer overwrite it.
 	var trace strings.Builder
-	logStep := func(format string, args ...any) {
-		line := fmt.Sprintf(format, args...)
+	traceProgress := provision.ProgressTrace{Index: i, Line: func(line string) {
 		m.Log.Infof("%s", line)
 		if req.LogToInstance {
 			trace.WriteString(emudiag.EmulatorLogLine(line))
 		}
-	}
-	var lastStep string
-	var stepStart time.Time
-	logElapsed := func(now time.Time) {
-		if lastStep != "" && lastStep != "done" {
-			logStep("create instance %d [%s] elapsed=%s", i, lastStep, now.Sub(stepStart).Round(time.Millisecond))
-		}
-	}
+	}}
 	prog.OnEvent(func(ev Progress) {
 		now := time.Now()
-		changed := lastStep != ev.Step
-		if changed {
-			logElapsed(now)
-			lastStep, stepStart = ev.Step, now
-		}
-		// The boot heartbeat still goes to progress listeners and the
-		// on-disk countdown, but repeat polls do not fill the setup log.
-		if ev.Step != "boot" || changed || ev.BootComplete {
-			logStep("create instance %d [%s] %s", i, ev.Step, ev.Message)
-		}
+		traceProgress.Observe(now, ev)
 		timing.Update(&ev, prog.Position(), now)
 		m.writeCreateProgress(i, ev)
 		if req.Progress != nil {
@@ -177,7 +160,7 @@ func (m *Manager) setupNew(ctx context.Context, i int, cfg *avd.Ini, req CreateR
 		logFile = sr.LogFile
 	}
 	defer func() {
-		logElapsed(time.Now())
+		traceProgress.Finish(time.Now())
 		if trace.Len() > 0 {
 			if logFile == "" {
 				logFile = m.newestEmulatorLog(i, began)
