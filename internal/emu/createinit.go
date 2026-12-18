@@ -19,7 +19,7 @@ import (
 )
 
 // A new instance is set up before create returns (10-30): one headless boot that runs the per-boot setup, the host
-// IME, the first-boot setup (firstboot.go) and the bridge install with its cold boots (bridge.go; skipped with
+// IME, the first-boot setup (bootsetup/initialize.go) and the bridge install with its cold boots (bridge.go; skipped with
 // --no-bridge), then a normal shutdown (sync first) and a wait until qemu is gone. Its first start afterwards is as
 // fast as any other. Until the setup is done the instance is "creating": status / list / info say so; start, set,
 // bridge, delete and create on its index are refused as busy. A setup that fails leaves it "create_failed" with the

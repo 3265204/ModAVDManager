@@ -2,6 +2,7 @@ package guesttune
 
 import (
 	"fmt"
+	"reflect"
 	"slices"
 	"testing"
 )
@@ -92,5 +93,21 @@ func TestNextDebloatMissing(t *testing.T) {
 	}
 	if got := nextDebloatMissing(targets, map[string]bool{"a": true, "b": true, "c": true}); len(got) != 0 {
 		t.Errorf("nothing missing: %q", got)
+	}
+}
+
+func TestClassicPreinstalledPackageSet(t *testing.T) {
+	masDebloat := []string{
+		"com.google.android.googlequicksearchbox", "com.google.android.youtube", "com.google.android.apps.youtube.music",
+		"com.google.android.gm", "com.google.android.apps.messaging", "com.google.android.dialer",
+		"com.google.android.contacts", "com.google.android.apps.photos", "com.google.android.apps.maps",
+		"com.google.android.apps.docs", "com.google.android.calendar", "com.google.android.deskclock",
+		"com.google.android.apps.wellbeing", "com.google.android.as", "com.google.android.as.oss",
+		"com.google.android.projection.gearhead", "com.google.android.marvin.talkback",
+		"com.google.android.apps.restore", "com.google.android.feedback",
+		"com.google.android.printservice.recommendation", "com.google.android.markup",
+	}
+	if !reflect.DeepEqual(ClassicPreinstalled(), masDebloat) {
+		t.Errorf("debloat list differs from AUTO-MAS DEBLOAT_PACKAGES: %q", ClassicPreinstalled())
 	}
 }

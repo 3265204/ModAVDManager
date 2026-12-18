@@ -19,7 +19,6 @@ import (
 	"modavd/internal/guest"
 	"modavd/internal/host"
 	"modavd/internal/instsettings"
-	"modavd/internal/jsonord"
 	"modavd/internal/root"
 )
 
@@ -583,11 +582,6 @@ func (m *Manager) waitSDCardUntil(ctx context.Context, i int, halt func() bool) 
 // initialized: mas-avd.json instances.<i>.initialized is truthy (Python `if not meta.get("initialized")`).
 func (m *Manager) initialized(i int) bool {
 	return bootsetup.Initialized(m.Root, i)
-}
-
-// jsonTruthy is Python's truth value of a JSON value.
-func jsonTruthy(v *jsonord.Value) bool {
-	return contract.JSONTruthy(v)
 }
 
 // joinNonEmptyLines joins the trimmed non-empty lines of out.

@@ -2,6 +2,8 @@ package emu
 
 import (
 	"modavd/internal/emu/bootsetup"
+	"modavd/internal/emu/contract"
+	"modavd/internal/jsonord"
 	"strings"
 	"testing"
 
@@ -52,3 +54,5 @@ func usePictures(t *testing.T, dir string) {
 func writeInitMetaFixture(r *root.Root, i int, ok bool, launcher, renderer string, software bool, gpuMode string, failures []string) error {
 	return bootsetup.RecordInitialization(r, i, ok, launcher, renderer, software, gpuMode, failures)
 }
+
+func jsonTruthy(v *jsonord.Value) bool { return contract.JSONTruthy(v) }

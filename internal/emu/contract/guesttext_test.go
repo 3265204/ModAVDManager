@@ -1,6 +1,7 @@
 package contract
 
 import (
+	"modavd/internal/jsonord"
 	"reflect"
 	"testing"
 )
@@ -32,5 +33,23 @@ func TestOutputLines(t *testing.T) {
 		if got := OutputLines(in); !reflect.DeepEqual(got, want) {
 			t.Errorf("OutputLines(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestJSONTruthy(t *testing.T) {
+	for in, want := range map[string]bool{
+		"true": true, "false": false, "null": false, "1": true, "0": false, "0.0": false, "-0.5": true, "2e3": true,
+		`""`: false, `"no"`: true, "[]": false, "[0]": true, "{}": false, `{"a": 1}`: true,
+	} {
+		v, err := jsonord.Parse([]byte(in))
+		if err != nil {
+			t.Fatalf("%s: %v", in, err)
+		}
+		if got := JSONTruthy(v); got != want {
+			t.Errorf("JSONTruthy(%s) = %v, want %v", in, got, want)
+		}
+	}
+	if JSONTruthy(nil) {
+		t.Error("a missing key is truthy")
 	}
 }

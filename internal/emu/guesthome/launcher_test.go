@@ -240,3 +240,10 @@ func TestPixelLauncherRemoveScript(t *testing.T) {
 		t.Errorf("timeout %v does not cover the 20 s wait", pixelLauncherRemoveTimeout)
 	}
 }
+
+func TestLauncherIdentifiers(t *testing.T) {
+	if HomeComponent != "com.modavd.applist/.MainActivity" || LegacyPackage != "de.jrpie.android.launcher" ||
+		ClassicStockPackage != "com.google.android.apps.nexuslauncher" {
+		t.Error("launcher constants changed")
+	}
+}
