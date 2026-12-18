@@ -16,7 +16,6 @@ import (
 	"modavd/internal/emu/shutdown"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
@@ -63,7 +62,6 @@ const (
 	logsDirMaxBytes        = contract.LogsDirMaxBytes
 	guestTmpDir            = "/data/local/tmp"
 	sdcardMountWait        = 60 * time.Second
-	emulatorShmNamePrefix  = "SHM_videmulator"
 	installLauncherTimeout = 180 * time.Second
 )
 
@@ -143,11 +141,6 @@ func consolePortOfSerial(serial string) (int, bool) {
 		port = port*10 + int(ch-'0')
 	}
 	return port, true
-}
-
-// shmName is the screenshot shared memory of instance i: the emulator names it after its console port.
-func shmName(plan root.PortPlan, i int) string {
-	return emulatorShmNamePrefix + strconv.Itoa(plan.Console(i))
 }
 
 // Keep the scan hook local for Manager integration tests.

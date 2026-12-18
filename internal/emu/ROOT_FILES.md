@@ -18,7 +18,7 @@ start.go 持有一轮启动的所有权；进程核验、取消信号与下一�
 
 记录及进程生命周期在 windowproc；窗口回调要核实当前启动轮次并使用配置锁。引擎分支和启动前置条件留在上层。
 
-[engine.go](engine.go)、[launch.go](launch.go)、[launch_next.go](launch_next.go)、[launch_orientation.go](launch_orientation.go)、[window.go](window.go)、[window_next.go](window_next.go)、[savepath.go](savepath.go)、[shmstale.go](shmstale.go)、[syncio.go](syncio.go)。
+[engine.go](engine.go)、[launch.go](launch.go)、[launch_next.go](launch_next.go)、[launch_orientation.go](launch_orientation.go)、[window.go](window.go)、[window_next.go](window_next.go)。
 
 ### 创建、克隆和实例修改
 

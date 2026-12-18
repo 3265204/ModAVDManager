@@ -2,6 +2,7 @@ package emu
 
 import (
 	"context"
+	"modavd/internal/emu/hostlaunch"
 	"os"
 	"slices"
 	"strings"
@@ -23,7 +24,7 @@ func TestInstanceSettingsLaunchPlan(t *testing.T) {
 	m := New(r, logx.Nop())
 	m.hostLanguage = func() (string, error) { return "en-US", nil }
 	m.hostTimeZone = func() (string, error) { return "Asia/Shanghai", nil }
-	t.Setenv(envSyncIO, "")
+	t.Setenv(hostlaunch.SyncIOEnv, "")
 	t.Setenv(instsettings.IRQChipEnv, "")
 	six := 6
 	if _, err := m.Create(context.Background(), CreateRequest{filesOnly: true, Index: &six}); err != nil {
@@ -66,7 +67,7 @@ func TestInstanceSettingsLaunchPlan(t *testing.T) {
 
 	// the variable in modavd's environment: inherited, the file's value not added
 	t.Setenv(instsettings.IRQChipEnv, "2")
-	t.Setenv(envSyncIO, "on")
+	t.Setenv(hostlaunch.SyncIOEnv, "on")
 	p, env = plan()
 	if slices.Contains(p.env, instsettings.IRQChipEnv+"=0") {
 		t.Errorf("file value added over the variable: %v", p.env)
@@ -75,7 +76,7 @@ func TestInstanceSettingsLaunchPlan(t *testing.T) {
 		t.Errorf("inherited: %q %v", v, ok)
 	}
 	if !slices.Contains(p.args, "virtio-blk-pci.ioeventfd=off") {
-		t.Errorf("%s=on over sync_io = false: %v", envSyncIO, p.args)
+		t.Errorf("%s=on over sync_io = false: %v", hostlaunch.SyncIOEnv, p.args)
 	}
 }
 

@@ -1,4 +1,4 @@
-package emu
+package hostlaunch
 
 import (
 	"os"
@@ -9,31 +9,19 @@ import (
 	"modavd/internal/testutil"
 )
 
-// No test creates ModAVD in the real Pictures folder: boots in tests have none, unless a test gives one.
-func init() {
-	picturesDir = func() (string, string) { return "", "tests have no Pictures folder" }
-}
-
-// usePictures points picturesDir at dir for the test.
-func usePictures(t *testing.T, dir string) {
-	t.Helper()
-	old := picturesDir
-	picturesDir = func() (string, string) { return dir, "" }
-	t.Cleanup(func() { picturesDir = old })
-}
-
 // TestScreenshotSavePath: <Pictures>\ModAVD, made when missing and kept when there; "" without a Pictures folder or
 // when the folder cannot be made (a file in its place).
 func TestScreenshotSavePath(t *testing.T) {
-	m := &Manager{Log: logx.Nop()}
-	if got := m.screenshotSavePath(); got != "" {
+	log := logx.Nop()
+	picturesDir := func() (string, string) { return "", "not found" }
+	if got := ScreenshotSavePath(log, picturesDir); got != "" {
 		t.Errorf("no Pictures folder: %q", got)
 	}
 	pictures := testutil.TempDir(t)
-	usePictures(t, pictures)
+	picturesDir = func() (string, string) { return pictures, "" }
 	want := filepath.Join(pictures, "ModAVD")
 	for range 2 {
-		if got := m.screenshotSavePath(); got != want {
+		if got := ScreenshotSavePath(log, picturesDir); got != want {
 			t.Errorf("screenshotSavePath = %q, want %q", got, want)
 		}
 		if st, err := os.Stat(want); err != nil || !st.IsDir() {
@@ -44,8 +32,8 @@ func TestScreenshotSavePath(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(blocked, "ModAVD"), []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	usePictures(t, blocked)
-	if got := m.screenshotSavePath(); got != "" {
+	picturesDir = func() (string, string) { return blocked, "" }
+	if got := ScreenshotSavePath(log, picturesDir); got != "" {
 		t.Errorf("ModAVD is a file: %q", got)
 	}
 }

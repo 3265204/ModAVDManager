@@ -43,21 +43,21 @@ func syncIOManager(t *testing.T) (*Manager, *avd.Instance) {
 }
 
 func TestSyncIOQemuArgs(t *testing.T) {
-	t.Setenv(envSyncIO, "")
+	t.Setenv(hostlaunch.SyncIOEnv, "")
 	m, inst := syncIOManager(t)
 	rel, err := filepath.Rel(filepath.Dir(m.Root.EmulatorExe()), filepath.Join(inst.Dir, hostlaunch.CSTFileName))
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := []string{"-global", "virtio-blk-pci.ioeventfd=off", "-acpitable", "file=" + rel}
-	if got := m.syncIOQemuArgs(inst, envSettings(inst)); !reflect.DeepEqual(got, want) {
+	if got := hostlaunch.SyncIOArgs(m.Root, m.Log, inst, envSettings(inst).SyncIO); !reflect.DeepEqual(got, want) {
 		t.Errorf("got %q\nwant %q", got, want)
 	}
 	if b, err := os.ReadFile(filepath.Join(inst.Dir, hostlaunch.CSTFileName)); err != nil || !bytes.Equal(b, hostlaunch.CSTTable(4, hostlaunch.CSTLatencyUS)) {
 		t.Errorf("table for the instance's 4 CPUs: %d bytes, err %v", len(b), err)
 	}
 	// they end up after the manager's other QEMU arguments
-	args := buildLaunchArgs("mas_3", 20030, 4096, launchOptions{headless: true}, m.syncIOQemuArgs(inst, envSettings(inst))...)
+	args := buildLaunchArgs("mas_3", 20030, 4096, launchOptions{headless: true}, hostlaunch.SyncIOArgs(m.Root, m.Log, inst, envSettings(inst).SyncIO)...)
 	if n := len(masArgsHeadless); !reflect.DeepEqual(args[:n], masArgsHeadless) || !reflect.DeepEqual(args[n:], want) {
 		t.Errorf("launch arguments: %q", args)
 	}
@@ -73,7 +73,7 @@ func TestSyncIOQemuArgs(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		got := m.syncIOQemuArgs(&avd.Instance{Index: 3, Name: "mas_3", Dir: inst.Dir, Config: ini}, envSettings(inst))
+		got := hostlaunch.SyncIOArgs(m.Root, m.Log, &avd.Instance{Index: 3, Name: "mas_3", Dir: inst.Dir, Config: ini}, envSettings(inst).SyncIO)
 		if !reflect.DeepEqual(got, want[:2]) {
 			t.Errorf("config %q: got %q", cfg, got)
 		}
@@ -84,7 +84,7 @@ func TestSyncIOQemuArgs(t *testing.T) {
 
 	// the table cannot be written (the instance folder is gone): still the disk argument
 	gone := &avd.Instance{Index: 3, Name: "mas_3", Dir: filepath.Join(m.Root.AvdHome(), "mas_8.avd"), Config: inst.Config}
-	if got := m.syncIOQemuArgs(gone, envSettings(gone)); !reflect.DeepEqual(got, want[:2]) {
+	if got := hostlaunch.SyncIOArgs(m.Root, m.Log, gone, envSettings(gone).SyncIO); !reflect.DeepEqual(got, want[:2]) {
 		t.Errorf("missing folder: got %q", got)
 	}
 }
@@ -92,12 +92,12 @@ func TestSyncIOQemuArgs(t *testing.T) {
 func TestSyncIOOff(t *testing.T) {
 	m, inst := syncIOManager(t)
 	for _, v := range []string{"off", "OFF", " off ", "0", "no"} {
-		t.Setenv(envSyncIO, v)
-		if got := m.syncIOQemuArgs(inst, envSettings(inst)); got != nil {
-			t.Errorf("%s=%q: got %q", envSyncIO, v, got)
+		t.Setenv(hostlaunch.SyncIOEnv, v)
+		if got := hostlaunch.SyncIOArgs(m.Root, m.Log, inst, envSettings(inst).SyncIO); got != nil {
+			t.Errorf("%s=%q: got %q", hostlaunch.SyncIOEnv, v, got)
 		}
-		if got := buildLaunchArgs("mas_3", 20030, 4096, launchOptions{headless: true}, m.syncIOQemuArgs(inst, envSettings(inst))...); !reflect.DeepEqual(got, masArgsHeadless) {
-			t.Errorf("%s=%q: launch arguments %q", envSyncIO, v, got)
+		if got := buildLaunchArgs("mas_3", 20030, 4096, launchOptions{headless: true}, hostlaunch.SyncIOArgs(m.Root, m.Log, inst, envSettings(inst).SyncIO)...); !reflect.DeepEqual(got, masArgsHeadless) {
+			t.Errorf("%s=%q: launch arguments %q", hostlaunch.SyncIOEnv, v, got)
 		}
 	}
 	if _, err := os.Stat(filepath.Join(inst.Dir, hostlaunch.CSTFileName)); err == nil {
@@ -105,9 +105,9 @@ func TestSyncIOOff(t *testing.T) {
 	}
 	// anything else is not off
 	for _, v := range []string{"1", "yes", "on", "enable"} {
-		t.Setenv(envSyncIO, v)
-		if got := m.syncIOQemuArgs(inst, envSettings(inst)); len(got) != 4 {
-			t.Errorf("%s=%q: got %q", envSyncIO, v, got)
+		t.Setenv(hostlaunch.SyncIOEnv, v)
+		if got := hostlaunch.SyncIOArgs(m.Root, m.Log, inst, envSettings(inst).SyncIO); len(got) != 4 {
+			t.Errorf("%s=%q: got %q", hostlaunch.SyncIOEnv, v, got)
 		}
 	}
 
@@ -115,13 +115,13 @@ func TestSyncIOOff(t *testing.T) {
 	if err := os.WriteFile(instsettings.Path(inst.Dir), []byte("[emulator]\nsync_io = false\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv(envSyncIO, "")
-	if got := m.syncIOQemuArgs(inst, envSettings(inst)); got != nil {
+	t.Setenv(hostlaunch.SyncIOEnv, "")
+	if got := hostlaunch.SyncIOArgs(m.Root, m.Log, inst, envSettings(inst).SyncIO); got != nil {
 		t.Errorf("sync_io = false: got %q", got)
 	}
-	t.Setenv(envSyncIO, "on")
-	if got := m.syncIOQemuArgs(inst, envSettings(inst)); len(got) != 4 {
-		t.Errorf("sync_io = false, %s=on: got %q", envSyncIO, got)
+	t.Setenv(hostlaunch.SyncIOEnv, "on")
+	if got := hostlaunch.SyncIOArgs(m.Root, m.Log, inst, envSettings(inst).SyncIO); len(got) != 4 {
+		t.Errorf("sync_io = false, %s=on: got %q", hostlaunch.SyncIOEnv, got)
 	}
 }
 

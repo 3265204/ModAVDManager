@@ -33,3 +33,16 @@ func rootManager(t *testing.T) *Manager {
 }
 
 func importQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'" }
+
+// No test creates ModAVD in the real Pictures folder: boots in tests have none, unless a test gives one.
+func init() {
+	picturesDir = func() (string, string) { return "", "tests have no Pictures folder" }
+}
+
+// usePictures points picturesDir at dir for the test.
+func usePictures(t *testing.T, dir string) {
+	t.Helper()
+	old := picturesDir
+	picturesDir = func() (string, string) { return dir, "" }
+	t.Cleanup(func() { picturesDir = old })
+}

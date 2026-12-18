@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"modavd/internal/emu/bootsetup"
+	emudiag "modavd/internal/emu/diag"
 	"slices"
 	"strconv"
 	"sync"
@@ -202,7 +203,7 @@ func (m *Manager) instanceInfoSnapshot(ctx context.Context, in *avd.Instance, p 
 		Serial:     ports.Serial(i),
 		AdbAddress: fmt.Sprintf("127.0.0.1:%d", ports.Adb(i)),
 		Ports:      Ports{Console: ports.Console(i), Adb: ports.Adb(i), Grpc: ports.Grpc(i)},
-		Screencap:  Screencap{Shm: shmName(ports, i)},
+		Screencap:  Screencap{Shm: emudiag.ScreenshotShmName(ports.Console(i))},
 		Path:       in.Dir,
 	}
 	if in.Engine != engine.Classic {
@@ -252,7 +253,7 @@ func (m *Manager) instanceInfoSnapshot(ctx context.Context, in *avd.Instance, p 
 				if rt.Console > 0 {
 					info.Ports.Console = rt.Console
 					info.Serial = "emulator-" + strconv.Itoa(rt.Console)
-					info.Screencap.Shm = emulatorShmNamePrefix + strconv.Itoa(rt.Console)
+					info.Screencap.Shm = emudiag.ScreenshotShmName(rt.Console)
 				}
 				if rt.Adb > 0 {
 					info.Ports.Adb = rt.Adb

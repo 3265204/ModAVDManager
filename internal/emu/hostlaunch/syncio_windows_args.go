@@ -1,11 +1,10 @@
-package emu
+package hostlaunch
 
 import (
-	"modavd/internal/emu/hostlaunch"
 	"path/filepath"
 
 	"modavd/internal/avd"
-	"modavd/internal/instsettings"
+	"modavd/internal/logx"
 	"modavd/internal/root"
 )
 
@@ -17,8 +16,8 @@ import (
 //     a request three main-loop passes and three thread hand-offs. Off, the vCPU thread handles the request itself.
 //   - -acpitable <SSDT with a _CST per CPU>: the guest has no cpuidle driver and halts whenever it has nothing to run,
 //     and Hyper-V needs 20-24 us to wake a halted vCPU for every completion. The table declares one C1 entered by
-//     HLT with an exit latency of hostlaunch.CSTLatencyUS. The guest's own acpi_idle driver and menu governor then busy-wait
-//     for up to 2 x hostlaunch.CSTLatencyUS when a task on that CPU waits for I/O (or the CPU is about to be needed again
+//     HLT with an exit latency of CSTLatencyUS. The guest's own acpi_idle driver and menu governor then busy-wait
+//     for up to 2 x CSTLatencyUS when a task on that CPU waits for I/O (or the CPU is about to be needed again
 //     anyway) and halt otherwise.
 //
 // Measured 11-10 on a 6-core test instance (two writers, 7 KB + fsync each, the Arknights download pattern):
@@ -29,26 +28,26 @@ import (
 //
 // Windows only: the other hosts use another accelerator and were not measured.
 const (
-	// envSyncIO set to "0" starts the emulator without the two arguments (A/B runs, and the way back), as does
+	// SyncIOEnv set to "0" starts the emulator without the two arguments (A/B runs, and the way back), as does
 	// sync_io = false in the instance's modavd.toml (instsettings); the variable wins over the file.
-	envSyncIO = "MODAVD_SYNC_IO"
+	SyncIOEnv = "MODAVD_SYNC_IO"
 )
 
-// syncIOQemuArgs is what goes after -qemu for the two changes above, none when settings has them off. The table is
+// SyncIOArgs is what goes after -qemu for the two changes above, none when settings has them off. The table is
 // optional: when it cannot be written or named on the command line, the instance starts without it.
-func (m *Manager) syncIOQemuArgs(inst *avd.Instance, settings instsettings.Settings) []string {
-	if !root.CurrentPlatform().Windows() || !settings.SyncIO {
+func SyncIOArgs(r *root.Root, log *logx.Logger, inst *avd.Instance, enabled bool) []string {
+	if !root.CurrentPlatform().Windows() || !enabled {
 		return nil
 	}
 	args := []string{"-global", "virtio-blk-pci.ioeventfd=off"}
 	cpus, ok := inst.CPU()
-	if !ok || cpus < 1 || cpus > hostlaunch.CSTMaxCPUs {
-		m.Log.Warnf("实例 %d 读不出 CPU 核数（hw.cpu.ncore），这次开机不带空闲状态表", inst.Index)
+	if !ok || cpus < 1 || cpus > CSTMaxCPUs {
+		log.Warnf("实例 %d 读不出 CPU 核数（hw.cpu.ncore），这次开机不带空闲状态表", inst.Index)
 		return args
 	}
-	rel, err := hostlaunch.WriteCSTTable(filepath.Dir(m.Root.EmulatorExe()), inst.Dir, cpus)
+	rel, err := WriteCSTTable(filepath.Dir(r.EmulatorExe()), inst.Dir, cpus)
 	if err != nil {
-		m.Log.Warnf("实例 %d 这次开机不带空闲状态表: %v", inst.Index, err)
+		log.Warnf("实例 %d 这次开机不带空闲状态表: %v", inst.Index, err)
 		return args
 	}
 	return append(args, "-acpitable", "file="+rel)

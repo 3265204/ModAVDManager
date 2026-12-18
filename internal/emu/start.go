@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"modavd/internal/emu/bootsetup"
+	emudiag "modavd/internal/emu/diag"
 	"path/filepath"
 	"time"
 
@@ -577,7 +578,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			if opt.launchHeadless {
 				m.Log.Infof("ModAVD 实例 %d 开机后要装 arm64 执行桥（要冷启动一到两次）：准备阶段无头开机，装好后再带窗口开机", i)
 			}
-			m.warnStaleScreenshotShm(i)
+			emudiag.WarnStaleScreenshotShm(m.Log, i, m.Root.Ports().Console(i))
 			prepare := trace.Begin("launch-prepare")
 			plan, err := startPrepareLaunch(m, ctx, inst, settings, launchWindow, opt.kernelSURamdisk)
 			prepare.Finish(err)

@@ -3,6 +3,7 @@ package emu
 import (
 	"context"
 	"fmt"
+	emudiag "modavd/internal/emu/diag"
 	"modavd/internal/emu/guesttune"
 	"modavd/internal/emu/runtimeproc"
 
@@ -335,11 +336,11 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 			return
 		}
 		shm := "缺失"
-		if host.SharedMemoryExists(shmName(ports, i)) {
+		if host.SharedMemoryExists(emudiag.ScreenshotShmName(ports.Console(i))) {
 			shm = "在"
 		}
 		m.Log.Infof("实例 %d 磁盘缓存: %s；截图共享内存 %s: %s", i, orText(joinNonEmptyLines(wc.Out, " / "), "读不到"),
-			shmName(ports, i), shm)
+			emudiag.ScreenshotShmName(ports.Console(i)), shm)
 	}
 	// 3b) data partition raised by `set --data-gb` or the automatic growth: the emulator grew the disk, grow the
 	//     file system (online); then record /data's free space for the next start's automatic growth (autogrow.go)

@@ -43,7 +43,7 @@ const balloonDevice = "virtio-balloon-pci,free-page-reporting=on"
 //     (o.sound): the instance's sound mode (avd.SoundModeMeta; ModAVD/ModAVD#226, #373) is "always", or "window"
 //     and this boot has the window; the emulator shows its volume button exactly when it was not started with
 //     -audio none;
-//   - -save-path: the folder the emulator's screenshot button saves to (o.savePath, screenshotSavePath;
+//   - -save-path: the folder the emulator's screenshot button saves to (o.savePath, hostlaunch.ScreenshotSavePath;
 //     ModAVD/ModAVD#231); left out when empty, and the emulator keeps its own default;
 //   - -memory: the instance's own setting (avd.MemoryFor), hw.ramSize is left alone;
 //   - the Windows balloon (free page reporting) is on; QuickbootFileBacked has to be off for it, or the guest RAM is
@@ -57,7 +57,7 @@ const balloonDevice = "virtio-balloon-pci,free-page-reporting=on"
 //     #32). Wi-Fi then comes from the emulator's own hostapd and slirp, where it falls back when netsim is unreachable;
 //     no Bluetooth, which the first boot turns off anyway. Uwb is on in the SDK defaults, only the image keeps it off.
 //
-// qemuExtra comes last, still inside the -qemu part: the manager's own QEMU arguments (syncIOQemuArgs).
+// qemuExtra comes last, still inside the -qemu part: the manager's own QEMU arguments (hostlaunch.SyncIOArgs).
 //
 // On Windows the guest kernel also gets tsc=nowatchdog (tscNoWatchdogArgs).
 //
@@ -316,7 +316,7 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 	if _, err := avd.ApplySound(m.Root, i, sound); err != nil {
 		m.Log.Warnf("实例 %d 的声音设置没能写进 config.ini，这次照样按开机参数开机: %v", i, err)
 	}
-	o := launchOptions{headless: headless, sound: sound, savePath: m.screenshotSavePath(),
+	o := launchOptions{headless: headless, sound: sound, savePath: hostlaunch.ScreenshotSavePath(m.Log, picturesDir),
 		gpuMode: inst.Config.Value("hw.gpu.mode")}
 	o.nextRamdisk = ramdisk
 	o.nextServiceID = serviceID
@@ -417,7 +417,7 @@ func (m *Manager) qemuPassthroughArgs(k engine.Kind, inst *avd.Instance, setting
 	if k == engine.Next {
 		return nil
 	}
-	return m.syncIOQemuArgs(inst, settings)
+	return hostlaunch.SyncIOArgs(m.Root, m.Log, inst, settings.SyncIO)
 }
 
 // launchArgsFor is the per-engine dispatcher: the classic branch calls
@@ -531,3 +531,6 @@ func (m *Manager) otherRootInstance(plan root.PortPlan, i int) (host.Process, st
 func (m *Manager) emulatorEnv(k engine.Kind, i int, shaderCache string, extra ...string) ([]string, error) {
 	return hostlaunch.Environment(m.Root, m.ADB.Env(), k, i, shaderCache, extra...)
 }
+
+// Tests supply a temporary Pictures directory without touching the real one.
+var picturesDir = hostlaunch.PicturesDir

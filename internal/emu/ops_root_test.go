@@ -5,6 +5,7 @@ package emu
 import (
 	"context"
 	"encoding/json"
+	emudiag "modavd/internal/emu/diag"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -116,7 +117,7 @@ func TestOpsInstanceLifecycle(t *testing.T) {
 	}
 	def := root.PortPlan{Base: root.DefaultPortBase}
 	if created.Serial != def.Serial(i) || created.AdbAddress != "127.0.0.1:"+strconv.Itoa(def.Adb(i)) ||
-		created.Ports.Grpc != def.Grpc(i) || created.Screencap.Shm != shmName(def, i) || created.Screencap.ShmReady {
+		created.Ports.Grpc != def.Grpc(i) || created.Screencap.Shm != emudiag.ScreenshotShmName(def.Console(i)) || created.Screencap.ShmReady {
 		t.Fatalf("addresses = %+v", created)
 	}
 	if created.Initialized || !fileOrDirExists(created.Path) {
