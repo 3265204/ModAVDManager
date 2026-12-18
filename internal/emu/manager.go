@@ -386,6 +386,20 @@ func (m *Manager) booting(i int) bool { return m.lockHeld(i, "boot") }
 // stopping: some modavd process is stopping instance i.
 func (m *Manager) stopping(i int) bool { return m.lockHeld(i, "stop") }
 
+// lockBridgeOperation takes instance i's bridge lock: shared across bridge, Play Store, GLES 3.2, KernelSU,
+// and Next app-root operations that touch the writable overlay or guest push directory.
+func (m *Manager) lockBridgeOperation(i int) (*host.FileLock, error) {
+	lock, ok, err := m.tryOperationLock(i, "bridge")
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, errs.WithDetails(errs.Newf(errs.Busy, "ModAVD 实例 %d 正在装卸执行桥、Google Play 商店或改 GLES 3.2 开关，稍后再试", i),
+			map[string]string{errs.Reason: "locked", errs.Lock: "bridge"})
+	}
+	return lock, nil
+}
+
 // setupMarkerPath is <root>\avd\.mas_<i>.setup: written by a start that launched qemu (it holds that qemu's PID and
 // creation time) and removed once the whole after-boot setup is done. A later start that adopts the same qemu and
 // finds the marker treats the boot as fresh: the cancelled / timed-out start never got to the one-time steps.

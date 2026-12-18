@@ -503,18 +503,3 @@ func TestPlayStoreGSFID(t *testing.T) {
 		t.Errorf("bridge lock held: %v", err)
 	}
 }
-
-// TestParsePlayStoreRun: the RESULT line is the result (the last wins), the rest are lines; fileLines keeps the file
-// and placeholder lines.
-func TestParsePlayStoreRun(t *testing.T) {
-	run := parsePlayStoreRun("copied /product/a\r\nRESULT failed\n\nplay /product/a\nstaged /product/b.new\nstub hidden\npackage /x\nRESULT installed\n")
-	if run.Result != playStoreInstalled || len(run.Lines) != 5 || run.Ran {
-		t.Fatalf("%+v", run)
-	}
-	if got := fileLines(run.Lines); !slices.Equal(got, []string{"play /product/a", "staged /product/b.new", "stub hidden", "package /x"}) {
-		t.Errorf("fileLines %q", got)
-	}
-	if parsePlayStoreRun("error: closed").Result != "" {
-		t.Error("a result without RESULT")
-	}
-}

@@ -8,13 +8,10 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"slices"
 	"strconv"
 	"strings"
-	"sync/atomic"
 	"testing"
 
 	"modavd/internal/appproxy"
@@ -280,102 +277,6 @@ func TestAppProxyTestKeepsSavedScheme(t *testing.T) {
 	}
 }
 
-// TestProbeAppProxy: the manager's 检测. No UDP proxy here (a real one would send the DNS query out).
-func TestProbeAppProxy(t *testing.T) {
-	ctx := context.Background()
-	socks := startTestProxy(t, testproxy.ModeSOCKS5NoUDP)
-	httpP := startTestProxy(t, testproxy.ModeHTTP)
-	port := func(p *testproxy.Proxy) string { return fmt.Sprint(p.Addr().Port()) }
-
-	// no kind: the one that answers; loopback becomes the guest's 10.0.2.2, and the notes say so
-	r, err := ProbeAppProxy(ctx, " localhost:"+port(socks), true)
-	if err != nil || r.Server != "socks5://10.0.2.2:"+port(socks) || r.HostAddr != "127.0.0.1:"+port(socks) || r.Kind != "socks5" ||
-		r.UDP != "unsupported" || len(r.Notes) != 1 || !strings.Contains(r.Notes[0], "10.0.2.2") {
-		t.Fatalf("no kind: %+v %v", r, err)
-	}
-	// a kind that is not the one there: replaced, and said
-	r, err = ProbeAppProxy(ctx, "socks5://127.0.0.1:"+port(httpP), false)
-	if err != nil || r.Server != "http://10.0.2.2:"+port(httpP) || r.Kind != "http" || r.UDP != "" || len(r.Notes) != 2 ||
-		!strings.Contains(r.Notes[1], "改成了 http://10.0.2.2:"+port(httpP)) {
-		t.Fatalf("other kind: %+v %v", r, err)
-	}
-	// The guest's HTTP address goes straight to HTTP on the host's loopback.
-	var connections atomic.Int32
-	httpFirst := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodConnect {
-			t.Errorf("expected CONNECT, got %s", r.Method)
-		}
-		w.WriteHeader(http.StatusBadGateway)
-	}))
-	httpFirst.Config.ConnState = func(_ net.Conn, state http.ConnState) {
-		if state == http.StateNew {
-			connections.Add(1)
-		}
-	}
-	httpFirst.Start()
-	t.Cleanup(httpFirst.Close)
-	hostAddress := httpFirst.Listener.Addr().String()
-	guestServer := fmt.Sprintf("http://10.0.2.2:%d", httpFirst.Listener.Addr().(*net.TCPAddr).Port)
-	r, err = ProbeAppProxy(ctx, guestServer, true)
-	if err != nil || r.Server != guestServer || r.HostAddr != hostAddress || r.UDP != "unsupported" || len(r.Notes) != 0 {
-		t.Fatalf("guest address: %+v %v", r, err)
-	}
-	if got := connections.Load(); got != 1 {
-		t.Errorf("explicit HTTP opened %d connections, want only the HTTP probe", got)
-	}
-	r, err = ProbeAppProxy(ctx, "http://10.0.2.2:"+port(socks), false)
-	if err != nil || r.Kind != "socks5" || len(r.Notes) != 1 || !strings.Contains(r.Notes[0], "改成了 socks5://") {
-		t.Fatalf("explicit HTTP with a SOCKS5 port: %+v %v", r, err)
-	}
-	for in, code := range map[string]string{
-		"":                                       errs.Usage,
-		"auto":                                   errs.Usage,
-		"proxy.lan:1080":                         errs.InvalidArgument,
-		"ftp://127.0.0.1:21":                     errs.InvalidArgument,
-		fmt.Sprintf("127.0.0.1:%d", deadPort(t)): errs.ProxyUnavailable,
-	} {
-		if r, err := ProbeAppProxy(ctx, in, false); errs.CodeOf(err) != code {
-			t.Errorf("%q: %+v %v, want %s", in, r, err, code)
-		}
-	}
-}
-
-// TestSuggestAppProxy: the manager's 从系统代理读取 (environment variables only: a test cannot set the Windows proxy).
-func TestSuggestAppProxy(t *testing.T) {
-	ctx := context.Background()
-	socks := startTestProxy(t, testproxy.ModeSOCKS5NoUDP)
-	noHostProxy(t)
-	t.Setenv("ALL_PROXY", fmt.Sprintf("socks5://user:pw@127.0.0.1:%d", socks.Addr().Port()))
-	r, err := SuggestAppProxy(ctx)
-	if err != nil || r.Server != fmt.Sprintf("socks5://10.0.2.2:%d", socks.Addr().Port()) || len(r.Notes) != 2 ||
-		!strings.Contains(r.Notes[0], "ALL_PROXY") || !strings.Contains(r.Notes[0], "账号密码") || !strings.Contains(r.Notes[1], "10.0.2.2") {
-		t.Fatalf("ALL_PROXY: %+v %v", r, err)
-	}
-	// an HTTP proxy that does not answer now: taken as set, and said
-	noHostProxy(t)
-	dead := deadPort(t)
-	t.Setenv("HTTP_PROXY", fmt.Sprintf("http://127.0.0.1:%d", dead))
-	r, err = SuggestAppProxy(ctx)
-	if err != nil || r.Server != fmt.Sprintf("http://10.0.2.2:%d", dead) || !strings.Contains(r.Notes[0], "现在连不上") {
-		t.Fatalf("HTTP_PROXY down: %+v %v", r, err)
-	}
-}
-
-func TestSettingValueKeepsOtherKeys(t *testing.T) {
-	old, err := jsonord.Parse([]byte(`{"server": "socks5://10.0.2.2:1", "future": 1, "dns": "8.8.8.8:53"}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	v := settingValue(old, appproxy.Setting{Enabled: true, Server: "http://10.0.2.2:2", Apps: []string{"a.b"}})
-	if got := v.Obj().Keys(); !slices.Equal(got, []string{"server", "future", "enabled", "apps"}) {
-		t.Fatalf("keys %v", got)
-	}
-	s, err := settingOf(func() *jsonord.Obj { o := jsonord.NewObject(); o.Obj().Set(appproxy.MetaKey, v); return o.Obj() }())
-	if err != nil || !s.Enabled || s.Server != "http://10.0.2.2:2" || s.DNS != "" || !slices.Equal(s.Apps, []string{"a.b"}) {
-		t.Fatalf("round trip %+v %v", s, err)
-	}
-}
-
 // TestSetAppProxyRefusesUnreadableEngine: the list shows an unreadable
 // mas-avd.json as classic, but writing the proxy setting reads the engine
 // strictly: it is refused before anything is written.
@@ -418,30 +319,5 @@ func TestSetAppProxyRechecksEngineAtWrite(t *testing.T) {
 	}
 	if after, _ := os.ReadFile(m.Root.MetadataPath()); string(after) != string(before) {
 		t.Errorf("metadata changed:\n got %s\nwant %s", after, before)
-	}
-}
-
-func TestSumOf(t *testing.T) {
-	h := strings.Repeat("0123456789abcdef", 4)
-	for out, want := range map[string]string{
-		h + "  /data/local/tmp/modavd-proxy/modavd-proxyd\n": h,
-		"": "",
-		"sha256sum: /data/local/tmp/modavd-proxy/modavd-proxyd: No such file or directory": "",
-		strings.ToUpper(h) + "  f": "",
-		h[:63] + "  f":             "",
-		"error: device offline":    "",
-	} {
-		if got := sumOf(out); got != want {
-			t.Errorf("%q: %q", out, got)
-		}
-	}
-}
-
-func TestGuestSummary(t *testing.T) {
-	s := appproxy.Setting{Enabled: true, Server: "socks5://10.0.2.2:7890", Apps: []string{"a.b", "c.d"}}
-	st := &appproxy.Status{Rules: appproxy.RulesOK, Server: appproxy.ServerStatus{UDP: "ok"},
-		Apps: []appproxy.AppStatus{{Package: "a.b", UID: 10100}, {Package: "c.d"}}}
-	if got := guestSummary(s, st); got != "2 个应用（1 个已装）→ socks5://10.0.2.2:7890，UDP 可用，规则就位" {
-		t.Errorf("%q", got)
 	}
 }

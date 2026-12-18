@@ -443,13 +443,6 @@ type ShellResult struct {
 	Output   string `json:"output"` // stdout and stderr merged
 }
 
-type InstallResult struct {
-	Index   int    `json:"index"`
-	APK     string `json:"apk"`
-	Package string `json:"package"` // from the APK manifest when readable
-	Output  string `json:"output"`  // adb install output ("Success")
-}
-
 type ServersResult struct {
 	AdbServerPort       int  `json:"adb_server_port"`
 	AdbServerUp         bool `json:"adb_server_up"`

@@ -170,7 +170,7 @@ func newProxyGuest(t *testing.T, content string) *proxyGuest {
 		t.Fatal(err)
 	}
 	s := sha256.Sum256([]byte(content))
-	g.daemon = carried{local: local, sum: hex.EncodeToString(s[:])}
+	g.daemon = carried{Local: local, Sum: hex.EncodeToString(s[:])}
 	saved := daemonFile
 	daemonFile = func(string) (carried, error) { return g.daemon, nil }
 	t.Cleanup(func() { daemonFile = saved })
@@ -267,7 +267,7 @@ func TestPutAppProxyGuest(t *testing.T) {
 
 	// rules that did not go in place: unsupported, not success
 	g.reset()
-	g.set("sum", g.daemon.sum)
+	g.set("sum", g.daemon.Sum)
 	g.set("rules", appproxy.RulesFailed)
 	if _, _, err := m.applyAppProxy(ctx, six); errs.CodeOf(err) != errs.Unsupported || !strings.Contains(err.Error(), "规则") {
 		t.Errorf("rules failed: %v", err)
@@ -314,7 +314,7 @@ func TestPutAppProxyGuest(t *testing.T) {
 		t.Errorf("query of another daemon: %+v %q %q", st, why, notes)
 	}
 	// a guest that does not answer: no status, and why (which a guest without the daemon has none of)
-	g.set("sum", g.daemon.sum)
+	g.set("sum", g.daemon.Sum)
 	g.set("mute", "1")
 	notes = nil
 	if st, why := m.guestStatus(ctx, six, &notes); st != nil || !strings.Contains(why, "没有正常回答") || len(notes) != 0 {

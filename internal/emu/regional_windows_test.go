@@ -394,9 +394,9 @@ func TestRegionalReadUsesUnprivilegedProperties(t *testing.T) {
 		name, output, exit string
 		want               *RegionalGuest // nil: the read fails
 	}{
-		{"current guest differs from saved language", "language=ja-JP\r\ntime_zone=Asia/Tokyo\r\n", "0", &RegionalGuest{"ja-JP", "Asia/Tokyo"}},
-		{"locale list shows its first language", "language=zh-CN,en-US\ntime_zone=Asia/Shanghai\n", "0", &RegionalGuest{"zh-CN", "Asia/Shanghai"}},
-		{"unset time zone keeps the language", "language=ja-JP\ntime_zone=\n", "0", &RegionalGuest{"ja-JP", ""}},
+		{"current guest differs from saved language", "language=ja-JP\r\ntime_zone=Asia/Tokyo\r\n", "0", &RegionalGuest{Language: "ja-JP", TimeZone: "Asia/Tokyo"}},
+		{"locale list shows its first language", "language=zh-CN,en-US\ntime_zone=Asia/Shanghai\n", "0", &RegionalGuest{Language: "zh-CN", TimeZone: "Asia/Shanghai"}},
+		{"unset time zone keeps the language", "language=ja-JP\ntime_zone=\n", "0", &RegionalGuest{Language: "ja-JP", TimeZone: ""}},
 		{"missing language", "language=\ntime_zone=Asia/Tokyo\n", "0", nil},
 		{"empty first locale", "language=,en-US\ntime_zone=Asia/Tokyo\n", "0", nil},
 		{"incomplete output", "language=ja-JP\n", "0", nil},
