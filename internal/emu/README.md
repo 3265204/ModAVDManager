@@ -1,18 +1,20 @@
 # 模拟器管理模块
 
-`modavd/internal/emu` 是 CLI、UI 和 MCP 使用的入口。这里的 Manager 负责选定根目录和实例、取得跨进程锁、核验宿主进程，然后调用领域包。没有二级 manager 包，也不需要通过一份别名清单找实现。
+`modavd/internal/emu` 是 CLI、UI 和 MCP 使用的入口。这里的 Manager 负责选定根目录和实例、取得跨进程锁、核验宿主进程，然后调用领域包。没有二级 manager 包，也不需要通过一份别名清单找实现。[根包文件索引](ROOT_FILES.md) 列出各入口仍需负责的部分。
 
 ## 从要改的行为进入
 
 | 要改什么 | 谁负责决定 | 哪一层执行 |
 | --- | --- | --- |
-| 新建时选哪个编号、取消和完成谁先生效 | [provision](provision/) | [crud.go](crud.go)、[createinit.go](createinit.go) 在锁内安排第一次开机和关机 |
+| 新建选哪个编号、何时取消或完成、进度怎么估算 | [provision](provision/) | [crud.go](crud.go)、[createinit.go](createinit.go) 在锁内安排第一次开机和关机 |
 | 克隆时哪些镜像重写、复制需要多少空间 | [clonetree](clonetree/) 的 Plan 和 Copy | [clone.go](clone.go) 持锁，复制成功后才注册；失败则回滚 |
 | 同一进程重启客体后该不该报“在线” | [bootready](bootready/) 的 Store.State | [start.go](start.go) 开始/结束记录，[status.go](status.go) 读取；[bootprogress](bootprogress/) 只管进度条 |
 | 普通关机、重试、何时退到强制终止 | [shutdown](shutdown/) 的 Policy.Run | [stop.go](stop.go) 选实例并持锁，[stop_backend.go](stop_backend.go) 提供针对目标进程的实际操作 |
-| ADB 等待、收养运行中的进程或启动失败 | [boot_wait.go](boot_wait.go)、[boot_marker.go](boot_marker.go) | [start.go](start.go) 共享同一次启动的锁、进程身份和取消原因 |
+| ADB 等待、收养进程或继续未完成的设置 | [bootwait](bootwait/)、[bootsetup](bootsetup/)、[runtimeproc](runtimeproc/) | [start.go](start.go) 共享同一次启动的锁、进程身份和取消原因 |
 | 宿主启动参数、开机后调优 | [launch.go](launch.go)、[hostlaunch](hostlaunch/)、[hostsched](hostsched/) | [afterboot.go](afterboot.go) 将宿主和 [guesttune](guesttune/) 客体步骤编排在一起 |
-| 执行桥的安装/恢复和启动后服务 | [bridge.go](bridge.go)、[bridge_recovery.go](bridge_recovery.go)、[bridgeboot.go](bridgeboot.go) | 同一轮重启共享实例锁、所有权标记和回滚顺序；不能把它们拆成分别抢锁的服务 |
+| 执行桥的跨重启进度、互斥与内容核对 | [bridgeboot](bridgeboot/)、[bridgepayload](bridgepayload/) | [bridge.go](bridge.go)、[bridge_recovery.go](bridge_recovery.go) 保留镜像恢复事务及回滚顺序 |
+| 新引擎窗口为什么没起来或没退出 | [windowproc](windowproc/) | [window_next.go](window_next.go) 核对窗口所属的启动轮次 |
+| 开机读到哪份 modavd.toml，输入法要不要升级 | [instsettings](../instsettings/)、[guestime](guestime/) | [launch.go](launch.go)、[ime.go](ime.go) 绑定当前实例 |
 
 ## 功能包索引
 
@@ -29,6 +31,9 @@
 - [hostlaunch/](hostlaunch/README.md)：宿主启动环境。
 - [hostsched/](hostsched/README.md)：宿主 CPU 调度计划。
 - [bootprogress/](bootprogress/README.md)：开机进度与耗时。
+- [bootwait/](bootwait/README.md)：安卓开机探测、超时和中断。
+- [bootsetup/](bootsetup/README.md)：未完成的开机标记及接续条件。
+- [runtimeproc/](runtimeproc/README.md)：宿主进程归属与冲突识别。
 - [bootready/](bootready/README.md)：本轮启动是否就绪。
 - [shutdown/](shutdown/README.md)：关机执行顺序与时间预算。
 - [watch/](watch/README.md)：实例守护与资源监视。
@@ -37,6 +42,8 @@
 
 ### 应用与客体功能
 
+- [bridgeboot/](bridgeboot/README.md)：执行桥的跨重启事务与进度。
+- [guestime/](guestime/README.md)：宿主输入法的客体安装与选择。
 - [bridgepayload/](bridgepayload/README.md)：执行桥文件清单和摘要比对，不执行安装。
 - [apkinstall/](apkinstall/README.md)：APK 安装。
 - [launchapp/](launchapp/README.md)：启动客体应用。
@@ -51,6 +58,7 @@
 ### 窗口与共享格式
 
 - [overlay/](overlay/README.md)：启动覆盖窗口。
+- [windowproc/](windowproc/README.md)：新引擎窗口进程生命周期。
 - [windowctl/](windowctl/README.md)：普通窗口排列与老板键。
 - [contract/](contract/README.md)：模块间共享的数据格式。
 
