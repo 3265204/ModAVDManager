@@ -5,3 +5,7 @@
 **边界：** 不运行客体初始化、执行桥或第一次开机。跨模块编排仍在上一级 crud.go、createinit.go。
 
 **验证：** 本包测试从 [attempt_test.go](attempt_test.go) 开始。 在仓库根目录运行 `go test ./internal/emu/provision`；Windows 专属测试需在 Windows 运行。
+
+## 新建进度和耗时
+
+`Plan` 和 `NextPlan` 定义不同引擎的新建步骤；`NewProgress` 将开机、重启、关机事件换算成整次新建的进度。 `NewTiming` 按引擎及同名阶段的次数匹配旧测量，`ProgressStore` 把进度、预计完成时间发布给另一进程的状态页。改阶段、里程碑或倒计时看 `progress.go`、`timing.go`，改进度文件看 `progress_store.go`。启动和关机本身不在此处执行。

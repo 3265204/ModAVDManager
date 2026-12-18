@@ -17,17 +17,12 @@ package emu
 // An explicit stop cancellation uses .mas_<i>.create.cancel to notify the creator across processes (createcancel.go).
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -64,214 +59,6 @@ var (
 	// launcher to exit (stopAndWait).
 	createLaunchGoneWait = 30 * time.Second
 )
-
-// createStage is one stretch of the setup: from the Progress step that starts it to the one that starts the next.
-type createStage struct {
-	step   string
-	weight float64 // the seconds it usually takes; used for both the bar and ETA
-}
-
-// What the stages of the setup usually take, in seconds. Measured on real creates (11-02: two with --no-bridge;
-// 11-03: one with --no-bridge, one with the bridge): the first boot of a new instance 25–45 s, a cold boot 16–18 s,
-// the tuning 1–2 s, the host IME and the steps after it 2–3 s, the first-boot setup 3 s, the guest Vulkan fix 13–14 s
-// (most of it waiting for the framework after the zygote restart), the shutdown 5–8 s. The bridge on a new instance
-// takes two rounds with a cold boot each, then a check: the first remount turns verity off (27 s with its
-// shutdown), the install (12 s with its shutdown), the check that finds it installed (1 s, no boot). Since 11-15 a cold
-// boot mounts the guest library fixes during the boot (earlyGuestFixes, the boot itself still 17 s): only the check
-// after it is left (stageFixCheck); the first boot of a new instance mounts them right after the boot as before.
-const (
-	stagePrepare     = 2.0  // the checks before the launch (and starting the private adb server)
-	stageBoot        = 35.0 // from the launch until Android has booted, the first boot of a new instance
-	stageColdBoot    = 17.0 // the same for a later boot (a bridge round's, a resume's)
-	stageTune        = 1.5
-	stageIme         = 2.5
-	stageFirstBoot   = 3.0
-	stageVulkanFix   = 13.5
-	stageFixCheck    = 0.5  // the guest library fixes after a cold boot: found mounted already
-	stageRemount     = 27.0 // the bridge's first round: the first remount and the shutdown
-	stageBridge      = 12.0 // its second: the install and the shutdown
-	stageBridgeCheck = 1.0  // its last: the check that finds it installed
-	stageShutdown    = 6.0
-)
-
-// createPlan is the stages of a setup: one boot (boot is its wait; with the first-boot setup unless the instance is
-// initialized), the bridge rounds of a new instance when the bridge is installed, the shutdown. An instance whose
-// first remount is done (a resume) needs one round fewer: the shutdown passes over the rest.
-func createPlan(boot float64, firstBoot, bridge, linux bool) []createStage {
-	// afterBoot on stock Linux only runs firstBoot and orientation. Orientation
-	// has no separate event and is timed with the preceding stage.
-	if linux {
-		plan := []createStage{{"create", stagePrepare}, {"launch", boot}}
-		if firstBoot {
-			plan = append(plan, createStage{"first_boot", stageFirstBoot})
-		}
-		return append(plan, createStage{"create_stop", stageShutdown})
-	}
-	plan := append([]createStage{{"create", stagePrepare}}, bootStages(boot, firstBoot)...)
-	if bridge {
-		plan = append(plan, bridgeRound(stageRemount)...)
-		plan = append(plan, bridgeRound(stageBridge)...)
-		plan = append(plan, createStage{"bridge", stageBridgeCheck})
-	}
-	return append(plan, createStage{"create_stop", stageShutdown})
-}
-
-// bootStages are the stages of one boot of the setup, by the steps Start reports; boot is the wait for Android. The
-// guest library fixes come first after the boot (afterBoot); a boot with the first-boot setup is the only one that
-// mounts them there, the others did during the boot.
-func bootStages(boot float64, firstBoot bool) []createStage {
-	fix := stageFixCheck
-	if firstBoot {
-		fix = stageVulkanFix
-	}
-	s := []createStage{{"launch", boot}, {"vulkan_fix", fix}, {"tune", stageTune}, {"ime", stageIme}}
-	if firstBoot {
-		s = append(s, createStage{"first_boot", stageFirstBoot})
-	}
-	return s
-}
-
-// bridgeRound is a round of the bridge install that changes the guest: the script (and the shutdown), then a cold
-// boot.
-func bridgeRound(script float64) []createStage {
-	return append([]createStage{{"bridge", script}}, bootStages(stageColdBoot, false)...)
-}
-
-// bootMilestones are lines the emulator writes to its log while Android boots, in that order, with the share of the
-// boot wait that has passed when each appears. Measured 11-03 on the first boot of a new instance and two cold boots:
-// 0.24 / 0.11 / 0.12 for the first two, 0.43 / 0.54 / 0.56, 0.65 / 0.58 / 0.61. The emulator's "Initialized handle"
-// only comes after Android has booted.
-var bootMilestones = []struct {
-	text  string
-	share float64
-}{
-	{" is operational", 0.1},                       // the accelerator (WHPX ...): qemu's machine is up
-	{"Advertising in:", 0.15},                      // the emulator's console and gRPC are up
-	{"qemu_win32_discard_memory", 0.45},            // the guest kernel reports free pages to the balloon
-	{"driver prefers a dedicated allocation", 0.6}, // the guest's first screen buffer (only some GPU drivers say so)
-	{"Boot completed in", 0.95},                    // Android says it has booted
-}
-
-// bootLogShare is the share of the boot wait the emulator log at path shows done (0 when unreadable). Only the
-// start of the log is read: the milestones come long before the log grows large.
-func bootLogShare(path string) float64 {
-	if path == "" {
-		return 0
-	}
-	f, err := os.Open(path)
-	if err != nil {
-		return 0
-	}
-	defer f.Close()
-	b, err := io.ReadAll(io.LimitReader(f, 512<<10))
-	if err != nil {
-		return 0
-	}
-	share := 0.0
-	for _, ms := range bootMilestones {
-		if bytes.Contains(b, []byte(ms.text)) {
-			share = max(share, ms.share)
-		}
-	}
-	return share
-}
-
-// createProgress turns the Progress of the setup's boots into one bar by completed stages (createTiming adds elapsed time)
-// (its own steps besides Start's: create, setup at the end of each boot, bridge, create_stop, done):
-// the setup is a list of stages (createPlan) weighted by what they usually take, and the step that starts a stage
-// completes every stage before it. Within the boot wait the emulator's log tells how far the boot got
-// (bootMilestones). A planned stage that does not happen counts as done once a later one starts; work the plan does
-// not have (a bridge round more than planned) leaves the bar where it is. It never goes back, and it stays below
-// 100 % until the setup is done. Done is per mille of progressTotal.
-type createProgress struct {
-	i       int
-	fn      func(Progress)
-	bootLog func() string // the emulator log of the boot under way ("" when unknown)
-	plan    []createStage
-	pos     int     // the stage under way; len(plan) when all are done
-	part    float64 // the share of plan[pos] done (the boot wait only)
-}
-
-// next is the index of the first stage from pos on whose step is one of steps, -1 when there is none.
-func (p *createProgress) next(steps ...string) int {
-	for k := p.pos; k < len(p.plan); k++ {
-		if slices.Contains(steps, p.plan[k].step) {
-			return k
-		}
-	}
-	return -1
-}
-
-// advance makes stage k the one under way (every stage before it done).
-func (p *createProgress) advance(k int) {
-	if k > p.pos {
-		p.pos, p.part = k, 0
-	}
-}
-
-// done is how much of the plan is done, per mille.
-func (p *createProgress) done() int {
-	var done, total float64
-	for k, s := range p.plan {
-		total += s.weight
-		if k < p.pos {
-			done += s.weight
-		}
-	}
-	if p.pos < len(p.plan) {
-		done += p.part * p.plan[p.pos].weight
-	}
-	if total == 0 {
-		return 0
-	}
-	return int(float64(progressTotal) * done / total)
-}
-
-// stage reports that step of the setup itself started ("create", "create_stop", "done").
-func (p *createProgress) stage(step, msg string) {
-	if step == "done" {
-		p.pos = len(p.plan)
-	} else if k := p.next(step); k >= 0 {
-		p.advance(k)
-	}
-	p.send(step, msg, false)
-}
-
-// boot is the Progress of the boots inside the setup.
-func (p *createProgress) boot(ev Progress) {
-	step, msg := ev.Step, ev.Message
-	switch step {
-	case "boot":
-		// the boot wait (Start counts it by the clock) or its end (the tuning that follows starts the next stage)
-		if !ev.BootComplete && p.pos < len(p.plan) && p.plan[p.pos].step == "launch" && p.bootLog != nil {
-			p.part = max(p.part, bootLogShare(p.bootLog()))
-		}
-	case "done":
-		// one boot's setup is over: so is everything before the next bridge round or the shutdown. Not "ready":
-		// the instance is still being created.
-		step, msg = "setup", fmt.Sprintf("实例 %d 这次开机后的设置做完了", p.i)
-		if k := p.next("bridge", "create_stop"); k >= 0 {
-			p.advance(k)
-		}
-	default:
-		if k := p.next(step); k >= 0 {
-			p.advance(k)
-		}
-	}
-	p.send(step, msg, ev.BootComplete && step == "boot")
-}
-
-// send reports the bar. It never goes back (stages only advance, the boot milestones only add up) and stays below
-// 100 % until done: the shutdown is the last stage, and only done completes it.
-func (p *createProgress) send(step, msg string, bootComplete bool) {
-	done := p.done()
-	if step == "done" {
-		done = progressTotal
-	}
-	if p.fn != nil {
-		p.fn(Progress{Step: step, Message: msg, Done: done, Total: progressTotal, BootComplete: bootComplete})
-	}
-}
 
 // setupNew is the setup of a new instance (or a retry of one that failed); the create lock is held by the caller and
 // released here. cfg is the instance's config.ini as the caller read it.
@@ -313,17 +100,11 @@ func (m *Manager) setupNew(ctx context.Context, i int, cfg *avd.Ini, req CreateR
 	bridge := m.bridgeWanted(i, cfg)
 	// the progress is also kept on disk, for status / list in other processes (AUTO-MAS, the manager)
 	defer m.removeCreateProgress(i)
-	boot := stageBoot
+	boot := provision.StageBoot
 	if req.Resume {
-		boot = stageColdBoot // the instance has booted before
+		boot = provision.StageColdBoot // the instance has booted before
 	}
-	prog := &createProgress{i: i, plan: createPlan(boot, !m.initialized(i), bridge, root.CurrentPlatform().Linux()),
-		bootLog: func() string {
-			if mk, ok := m.readSetupMarker(i); ok {
-				return mk.LogFile // written at the launch, before the boot wait
-			}
-			return ""
-		}}
+	plan := provision.Plan(boot, !m.initialized(i), bridge, root.CurrentPlatform().Linux())
 	what := "开机设置、宿主输入法、首次初始化"
 	if root.CurrentPlatform().Linux() {
 		what = "首次初始化"
@@ -333,20 +114,23 @@ func (m *Manager) setupNew(ctx context.Context, i int, cfg *avd.Ini, req CreateR
 	}
 	k, _ := instanceEngine(m.Root, i)
 	if k == engine.Next {
-		prog.plan = []createStage{{"create", stagePrepare}, {"launch", boot}, {"first_boot", stageFirstBoot}, {"ime", stageIme}, {"create_stop", stageShutdown}}
+		plan = provision.NextPlan(boot, false)
 		what = "首次初始化（关蓝牙）"
 		if (&avd.Instance{Config: cfg, Engine: k}).NextPlay() {
 			what = "Google Play 系统首次初始化"
 			settings, _ := instsettings.Load(avd.Dir(m.Root, i), os.Getenv)
 			if settings.NextKernelSU != "off" {
-				prog.plan = []createStage{
-					{"create", stagePrepare}, {"launch", boot}, {"ksu-install", stageTune}, {"ksu-restart", stageShutdown},
-					{"launch", stageColdBoot}, {"first_boot", stageFirstBoot}, {"ime", stageIme}, {"create_stop", stageShutdown},
-				}
+				plan = provision.NextPlan(boot, true)
 			}
 		}
 	}
-	timing := m.createTiming(k, prog.plan, time.Now())
+	prog := provision.NewProgress(i, plan, func() string {
+		if mk, ok := m.readSetupMarker(i); ok {
+			return mk.LogFile
+		}
+		return ""
+	})
+	timing := provision.NewTiming(m.Root, k, plan, time.Now(), DefaultCreateTimeout)
 	// The CLI has no manager log. Keep the whole trace across reboots and
 	// append after shutdown, when the emulator can no longer overwrite it.
 	var trace strings.Builder
@@ -364,7 +148,7 @@ func (m *Manager) setupNew(ctx context.Context, i int, cfg *avd.Ini, req CreateR
 			logStep("create instance %d [%s] elapsed=%s", i, lastStep, now.Sub(stepStart).Round(time.Millisecond))
 		}
 	}
-	prog.fn = func(ev Progress) {
+	prog.OnEvent(func(ev Progress) {
 		now := time.Now()
 		changed := lastStep != ev.Step
 		if changed {
@@ -376,16 +160,16 @@ func (m *Manager) setupNew(ctx context.Context, i int, cfg *avd.Ini, req CreateR
 		if ev.Step != "boot" || changed || ev.BootComplete {
 			logStep("create instance %d [%s] %s", i, ev.Step, ev.Message)
 		}
-		timing.update(&ev, prog.pos, now)
+		timing.Update(&ev, prog.Position(), now)
 		m.writeCreateProgress(i, ev)
 		if req.Progress != nil {
 			req.Progress(ev)
 		}
-	}
-	prog.stage("create", fmt.Sprintf("实例 %d：后台无头开机，做完%s后正常关机（一般几分钟）", i, what))
+	})
+	prog.Stage("create", fmt.Sprintf("实例 %d：后台无头开机，做完%s后正常关机（一般几分钟）", i, what))
 	m.Log.Infof("实例 %d 新建后的初始化：后台无头开机，做完%s后正常关机", i, what)
 
-	sr, err := createStart(m, cctx, i, StartOptions{creating: true, NoBridge: !bridge, Timeout: createBootTimeout, Progress: prog.boot})
+	sr, err := createStart(m, cctx, i, StartOptions{creating: true, NoBridge: !bridge, Timeout: createBootTimeout, Progress: prog.Boot})
 	logFile := ""
 	if sr != nil {
 		logFile = sr.LogFile
@@ -411,9 +195,9 @@ func (m *Manager) setupNew(ctx context.Context, i int, cfg *avd.Ini, req CreateR
 	var stopErr error
 	if !installerUnsafe {
 		if err == nil {
-			prog.stage("create_stop", fmt.Sprintf("实例 %d 初始化做完，先 sync 再正常关机", i))
+			prog.Stage("create_stop", fmt.Sprintf("实例 %d 初始化做完，先 sync 再正常关机", i))
 		} else {
-			prog.send("create_stop", fmt.Sprintf("实例 %d 初始化没做完，先 sync 再正常关机", i), false)
+			prog.PausedAt("create_stop", fmt.Sprintf("实例 %d 初始化没做完，先 sync 再正常关机", i))
 		}
 		sctx, scancel := context.WithTimeout(context.WithoutCancel(ctx), createStopTimeout)
 		stopErr = createStop(m, context.WithValue(sctx, stopOriginKey{}, "create-final"), i)
@@ -466,9 +250,11 @@ func (m *Manager) setupNew(ctx context.Context, i int, cfg *avd.Ini, req CreateR
 		return nil, &errs.Error{Code: e.Code, Message: fmt.Sprintf("ModAVD 实例 %d 新建失败：%s", i, e.Message),
 			Advice: advice, Cause: err}
 	}
-	prog.stage("done", fmt.Sprintf("实例 %d 新建完成，已关机；第一次开机不用再做初始化", i))
+	prog.Stage("done", fmt.Sprintf("实例 %d 新建完成，已关机；第一次开机不用再做初始化", i))
 	if !req.Resume {
-		m.recordCreateTiming(k, timing)
+		if err := provision.SaveTiming(m.Root, k, timing); err != nil {
+			m.Log.Debugf("create timing (%s): %v", k, err)
+		}
 	}
 	m.Log.Infof("实例 %d 新建完成", i)
 	return m.Info(ctx, i)
@@ -622,47 +408,14 @@ func (m *Manager) waitLaunchRegistration(ctx context.Context, i int) (registered
 	}
 }
 
-// createProgressFile is the content of createProgressPath.
-type createProgressFile struct {
-	ETA     CreateETA `json:"create_eta,omitzero"`
-	Percent int       `json:"percent"`
-	Step    string    `json:"step"`
-	Message string    `json:"message"`
+func (m *Manager) createProgressStore() provision.ProgressStore {
+	return provision.ProgressStore{Root: m.Root, Log: m.Log, WriteAtomic: writeFileReplace}
 }
 
-// createProgressPath is <root>\avd\.mas_<i>.create.progress: where the setup under way keeps its progress, for status
-// / list in other processes. Written by the process holding the create lock only, removed when the setup ends.
-func (m *Manager) createProgressPath(i int) string {
-	return filepath.Join(m.Root.AvdHome(), "."+root.AvdName(i)+".create.progress")
-}
-
-// writeCreateProgress replaces the progress file (temp file + rename, so a reader never sees half of it). A failure
-// only costs other processes the percentage.
-func (m *Manager) writeCreateProgress(i int, ev Progress) {
-	b, err := json.Marshal(createProgressFile{ETA: ev.CreateETA, Percent: ev.Percent(), Step: ev.Step, Message: ev.Message})
-	if err == nil {
-		err = writeFileReplace(m.createProgressPath(i), b, strconv.Itoa(os.Getpid()))
-	}
-	if err != nil {
-		m.Log.Debugf("实例 %d 记不下新建进度: %v", i, err)
-	}
-}
-
-func (m *Manager) removeCreateProgress(i int) {
-	if err := os.Remove(m.createProgressPath(i)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		m.Log.Debugf("实例 %d 删不掉新建进度文件: %v", i, err)
-	}
-}
-
-// createPercent is the percentage the setup under way last wrote (0 when there is none or it cannot be read).
-func (m *Manager) createPercent(i int) (int, CreateETA) {
-	var f createProgressFile
-	b, err := os.ReadFile(m.createProgressPath(i))
-	if err != nil || json.Unmarshal(b, &f) != nil {
-		return 0, CreateETA{}
-	}
-	return max(0, min(f.Percent, 100)), f.ETA
-}
+func (m *Manager) createProgressPath(i int) string        { return m.createProgressStore().Path(i) }
+func (m *Manager) writeCreateProgress(i int, ev Progress) { m.createProgressStore().Write(i, ev) }
+func (m *Manager) removeCreateProgress(i int)             { m.createProgressStore().Remove(i) }
+func (m *Manager) createPercent(i int) (int, CreateETA)   { return m.createProgressStore().Read(i) }
 
 // newestEmulatorLog is the newest logs\mas_<i>-*.log written at or after since ("" when none).
 func (m *Manager) newestEmulatorLog(i int, since time.Time) string {

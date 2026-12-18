@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"modavd/internal/emu/provision"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -20,7 +21,6 @@ import (
 	"modavd/internal/host"
 	"modavd/internal/jsonord"
 	"modavd/internal/logx"
-	"modavd/internal/testutil"
 	"modavd/internal/win"
 )
 
@@ -928,29 +928,6 @@ func oneBoot(firstBoot bool) []Progress {
 	return append(evs, Progress{Step: "done", Message: "实例 6 已就绪（共 45.7 秒）", Done: progressTotal})
 }
 
-// runCreateProgress feeds a setup's events into a createProgress with plan and returns what it sent. bridgeRounds
-// rounds with a cold boot follow the first boot; check adds the bridge round that only finds it installed.
-func runCreateProgress(plan []createStage, bridgeRounds int, check bool, bootLog func() string) []Progress {
-	var got []Progress
-	p := &createProgress{i: 6, plan: plan, bootLog: bootLog, fn: func(e Progress) { got = append(got, e) }}
-	p.stage("create", "开始")
-	for _, ev := range oneBoot(true) {
-		p.boot(ev)
-	}
-	for range bridgeRounds {
-		p.boot(Progress{Step: "bridge", Total: progressTotal})
-		for _, ev := range oneBoot(false) {
-			p.boot(ev)
-		}
-	}
-	if check {
-		p.boot(Progress{Step: "bridge", Total: progressTotal})
-	}
-	p.stage("create_stop", "关机")
-	p.stage("done", "完成")
-	return got
-}
-
 // checkBar: Done never goes back, stays below 100 % until the last event, which is done at 100 %; the setup's own
 // boots never say ready.
 func checkBar(t *testing.T, got []Progress) {
@@ -985,81 +962,6 @@ func doneAt(t *testing.T, got []Progress, step string) int {
 	return 0
 }
 
-// TestCreateProgress: the bar counts the steps done, weighted by what they take; the boot wait does not move it by
-// the clock.
-func TestCreateProgress(t *testing.T) {
-	got := runCreateProgress(createPlan(stageBoot, true, false, false), 0, false, nil)
-	checkBar(t, got)
-	// the shares follow the stage weights: the boot is about half of a create without the bridge
-	total := stagePrepare + stageBoot + stageTune + stageIme + stageFirstBoot + stageVulkanFix + stageShutdown
-	for _, c := range []struct {
-		step string
-		want float64 // seconds done when it starts
-	}{
-		{"launch", stagePrepare},
-		{"vulkan_fix", stagePrepare + stageBoot},
-		{"tune", stagePrepare + stageBoot + stageVulkanFix},
-		{"first_boot", stagePrepare + stageBoot + stageVulkanFix + stageTune + stageIme},
-		{"create_stop", total - stageShutdown},
-	} {
-		if d, want := doneAt(t, got, c.step), int(float64(progressTotal)*c.want/total); d != want {
-			t.Errorf("%s starts at %d, want %d", c.step, d, want)
-		}
-	}
-	// the boot wait events (Start counts them by the clock) leave the bar where the launch put it
-	for _, e := range got {
-		if e.Step == "boot" && e.Done != doneAt(t, got, "launch") {
-			t.Errorf("the clock moved the bar: %+v", e)
-		}
-	}
-	if d := doneAt(t, got, "setup"); d != doneAt(t, got, "create_stop") {
-		t.Errorf("the end of the boot (%d) is not where the shutdown starts (%d)", d, doneAt(t, got, "create_stop"))
-	}
-}
-
-// TestCreateProgressBridge: the bridge rounds of a new instance (two with a cold boot, then the check) are part of
-// the bar; an unplanned round leaves it where it is; planned ones that do not happen are passed over.
-func TestCreateProgressBridge(t *testing.T) {
-	planned := runCreateProgress(createPlan(stageBoot, true, true, false), 2, true, nil)
-	checkBar(t, planned)
-	if d := doneAt(t, planned, "bridge"); d < 250 || d > 450 {
-		t.Errorf("the bridge starts at %d", d)
-	}
-	// each cold boot moves the bar like the first boot
-	var cold, rounds []int
-	for _, e := range planned[slices.IndexFunc(planned, func(e Progress) bool { return e.Step == "bridge" }):] {
-		switch e.Step {
-		case "launch", "tune":
-			cold = append(cold, e.Done)
-		case "bridge":
-			rounds = append(rounds, e.Done)
-		}
-	}
-	increasing := len(cold) == 4
-	for k := 1; k < len(cold); k++ {
-		increasing = increasing && cold[k] > cold[k-1]
-	}
-	if !increasing {
-		t.Errorf("the cold boots of the bridge rounds: %v", cold)
-	}
-	// the check is a stage of its own, just before the shutdown
-	if stop := doneAt(t, planned, "create_stop"); len(rounds) != 3 || rounds[2] >= stop || stop-rounds[2] > 10 {
-		t.Errorf("bridge rounds start at %v, the shutdown at %d", rounds, doneAt(t, planned, "create_stop"))
-	}
-	checkBar(t, runCreateProgress(createPlan(stageBoot, true, false, false), 2, false, nil)) // two rounds, none planned
-	checkBar(t, runCreateProgress(createPlan(stageBoot, true, true, false), 3, true, nil))   // one more than planned
-	checkBar(t, runCreateProgress(createPlan(stageBoot, true, true, false), 1, true, nil))   // the first remount was done before
-	skipped := runCreateProgress(createPlan(stageBoot, true, true, false), 0, false, nil)
-	checkBar(t, skipped)
-	if d := doneAt(t, skipped, "create_stop"); d < 900 {
-		t.Errorf("the shutdown after bridge rounds that never came starts at %d", d)
-	}
-	// a resume of an instance that is initialized plans no first-boot setup
-	if plan := createPlan(stageBoot, false, false, false); slices.ContainsFunc(plan, func(s createStage) bool { return s.step == "first_boot" }) {
-		t.Errorf("plan %+v", plan)
-	}
-}
-
 // TestCreatePlanOfSetup: the setup plans the boot of a new instance as its first boot, the boot of a resume as a
 // later one, and the first-boot setup only while the instance is not initialized. A setup that fails leaves the bar
 // where it got to for its shutdown.
@@ -1090,15 +992,15 @@ func TestCreatePlanOfSetup(t *testing.T) {
 	}
 	// the fixes after the boot: mounted there on a first boot, only checked after a later one
 	want := func(boot, firstBoot float64) int {
-		fix := stageFixCheck
+		fix := provision.StageFixCheck
 		if firstBoot > 0 {
-			fix = stageVulkanFix
+			fix = provision.StageVulkanFix
 		}
-		total := stagePrepare + boot + fix + stageTune + stageIme + firstBoot + stageShutdown
-		return int(float64(progressTotal) * (stagePrepare + boot + fix) / total)
+		total := provision.StagePrepare + boot + fix + provision.StageTune + provision.StageIme + firstBoot + provision.StageShutdown
+		return int(float64(progressTotal) * (provision.StagePrepare + boot + fix) / total)
 	}
 	i := 6
-	if d, w := tuneAt(CreateRequest{Index: &i, NoBridge: true}), want(stageBoot, stageFirstBoot); d != w {
+	if d, w := tuneAt(CreateRequest{Index: &i, NoBridge: true}), want(provision.StageBoot, provision.StageFirstBoot); d != w {
 		t.Errorf("create: the boot ends at %d, want %d", d, w)
 	}
 	if err := m.Root.EditInstanceMeta(6, func(meta *jsonord.Obj) error {
@@ -1107,7 +1009,7 @@ func TestCreatePlanOfSetup(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if d, w := tuneAt(CreateRequest{Index: &i, Resume: true}), want(stageColdBoot, 0); d != w {
+	if d, w := tuneAt(CreateRequest{Index: &i, Resume: true}), want(provision.StageColdBoot, 0); d != w {
 		t.Errorf("resume of an initialized instance: the boot ends at %d, want %d", d, w)
 	}
 	// a boot that fails in its wait (canceled from the manager: a normal shutdown)
@@ -1124,67 +1026,6 @@ func TestCreatePlanOfSetup(t *testing.T) {
 	}
 }
 
-// TestCreateProgressBootLog: within the boot wait the emulator's log moves the bar, milestone by milestone, and
-// only there.
-func TestCreateProgressBootLog(t *testing.T) {
-	log := filepath.Join(testutil.TempDir(t), "mas_6.log")
-	write := func(s string) {
-		if err := os.WriteFile(log, []byte(s), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	write("INFO | Android emulator version 37.2.10.0\n")
-	var got []Progress
-	p := &createProgress{i: 6, plan: createPlan(stageBoot, true, false, false), bootLog: func() string { return log },
-		fn: func(e Progress) { got = append(got, e) }}
-	p.stage("create", "开始")
-	p.boot(Progress{Step: "launch", Done: progressLaunch})
-	launched := got[len(got)-1].Done
-	wait := func() int {
-		p.boot(Progress{Step: "boot", Done: 150})
-		return got[len(got)-1].Done
-	}
-	if d := wait(); d != launched {
-		t.Fatalf("no milestone yet, the bar moved to %d", d)
-	}
-	write("Windows Hypervisor Platform accelerator is operational\nINFO | Advertising in: x\n")
-	mid := wait()
-	if mid <= launched {
-		t.Fatalf("console up: %d", mid)
-	}
-	write("x is operational\nAdvertising in: x\nqemu-system-x86_64-headless.exe: info: qemu_win32_discard_memory: using DiscardVirtualMemory\n")
-	guest := wait()
-	if guest <= mid {
-		t.Fatalf("guest kernel up: %d (console %d)", guest, mid)
-	}
-	write("x is operational\nAdvertising in: x\nqemu_win32_discard_memory\n" +
-		"INFO | ColorBuffer 4 (1280x720 VK_FORMAT_R8G8B8A8_UNORM): driver prefers a dedicated allocation, using one\n" +
-		"INFO | Boot completed in 19637 ms\n")
-	late := wait()
-	total := stagePrepare + stageBoot + stageTune + stageIme + stageFirstBoot + stageVulkanFix + stageShutdown
-	booted := int(float64(progressTotal) * (stagePrepare + stageBoot) / total)
-	if late <= guest || late >= booted {
-		t.Fatalf("boot completed in the log: %d (guest %d, booted %d)", late, guest, booted)
-	}
-	// a log that cannot be read for a moment takes nothing back
-	if err := os.Remove(log); err != nil {
-		t.Fatal(err)
-	}
-	if d := wait(); d != late {
-		t.Fatalf("unreadable log: %d, was %d", d, late)
-	}
-	write("x is operational\nAdvertising in: x\nINFO | Initialized handle: videmulator20060\nINFO | Boot completed in 19637 ms\n")
-	// the log is only read in the boot wait: the guest library fixes start their own stage
-	p.boot(Progress{Step: "vulkan_fix", Done: progressVulkanFix})
-	p.boot(Progress{Step: "boot", Done: 150})
-	if d := got[len(got)-1].Done; d != booted {
-		t.Fatalf("after the boot: %d, want %d", d, booted)
-	}
-	if bootLogShare(filepath.Join(testutil.TempDir(t), "missing.log")) != 0 || bootLogShare("") != 0 {
-		t.Fatal("a missing log has milestones")
-	}
-}
-
 // TestCreateBootHasNoBridgeTask (ModAVD/ModAVD#327 review P2): a create's boot that wants the bridge, through the real
 // Start (fake adb, fake qemu, temporary root), is no bridge startup task: create has its own plan, which goes by each
 // boot's own steps. The end of the boot's setup moves the plan on to the bridge at once; nothing holds it back to jump
@@ -1194,14 +1035,16 @@ func TestCreateBootHasNoBridgeTask(t *testing.T) {
 	setCap(t, time.Hour)
 	s.owedMarker()
 	var sent []Progress
-	prog := &createProgress{i: s.i, plan: createPlan(stageColdBoot, false, true, false), fn: func(p Progress) {
+	plan := provision.Plan(provision.StageColdBoot, false, true, false)
+	prog := provision.NewProgress(s.i, plan, nil)
+	prog.OnEvent(func(p Progress) {
 		sent = append(sent, p)
 		if _, err := os.Stat(s.m.bridgeBootPath(s.i)); err == nil || s.m.lockHeld(s.i, bridgeTaskLock) {
 			t.Errorf("a bridge task during the create's boot (at %s)", p.Step)
 		}
-	}}
+	})
 	if _, err := s.m.Start(context.Background(), s.i, StartOptions{creating: true, Timeout: time.Minute,
-		Progress: prog.boot}); err != nil {
+		Progress: prog.Boot}); err != nil {
 		t.Fatal(err)
 	}
 	steps := make([]string, len(sent))
@@ -1215,8 +1058,8 @@ func TestCreateBootHasNoBridgeTask(t *testing.T) {
 	if tune < 0 || steps[len(steps)-1] != "setup" || slices.Contains(steps[tune:], "boot") {
 		t.Errorf("steps %v: want the boot's own steps, its setup ending them", steps)
 	}
-	if prog.pos >= len(prog.plan) || prog.plan[prog.pos].step != "bridge" || prog.pos != prog.next("bridge") {
-		t.Errorf("the plan stays at %d of %v, want the bridge's first stage", prog.pos, prog.plan)
+	if at := prog.Position(); at >= len(plan) || at != slices.IndexFunc(plan, func(s provision.Stage) bool { return s.Step == "bridge" }) {
+		t.Errorf("the plan stays at %d of %v, want the bridge first stage", at, plan)
 	}
 }
 
@@ -1385,9 +1228,9 @@ func TestCreateTimingRejectsInvalidHistoricalStage(t *testing.T) {
 				t.Fatal(err)
 			}
 			now := time.Unix(1, 0)
-			got := m.createTiming(engine.Classic, []createStage{{"launch", 1.75}}, now)
-			if got.eta.TotalMS != tc.want || got.eta.EndMS != now.UnixMilli()+tc.want {
-				t.Fatalf("got %+v, want %d ms", got.eta, tc.want)
+			got := provision.NewTiming(m.Root, engine.Classic, []provision.Stage{{Step: "launch", Seconds: 1.75}}, now, DefaultCreateTimeout)
+			if got.Estimate().TotalMS != tc.want || got.Estimate().EndMS != now.UnixMilli()+tc.want {
+				t.Fatalf("got %+v, want %d ms", got.Estimate(), tc.want)
 			}
 		})
 	}
