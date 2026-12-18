@@ -1,4 +1,4 @@
-package emu
+package launchapp
 
 import (
 	"context"
@@ -11,7 +11,6 @@ import (
 
 	"modavd/internal/adb"
 	"modavd/internal/errs"
-	"modavd/internal/logx"
 )
 
 func TestParseAppTarget(t *testing.T) {
@@ -55,7 +54,7 @@ func TestParseAppTarget(t *testing.T) {
 	}
 }
 
-// fakeApp is a guest for launchApp: canned answers per command, every command recorded. The wait for the front is
+// fakeApp is a guest for Launch: canned answers per command, every command recorded. The wait for the front is
 // short in real time (200 ms, a look every 5 ms).
 type fakeApp struct {
 	t        *testing.T
@@ -65,15 +64,15 @@ type fakeApp struct {
 	amStart  adb.Result
 	// pre answers the look before the start (appProbeScript); nil: no process and nothing in front.
 	pre    *adb.Result
-	tops   []string // successive foregroundTopScript outputs; the last one repeats
+	tops   []string // successive ForegroundTopScript outputs; the last one repeats
 	probes int
 	// probe, when set, answers a look at the front instead of tops (k counts from 0); it gets the context of the call.
 	probe func(ctx context.Context, k int) adb.Result
 }
 
-func (f *fakeApp) guest() appGuest {
-	return appGuest{
-		shell: func(ctx context.Context, command string, _ time.Duration) adb.Result {
+func (f *fakeApp) guest() Guest {
+	return Guest{
+		Shell: func(ctx context.Context, command string, _ time.Duration) adb.Result {
 			f.commands = append(f.commands, command)
 			switch {
 			case strings.HasPrefix(command, "pm path "):
@@ -87,7 +86,7 @@ func (f *fakeApp) guest() appGuest {
 					return *f.pre
 				}
 				return adb.Result{Out: "pid: \r\ntop: topResumedActivity=null\r\n"}
-			case command == foregroundTopScript:
+			case command == ForegroundTopScript:
 				k := f.probes
 				f.probes++
 				if f.probe != nil {
@@ -98,8 +97,8 @@ func (f *fakeApp) guest() appGuest {
 			f.t.Errorf("unexpected command %q", command)
 			return adb.Result{Code: 1}
 		},
-		timeout: 200 * time.Millisecond,
-		poll:    5 * time.Millisecond,
+		Timeout: 200 * time.Millisecond,
+		Poll:    5 * time.Millisecond,
 	}
 }
 
@@ -116,7 +115,7 @@ const (
 func TestLaunchAppResolvesLauncherActivity(t *testing.T) {
 	f := &fakeApp{t: t, pmPath: adb.Result{Out: installed}, resolve: adb.Result{Out: resolved},
 		tops: []string{topOf("com.android.launcher3/.Launcher"), "top: topResumedActivity=null", topOf("com.hypergryph.arknights/com.u8.sdk.U8UnityContext")}}
-	r := launchApp(context.Background(), f.guest(), AppTarget{Package: "com.hypergryph.arknights"})
+	r := Launch(context.Background(), f.guest(), AppTarget{Package: "com.hypergryph.arknights"})
 	if !r.OK || r.Code != "" || r.Component != "com.hypergryph.arknights/com.u8.sdk.U8UnityContext" || r.Err() != nil {
 		t.Fatalf("%+v", r)
 	}
@@ -125,7 +124,7 @@ func TestLaunchAppResolvesLauncherActivity(t *testing.T) {
 		appProbeScript("com.hypergryph.arknights"), // before the launcher entry is looked up: it may not be needed
 		"cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER com.hypergryph.arknights",
 		"am start -n com.hypergryph.arknights/com.u8.sdk.U8UnityContext",
-		foregroundTopScript, foregroundTopScript, foregroundTopScript,
+		ForegroundTopScript, ForegroundTopScript, ForegroundTopScript,
 	}
 	if fmt.Sprint(f.commands) != fmt.Sprint(want) {
 		t.Errorf("commands %q, want %q", f.commands, want)
@@ -137,7 +136,7 @@ func TestLaunchAppResolvesLauncherActivity(t *testing.T) {
 
 func TestLaunchAppGivenActivityNeedsNoLookup(t *testing.T) {
 	f := &fakeApp{t: t, pmPath: adb.Result{Out: installed}, tops: []string{topOf("com.example.app/.Main")}}
-	r := launchApp(context.Background(), f.guest(), AppTarget{Package: "com.example.app", Activity: ".Main"})
+	r := Launch(context.Background(), f.guest(), AppTarget{Package: "com.example.app", Activity: ".Main"})
 	if !r.OK || r.Component != "com.example.app/.Main" {
 		t.Fatalf("%+v", r)
 	}
@@ -157,7 +156,7 @@ func TestLaunchAppAlreadyInFront(t *testing.T) {
 	f := &fakeApp{t: t, pmPath: adb.Result{Out: installed},
 		amStart: adb.Result{Out: "Starting: Intent { cmp=com.example.app/.Main }\r\nWarning: Activity not started, its current task has been brought to the front\r\n"},
 		tops:    []string{topOf("com.example.app/.Main")}}
-	r := launchApp(context.Background(), f.guest(), AppTarget{Package: "com.example.app", Activity: ".Main"})
+	r := Launch(context.Background(), f.guest(), AppTarget{Package: "com.example.app", Activity: ".Main"})
 	if !r.OK || f.probes != 1 {
 		t.Fatalf("%+v probes %d", r, f.probes)
 	}
@@ -205,7 +204,7 @@ func TestLaunchAppState(t *testing.T) {
 	} {
 		f := &fakeApp{t: t, pmPath: adb.Result{Out: installed}, pre: c.pre, tops: []string{front},
 			resolve: adb.Result{Out: pkg + "/.Main\r\n"}}
-		r := launchApp(context.Background(), f.guest(), c.target)
+		r := Launch(context.Background(), f.guest(), c.target)
 		// already-running looked nothing up and started nothing: no component
 		wantComponent := pkg + "/.Main"
 		if c.want == AppAlreadyRunning {
@@ -249,7 +248,7 @@ func TestLaunchAppFailureHasNoState(t *testing.T) {
 	}
 	for name, f := range cases {
 		f.t = t
-		r := launchApp(context.Background(), f.guest(), AppTarget{Package: pkg})
+		r := Launch(context.Background(), f.guest(), AppTarget{Package: pkg})
 		if r.OK || r.State != "" {
 			t.Errorf("%s: %+v", name, r)
 		}
@@ -262,21 +261,21 @@ func TestLaunchAppFailureHasNoState(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	f := &fakeApp{t: t, pmPath: adb.Result{Out: installed}, resolve: adb.Result{Out: pkg + "/.Main\r\n"}, tops: []string{front}}
 	g := f.guest()
-	inner := g.shell
-	g.shell = func(ctx context.Context, c string, d time.Duration) adb.Result {
+	inner := g.Shell
+	g.Shell = func(ctx context.Context, c string, d time.Duration) adb.Result {
 		if strings.HasPrefix(c, `echo "pid: `) {
 			cancel()
 			return adb.Result{Out: "pid: \r\n" + front}
 		}
 		return inner(ctx, c, d)
 	}
-	r := launchApp(ctx, g, AppTarget{Package: pkg})
+	r := Launch(ctx, g, AppTarget{Package: pkg})
 	if r.OK || r.State != "" || r.Code != errs.Canceled || amStarts(f) != 0 {
 		t.Errorf("canceled: %+v", r)
 	}
 	// the success has it
 	f = &fakeApp{t: t, pmPath: adb.Result{Out: installed}, resolve: adb.Result{Out: pkg + "/.Main\r\n"}, tops: []string{front}}
-	b, _ := json.Marshal(launchApp(context.Background(), f.guest(), AppTarget{Package: pkg}))
+	b, _ := json.Marshal(Launch(context.Background(), f.guest(), AppTarget{Package: pkg}))
 	if !strings.Contains(string(b), `"state":"launched"`) {
 		t.Errorf("success JSON: %s", b)
 	}
@@ -305,7 +304,7 @@ func TestParseAppPid(t *testing.T) {
 func TestLaunchAppNotInstalled(t *testing.T) {
 	for _, out := range []adb.Result{{Code: 1}, {Code: 0}, {Code: 1, Out: "\r\n"}} {
 		f := &fakeApp{t: t, pmPath: out}
-		r := launchApp(context.Background(), f.guest(), AppTarget{Package: "com.example.missing"})
+		r := Launch(context.Background(), f.guest(), AppTarget{Package: "com.example.missing"})
 		if r.OK || r.Code != errs.AppNotInstalled || !strings.Contains(r.Message, "com.example.missing") || r.Advice == "" {
 			t.Fatalf("%+v", r)
 		}
@@ -320,7 +319,7 @@ func TestLaunchAppNotInstalled(t *testing.T) {
 
 func TestLaunchAppPackageManagerUnreachable(t *testing.T) {
 	f := &fakeApp{t: t, pmPath: adb.Result{Code: 1, Out: "error: device offline"}}
-	r := launchApp(context.Background(), f.guest(), AppTarget{Package: "com.example.app"})
+	r := Launch(context.Background(), f.guest(), AppTarget{Package: "com.example.app"})
 	if r.OK || r.Code != errs.AppLaunchFailed || !strings.Contains(r.Message, "device offline") || errs.ExitCode(r.Err()) != 7 {
 		t.Fatalf("%+v", r)
 	}
@@ -333,7 +332,7 @@ func TestLaunchAppInFrontNeedsNoLauncherEntry(t *testing.T) {
 	const pkg = "com.example.app"
 	f := &fakeApp{t: t, pmPath: adb.Result{Out: installed}, resolve: adb.Result{Out: "No activity found\r\n"},
 		pre: &adb.Result{Out: "pid: 77\r\n" + topOf(pkg+"/.Hidden")}}
-	r := launchApp(context.Background(), f.guest(), AppTarget{Package: pkg})
+	r := Launch(context.Background(), f.guest(), AppTarget{Package: pkg})
 	if !r.OK || r.State != AppAlreadyRunning || r.Component != "" || r.Code != "" {
 		t.Fatalf("%+v", r)
 	}
@@ -349,7 +348,7 @@ func TestLaunchAppInFrontNeedsNoLauncherEntry(t *testing.T) {
 	// not in front: no entry, no start
 	f = &fakeApp{t: t, pmPath: adb.Result{Out: installed}, resolve: adb.Result{Out: "No activity found\r\n"},
 		pre: &adb.Result{Out: "pid: 77\r\n" + topOf("com.android.launcher3/.Launcher")}}
-	if r := launchApp(context.Background(), f.guest(), AppTarget{Package: pkg}); r.OK || r.Code != errs.AppLaunchFailed || r.State != "" {
+	if r := Launch(context.Background(), f.guest(), AppTarget{Package: pkg}); r.OK || r.Code != errs.AppLaunchFailed || r.State != "" {
 		t.Fatalf("not in front: %+v", r)
 	}
 	if amStarts(f) != 0 {
@@ -360,7 +359,7 @@ func TestLaunchAppInFrontNeedsNoLauncherEntry(t *testing.T) {
 func TestLaunchAppNoLauncherEntry(t *testing.T) {
 	for _, out := range []string{"No activity found\r\n", "", "com.other.app/.Main\r\n", "com.example.app/.Main$Inner\r\n", "com.example.app/.A;reboot\r\n"} {
 		f := &fakeApp{t: t, pmPath: adb.Result{Out: installed}, resolve: adb.Result{Out: out}}
-		r := launchApp(context.Background(), f.guest(), AppTarget{Package: "com.example.app"})
+		r := Launch(context.Background(), f.guest(), AppTarget{Package: "com.example.app"})
 		if r.OK || r.Code != errs.AppLaunchFailed || r.Advice == "" {
 			t.Fatalf("%q: %+v", out, r)
 		}
@@ -379,7 +378,7 @@ func TestLaunchAppStartRefused(t *testing.T) {
 		{Code: 1},
 	} {
 		f := &fakeApp{t: t, pmPath: adb.Result{Out: installed}, amStart: out, tops: []string{"top: topResumedActivity=null"}}
-		r := launchApp(context.Background(), f.guest(), AppTarget{Package: "com.example.app", Activity: ".Nope"})
+		r := Launch(context.Background(), f.guest(), AppTarget{Package: "com.example.app", Activity: ".Nope"})
 		if r.OK || r.Code != errs.AppLaunchFailed {
 			t.Fatalf("%+v", out)
 		}
@@ -393,7 +392,7 @@ func TestLaunchAppNeverInFront(t *testing.T) {
 	f := &fakeApp{t: t, pmPath: adb.Result{Out: installed},
 		tops: []string{topOf("com.android.permissioncontroller/.GrantPermissionsActivity")}}
 	began := time.Now()
-	r := launchApp(context.Background(), f.guest(), AppTarget{Package: "com.example.app", Activity: ".Main"})
+	r := Launch(context.Background(), f.guest(), AppTarget{Package: "com.example.app", Activity: ".Main"})
 	if r.OK || r.Code != errs.Timeout || !strings.Contains(r.Message, "permissioncontroller") || errs.ExitCode(r.Err()) != 6 {
 		t.Fatalf("%+v", r)
 	}
@@ -401,7 +400,7 @@ func TestLaunchAppNeverInFront(t *testing.T) {
 		t.Errorf("waited %v for a timeout of 200 ms", d)
 	}
 	f = &fakeApp{t: t, pmPath: adb.Result{Out: installed}, tops: []string{"garbage"}}
-	if r := launchApp(context.Background(), f.guest(), AppTarget{Package: "com.example.app", Activity: ".Main"}); r.Code != errs.Timeout ||
+	if r := Launch(context.Background(), f.guest(), AppTarget{Package: "com.example.app", Activity: ".Main"}); r.Code != errs.Timeout ||
 		!strings.Contains(r.Message, "读不出来") {
 		t.Fatalf("%+v", r)
 	}
@@ -414,7 +413,7 @@ func TestLaunchAppCanceled(t *testing.T) {
 		cancel()
 		return adb.Result{Out: topOf("com.example.app/.Main")} // the app is there, but the call was canceled meanwhile
 	}
-	r := launchApp(ctx, f.guest(), AppTarget{Package: "com.example.app", Activity: ".Main"})
+	r := Launch(ctx, f.guest(), AppTarget{Package: "com.example.app", Activity: ".Main"})
 	if r.OK || r.Code != errs.Canceled || errs.ExitCode(r.Err()) != 8 {
 		t.Fatalf("%+v", r)
 	}
@@ -431,7 +430,7 @@ func TestLaunchAppDeadlineCoversEveryProbe(t *testing.T) {
 			return adb.Result{Code: -1}
 		}
 		began := time.Now()
-		r := launchApp(context.Background(), f.guest(), AppTarget{Package: "com.example.app", Activity: ".Main"})
+		r := Launch(context.Background(), f.guest(), AppTarget{Package: "com.example.app", Activity: ".Main"})
 		if r.OK || r.Code != errs.Timeout || f.probes != 1 || time.Since(began) > 3*time.Second {
 			t.Fatalf("hanging probe: %+v, probes %d, took %v", r, f.probes, time.Since(began))
 		}
@@ -441,7 +440,7 @@ func TestLaunchAppDeadlineCoversEveryProbe(t *testing.T) {
 			time.Sleep(400 * time.Millisecond) // does not look at ctx: answers late, past the 200 ms deadline
 			return adb.Result{Out: topOf("com.example.app/.Main")}
 		}
-		if r := launchApp(context.Background(), f.guest(), AppTarget{Package: "com.example.app", Activity: ".Main"}); r.OK || r.Code != errs.Timeout {
+		if r := Launch(context.Background(), f.guest(), AppTarget{Package: "com.example.app", Activity: ".Main"}); r.OK || r.Code != errs.Timeout {
 			t.Fatalf("late success counted: %+v", r)
 		}
 
@@ -454,7 +453,7 @@ func TestLaunchAppDeadlineCoversEveryProbe(t *testing.T) {
 			}
 			return adb.Result{Out: topOf("com.example.app/.Main")}
 		}
-		if r := launchApp(context.Background(), f.guest(), AppTarget{Package: "com.example.app", Activity: ".Main"}); !r.OK || f.probes != 4 {
+		if r := Launch(context.Background(), f.guest(), AppTarget{Package: "com.example.app", Activity: ".Main"}); !r.OK || f.probes != 4 {
 			t.Fatalf("slow looks: %+v, probes %d", r, f.probes)
 		}
 	})
@@ -466,7 +465,7 @@ func TestLaunchAppActivityNameWithException(t *testing.T) {
 		f := &fakeApp{t: t, pmPath: adb.Result{Out: installed},
 			amStart: adb.Result{Out: "Starting: Intent { cmp=com.example.app/" + activity + " }\r\nWarning: Activity not started, its current task has been brought to the front\r\n"},
 			tops:    []string{topOf("com.example.app/" + activity)}}
-		if r := launchApp(context.Background(), f.guest(), AppTarget{Package: "com.example.app", Activity: activity}); !r.OK {
+		if r := Launch(context.Background(), f.guest(), AppTarget{Package: "com.example.app", Activity: activity}); !r.OK {
 			t.Errorf("%s: %+v", activity, r)
 		}
 	}
@@ -489,81 +488,10 @@ func TestLaunchAppActivityNameWithException(t *testing.T) {
 func TestLaunchAppCommandsOnlyCarryCheckedNames(t *testing.T) {
 	f := &fakeApp{t: t, pmPath: adb.Result{Out: installed}, resolve: adb.Result{Out: resolved},
 		tops: []string{topOf("com.hypergryph.arknights/com.u8.sdk.U8UnityContext")}}
-	launchApp(context.Background(), f.guest(), AppTarget{Package: "com.hypergryph.arknights"})
+	Launch(context.Background(), f.guest(), AppTarget{Package: "com.hypergryph.arknights"})
 	for _, c := range f.commands {
-		if c != foregroundTopScript && c != appProbeScript("com.hypergryph.arknights") && strings.ContainsAny(c, ";&|`$'\"<>(){}\\\n") {
+		if c != ForegroundTopScript && c != appProbeScript("com.hypergryph.arknights") && strings.ContainsAny(c, ";&|`$'\"<>(){}\\\n") {
 			t.Errorf("command with a shell character: %q", c)
 		}
-	}
-}
-
-func TestStartLaunchesAfterTheBoot(t *testing.T) {
-	oldBoot, oldGuest := startBootedStep, appGuestOf
-	defer func() { startBootedStep, appGuestOf = oldBoot, oldGuest }()
-	m := &Manager{Log: logx.Nop()}
-	var order []string
-	for _, launched := range []bool{true, false} { // booted by this call / running already
-		order = nil
-		startBootedStep = func(_ *Manager, _ context.Context, _ int, opt StartOptions) (*StartResult, error) {
-			if opt.prefetchPackage != "com.example.app" {
-				t.Errorf("launch prefetch got %q", opt.prefetchPackage)
-			}
-			order = append(order, "boot")
-			return &StartResult{Launched: launched, Warnings: []string{}}, nil
-		}
-		f := &fakeApp{t: t, pmPath: adb.Result{Out: installed}, tops: []string{topOf("com.example.app/.Main")}}
-		g := f.guest()
-		inner := g.shell
-		g.shell = func(ctx context.Context, c string, d time.Duration) adb.Result {
-			if len(order) == 1 {
-				order = append(order, "app")
-			}
-			return inner(ctx, c, d)
-		}
-		appGuestOf = func(*Manager, int) appGuest { return g }
-		res, err := m.Start(context.Background(), 3, StartOptions{Launch: &AppTarget{Package: "com.example.app", Activity: ".Main"}})
-		if err != nil || res.Launched != launched || res.App == nil || !res.App.OK || res.App.Component != "com.example.app/.Main" {
-			t.Fatalf("launched=%v: %+v, %v", launched, res, err)
-		}
-		if fmt.Sprint(order) != "[boot app]" {
-			t.Errorf("order %v", order)
-		}
-	}
-}
-
-// An app that is not there leaves the start a success.
-func TestStartLaunchFailureKeepsTheStart(t *testing.T) {
-	oldBoot, oldGuest := startBootedStep, appGuestOf
-	defer func() { startBootedStep, appGuestOf = oldBoot, oldGuest }()
-	startBootedStep = func(*Manager, context.Context, int, StartOptions) (*StartResult, error) {
-		return &StartResult{Launched: true}, nil
-	}
-	f := &fakeApp{t: t, pmPath: adb.Result{Code: 1}}
-	appGuestOf = func(*Manager, int) appGuest { return f.guest() }
-	res, err := (&Manager{Log: logx.Nop()}).Start(context.Background(), 3, StartOptions{Launch: &AppTarget{Package: "com.example.missing"}})
-	if err != nil || !res.Launched || res.App == nil || res.App.OK || res.App.Code != errs.AppNotInstalled {
-		t.Fatalf("%+v, %v", res, err)
-	}
-}
-
-// A bad name stops the call before anything is booted; a boot that fails has no app result.
-func TestStartLaunchChecksBeforeBooting(t *testing.T) {
-	oldBoot := startBootedStep
-	defer func() { startBootedStep = oldBoot }()
-	booted := 0
-	startBootedStep = func(*Manager, context.Context, int, StartOptions) (*StartResult, error) {
-		booted++
-		return nil, errs.New(errs.LaunchFailed, "qemu exited")
-	}
-	m := &Manager{Log: logx.Nop()}
-	if _, err := m.Start(context.Background(), 3, StartOptions{Launch: &AppTarget{Package: "com.x;reboot"}}); errs.CodeOf(err) != errs.InvalidArgument || booted != 0 {
-		t.Fatalf("bad name: %v, boots %d", err, booted)
-	}
-	if _, err := m.Start(context.Background(), 3, StartOptions{Launch: &AppTarget{Package: "com.example.app", Activity: ".A$B"}}); errs.CodeOf(err) != errs.InvalidArgument || booted != 0 {
-		t.Fatalf("bad activity: %v, boots %d", err, booted)
-	}
-	res, err := m.Start(context.Background(), 3, StartOptions{Launch: &AppTarget{Package: "com.example.app"}})
-	if errs.CodeOf(err) != errs.LaunchFailed || res != nil || booted != 1 {
-		t.Fatalf("failed boot: %+v, %v", res, err)
 	}
 }

@@ -1,4 +1,4 @@
-package emu
+package approot
 
 import (
 	"fmt"
@@ -12,24 +12,24 @@ import (
 )
 
 const (
-	managerPackage   = "me.weishu.kernelsu"
-	managerVersion   = "pm list packages --show-versioncode --user 0 " + managerPackage
-	managerList      = "pm list packages --user 0 " + managerPackage
-	managerHash      = `p=$(pm path --user 0 ` + managerPackage + `) && p=${p%%$'\n'*} && sha256sum "${p#package:}"`
-	managerUninstall = "pm uninstall " + managerPackage
-	clearAppGrants   = "su 0 rm -f /data/adb/ksu/.allowlist"
+	ManagerPackage   = "me.weishu.kernelsu"
+	ManagerVersion   = "pm list packages --show-versioncode --user 0 " + ManagerPackage
+	ManagerList      = "pm list packages --user 0 " + ManagerPackage
+	ManagerHash      = `p=$(pm path --user 0 ` + ManagerPackage + `) && p=${p%%$'\n'*} && sha256sum "${p#package:}"`
+	ManagerUninstall = "pm uninstall " + ManagerPackage
+	ClearAppGrants   = "su 0 rm -f /data/adb/ksu/.allowlist"
 )
 
 // Unlike pm path, an empty successful list means absent. Never treat a
 // transport error as proof that the manager has been removed.
-func managerPresent(g guestIO) (bool, error) {
-	r := g.shell(managerList, statusAdbTimeout)
+func managerPresent(g GuestIO) (bool, error) {
+	r := g.Shell(ManagerList, statusAdbTimeout)
 	if r.Code != 0 {
 		return false, fmt.Errorf("查询 KernelSU 管理应用失败：%s", tail(r.Out, 200))
 	}
 	for _, line := range outputLines(r.Out) {
 		line = strings.TrimSpace(line)
-		if line == "package:"+managerPackage {
+		if line == "package:"+ManagerPackage {
 			return true, nil
 		}
 		if line != "" && !strings.HasPrefix(line, "package:") {
@@ -41,13 +41,13 @@ func managerPresent(g guestIO) (bool, error) {
 
 // A different digest can mean an update installed by the user. Only a
 // successful, exact package/version match can suppress our normal install.
-func newerManagerInstalled(g guestIO) bool {
-	r := g.shell(managerVersion, statusAdbTimeout)
+func newerManagerInstalled(g GuestIO) bool {
+	r := g.Shell(ManagerVersion, statusAdbTimeout)
 	if r.Code != 0 {
 		return false
 	}
 	for _, line := range outputLines(r.Out) {
-		v, ok := strings.CutPrefix(strings.TrimSpace(line), "package:"+managerPackage+" versionCode:")
+		v, ok := strings.CutPrefix(strings.TrimSpace(line), "package:"+ManagerPackage+" versionCode:")
 		if ok {
 			code, err := strconv.ParseUint(v, 10, 64)
 			return err == nil && code > kernelsu.NextManagerVersionCode
@@ -56,29 +56,29 @@ func newerManagerInstalled(g guestIO) bool {
 	return false
 }
 
-func (m *Manager) installAppRoot(i int, g guestIO) error {
+func (s *Service) installAppRoot(i int, g GuestIO) error {
 	present, err := managerPresent(g)
 	if err != nil {
 		return err
 	}
 	profile := kernelsu.WindowsX64API37Profile
-	dir := profile.NextDir(m.Root.EngineEmulatorDir())
+	dir := profile.NextDir(s.Root.EngineEmulatorDir())
 	for _, f := range profile.Files {
 		if !f.IsManager {
 			continue
 		}
 		if present {
-			r := g.shell(managerHash, 0)
+			r := g.Shell(ManagerHash, 0)
 			fields := strings.Fields(r.Out)
 			if r.Code != 0 || len(fields) == 0 || !isSHA256Hex(fields[0]) {
 				return fmt.Errorf("查询 KernelSU 管理应用失败：%s", tail(r.Out, 200))
 			}
 			if fields[0] == f.SHA256 {
-				m.Log.Infof("实例 %d 已安装同一份 KernelSU 管理应用，跳过安装", i)
+				s.log().Infof("实例 %d 已安装同一份 KernelSU 管理应用，跳过安装", i)
 				return nil
 			}
 			if newerManagerInstalled(g) {
-				m.Log.Infof("实例 %d 已安装更新的 KernelSU 管理应用，保留当前版本", i)
+				s.log().Infof("实例 %d 已安装更新的 KernelSU 管理应用，保留当前版本", i)
 				return nil
 			}
 		}
@@ -89,13 +89,13 @@ func (m *Manager) installAppRoot(i int, g guestIO) error {
 		if err = installManagerAPK(g, data); err != nil {
 			return err
 		}
-		m.Log.Infof("实例 %d 已安装随包的 KernelSU 管理应用", i)
+		s.log().Infof("实例 %d 已安装随包的 KernelSU 管理应用", i)
 		return nil
 	}
 	return errs.New(errs.NotReady, "KernelSU 清单缺少管理应用")
 }
 
-func installManagerAPK(g guestIO, data []byte) error {
+func installManagerAPK(g GuestIO, data []byte) error {
 	// Push exactly the verified bytes, even if the package is being updated.
 	dir, err := os.MkdirTemp("", "modavd-manager-")
 	if err != nil {
@@ -107,32 +107,76 @@ func installManagerAPK(g guestIO, data []byte) error {
 		return err
 	}
 	remote := "/data/local/tmp/" + filepath.Base(dir) + ".apk"
-	defer g.shell("rm -f "+remote, 0)
-	if r := g.adb(nextInstallTimeout, "push", local, remote); r.Code != 0 {
+	defer g.Shell("rm -f "+remote, 0)
+	if r := g.ADB(nextInstallTimeout, "push", local, remote); r.Code != 0 {
 		return fmt.Errorf("推送 %s 失败：%s", "manager.apk", tail(r.Out, 200))
 	}
-	r := g.shell("pm install -r "+remote, nextInstallTimeout)
+	r := g.Shell("pm install -r "+remote, nextInstallTimeout)
 	if r.Code != 0 || installResultLine(r.Out) != "Success" {
 		return fmt.Errorf("安装 KernelSU 管理应用失败：%s", tail(r.Out, 200))
 	}
 	return nil
 }
 
-func (m *Manager) removeAppRoot(i int, g guestIO) error {
+func (s *Service) removeAppRoot(i int, g GuestIO) error {
 	present, err := managerPresent(g)
 	if err != nil {
 		return err
 	}
 	if present {
-		r := g.shell(managerUninstall, nextInstallTimeout)
+		r := g.Shell(ManagerUninstall, nextInstallTimeout)
 		if r.Code != 0 || installResultLine(r.Out) != "Success" {
 			return fmt.Errorf("卸载 KernelSU 管理应用失败：%s", tail(r.Out, 200))
 		}
-		m.Log.Infof("实例 %d 已卸载 KernelSU 管理应用", i)
+		s.log().Infof("实例 %d 已卸载 KernelSU 管理应用", i)
 	}
-	if r := g.shell(clearAppGrants, 0); r.Code != 0 {
+	if r := g.Shell(ClearAppGrants, 0); r.Code != 0 {
 		return fmt.Errorf("清除 KernelSU 授权记录失败：%s", tail(r.Out, 200))
 	}
-	m.Log.Infof("实例 %d 已清除 KernelSU 授权记录，将重启以撤销应用 root", i)
+	s.log().Infof("实例 %d 已清除 KernelSU 授权记录，将重启以撤销应用 root", i)
 	return nil
+}
+
+func outputLines(s string) []string {
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	s = strings.ReplaceAll(s, "\r", "\n")
+	s = strings.TrimSuffix(s, "\n")
+	if s == "" {
+		return nil
+	}
+	return strings.Split(s, "\n")
+}
+
+func tail(s string, n int) string {
+	s = strings.TrimSpace(s)
+	if len(s) <= n {
+		return s
+	}
+	cut := len(s) - n
+	for cut < len(s) && (s[cut]&0xC0) == 0x80 {
+		cut++
+	}
+	return s[cut:]
+}
+
+func isSHA256Hex(s string) bool {
+	if len(s) != 64 {
+		return false
+	}
+	for _, c := range s {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+func installResultLine(s string) string {
+	lines := strings.Split(s, "\n")
+	for k := len(lines) - 1; k >= 0; k-- {
+		if t := strings.TrimSpace(lines[k]); t != "" {
+			return t
+		}
+	}
+	return ""
 }
