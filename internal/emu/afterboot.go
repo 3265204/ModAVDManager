@@ -291,13 +291,15 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 	tune := func() {
 		// 1) host scheduling: priority, X3D pinning; what the host has left sizes the busy loops of 8b
 		if !running {
-			spare = hostsched.PlanAffinity(nil, hostsched.CPUCount(host.L3Groups()), m.otherQemus(p, cores), cores).Spare
+			spare = hostsched.PlanAffinity(nil, hostsched.CPUCount(host.L3Groups()), hostsched.OtherProcesses(m.Root, p, cores, isQemuName, cmdlineMatches), cores).Spare
 			return
 		}
-		note, plan := m.tuneHostScheduling(p, cores, settings)
+		note, plan := hostsched.Apply(p, cores, settings, func() []hostsched.OtherQemu {
+			return hostsched.OtherProcesses(m.Root, p, cores, isQemuName, cmdlineMatches)
+		})
 		spare = plan.Spare
 		if root.CurrentPlatform().Windows() {
-			if actual := hostSchedulingReadback(p); actual != "" {
+			if actual := hostsched.Readback(p); actual != "" {
 				note += "；" + actual
 			}
 		}

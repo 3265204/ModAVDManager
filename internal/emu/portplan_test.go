@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"modavd/internal/emu/hostsched"
 	"modavd/internal/emu/provision"
 	"net"
 	"os"
@@ -788,7 +789,7 @@ func TestQemuMatchedByPortPlan(t *testing.T) {
 		t.Errorf("otherRootInstance(6) = pid %d: our own qemu taken for another root's", p.PID)
 	}
 	counted := 0
-	for _, q := range m.otherQemus(win.Process{}, 2) {
+	for _, q := range hostsched.OtherProcesses(m.Root, win.Process{}, 2, isQemuName, cmdlineMatches) {
 		if q.Cores == avd.DefaultCPU {
 			counted++
 		}

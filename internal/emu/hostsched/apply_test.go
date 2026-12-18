@@ -1,4 +1,4 @@
-package emu
+package hostsched
 
 import (
 	"testing"
@@ -9,7 +9,6 @@ import (
 
 // qemuCores without an instance of this root: "-cores N" on the command line, else the default.
 func TestQemuCoresCommandLine(t *testing.T) {
-	m := &Manager{}
 	for _, c := range []struct {
 		cmdline []string
 		want    int
@@ -20,7 +19,7 @@ func TestQemuCoresCommandLine(t *testing.T) {
 		{[]string{"qemu.exe", "-cores", "0"}, 6},
 		{[]string{"qemu.exe", "-cores"}, 6},
 	} {
-		if got := m.qemuCores(host.Process{}, c.cmdline, nil, root.PortPlan{}, 6); got != c.want {
+		if got := qemuCores(nil, host.Process{}, c.cmdline, nil, root.PortPlan{}, 6, nil); got != c.want {
 			t.Errorf("%v: %d, want %d", c.cmdline, got, c.want)
 		}
 	}
