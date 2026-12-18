@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"modavd/internal/emu/guesttune"
-	"modavd/internal/emu/runtimeproc"
 
 	"modavd/internal/emu/bootsetup"
 	"modavd/internal/emu/contract"
@@ -287,33 +286,8 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 	// 5 s of every boot (12-11, ModAVD/ModAVD#521). On an initialized instance they run in parallel lanes, a lane
 	// keeping the order its steps need; the first boot of a new instance keeps the serial order of tail (its setup
 	// installs, removes and restarts things the other steps would race with).
-	tune := func() {
-		// 1) host scheduling: priority, X3D pinning; what the host has left sizes the busy loops of 8b
-		if !running {
-			spare = hostsched.PlanAffinity(nil, hostsched.CPUCount(host.L3Groups()), hostsched.OtherProcesses(m.Root, p, cores, runtimeproc.IsQemu, runtimeproc.CommandNamesInstance), cores).Spare
-			return
-		}
-		note, plan := hostsched.Apply(p, cores, settings, func() []hostsched.OtherQemu {
-			return hostsched.OtherProcesses(m.Root, p, cores, runtimeproc.IsQemu, runtimeproc.CommandNamesInstance)
-		})
-		spare = plan.Spare
-		if root.CurrentPlatform().Windows() {
-			if actual := hostsched.Readback(p); actual != "" {
-				note += "；" + actual
-			}
-		}
-		// also into the emulator log: the CLI's logger ends with the command, the emulator log stays for a later
-		// problem package
-		tuning := fmt.Sprintf("实例 %d 宿主调度: %s", i, note)
-		m.Log.Infof("%s", tuning)
-		emudiag.AppendEmulatorLog(logPath, tuning)
-		if root.CurrentPlatform().Windows() {
-			// hybrid cores or not (ModAVD/ModAVD#290): whether the line above matters on this host
-			coresText := fmt.Sprintf("实例 %d 宿主处理器核: %s", i, host.CoreClassesText(host.CoreClasses()))
-			m.Log.Infof("%s", coresText)
-			emudiag.AppendEmulatorLog(logPath, coresText)
-		}
-	}
+	hostTuning := hostsched.BootSession{Root: m.Root, Index: i, LogPath: logPath, Log: m.Log}
+	tune := func() { spare = hostTuning.Tune(p, running, cores, settings) }
 	shot := func() {
 		if !root.CurrentPlatform().Windows() {
 			return
