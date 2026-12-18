@@ -1,4 +1,5 @@
-package emu
+// Package windowctl implements instance boss keys and multi-window tiling arrangement.
+package windowctl
 
 import (
 	"context"
@@ -9,6 +10,7 @@ import (
 	"modavd/internal/errs"
 	"modavd/internal/host"
 	"modavd/internal/jsonord"
+	"modavd/internal/logx"
 	"modavd/internal/root"
 )
 
@@ -17,28 +19,45 @@ import (
 // the windows are shown and hidden by SetWindowVisible, like `modavd window`, so it does not matter who hid a window
 // last. Windows only, like the window operations.
 
-// bossKeyOf is instance i's boss key ("" = none, and on other platforms).
-func (m *Manager) bossKeyOf(i int) string {
+// Service manages boss keys and window arrangement on one ModAVD root.
+type Service struct {
+	Root             *root.Root
+	Log              *logx.Logger
+	Qemus            func(indexes []int) (map[int]host.Process, error)
+	WindowTargetOf   func(i int, p host.Process) (pid uint32, windowed, known bool)
+	WindowsShownOf   func(i int, pid uint32) (bool, int, error)
+	SetWindowVisible func(ctx context.Context, i int, visible bool) error
+}
+
+func (s *Service) log() *logx.Logger {
+	if s != nil && s.Log != nil {
+		return s.Log
+	}
+	return logx.Nop()
+}
+
+// BossKeyOf is instance i's boss key ("" = none, and on other platforms).
+func (s *Service) BossKeyOf(i int) string {
 	if !root.CurrentPlatform().Windows() {
 		return ""
 	}
-	key, err := bosskey.Of(m.Root.InstanceMeta(i), i)
+	key, err := bosskey.Of(s.Root.InstanceMeta(i), i)
 	if err != nil {
-		m.Log.Debugf("%v", err)
+		s.log().Debugf("%v", err)
 	}
 	return key
 }
 
-// setBossKey stores key (already Normalize'd; "" = none) as instances.<i>.bossKey, under the instance's config lock so
+// SetBossKey stores key (already Normalize'd; "" = none) as instances.<i>.bossKey, under the instance's config lock so
 // a delete cannot write the instance back. AUTO-MAS keeps keys it does not know when it writes mas-avd.json, and a
 // delete takes the key with the rest of instances.<i>.
-func (m *Manager) setBossKey(i int, key string) error {
-	l, err := m.Root.LockInstanceConfig(i)
+func (s *Service) SetBossKey(i int, key string) error {
+	l, err := s.Root.LockInstanceConfig(i)
 	if err != nil {
 		return err
 	}
 	defer l.Unlock()
-	return m.Root.EditInstanceMeta(i, func(meta *jsonord.Obj) error {
+	return s.Root.EditInstanceMeta(i, func(meta *jsonord.Obj) error {
 		meta.Set(bosskey.MetaKey, jsonord.NewString(key))
 		return nil
 	})
@@ -53,22 +72,16 @@ type BossKeyTarget struct {
 	PID      uint32 // its qemu while running
 }
 
-// windowTargetOf is (*Manager).windowTargetOf; a test replaces it.
-var windowTargetOf = (*Manager).windowTargetOf
-
-// emulatorWindowsShown is host.EmulatorWindowsShown; a test replaces it.
-var emulatorWindowsShown = host.EmulatorWindowsShown
-
 // BossKeyTargets lists the instances with their boss keys and whether they run with a window: no adb, only the
 // instance files and a process scan, so the manager can ask every few seconds.
-func (m *Manager) BossKeyTargets(ctx context.Context) ([]BossKeyTarget, error) {
+func (s *Service) BossKeyTargets(ctx context.Context) ([]BossKeyTarget, error) {
 	if err := requireWindows(); err != nil {
 		return nil, err
 	}
 	if err := ctxErr(ctx); err != nil {
 		return nil, err
 	}
-	insts, err := avd.List(m.Root)
+	insts, err := avd.List(s.Root)
 	if err != nil {
 		return nil, err
 	}
@@ -76,15 +89,15 @@ func (m *Manager) BossKeyTargets(ctx context.Context) ([]BossKeyTarget, error) {
 	for k, in := range insts {
 		indexes[k] = in.Index
 	}
-	procs, err := m.qemus(indexes)
+	procs, err := s.Qemus(indexes)
 	if err != nil {
 		return nil, err
 	}
 	out := make([]BossKeyTarget, 0, len(insts))
 	for _, in := range insts {
-		t := BossKeyTarget{Index: in.Index, BossKey: m.bossKeyOf(in.Index)}
+		t := BossKeyTarget{Index: in.Index, BossKey: s.BossKeyOf(in.Index)}
 		if p, ok := procs[in.Index]; ok {
-			t.PID, t.Windowed, _ = windowTargetOf(m, in.Index, p)
+			t.PID, t.Windowed, _ = s.WindowTargetOf(in.Index, p)
 		}
 		out = append(out, t)
 	}
@@ -104,8 +117,8 @@ type BossKeyToggle struct {
 // when one of them shows a window, else all are shown. Whether a window shows is asked of the window itself
 // (IsWindowVisible), so a window hidden by AUTO-MAS or `modavd window` comes back too. Nothing to do (no such
 // instance) is not an error.
-func (m *Manager) ToggleBossKey(ctx context.Context, key string) (*BossKeyToggle, error) {
-	targets, err := m.BossKeyTargets(ctx)
+func (s *Service) ToggleBossKey(ctx context.Context, key string) (*BossKeyToggle, error) {
+	targets, err := s.BossKeyTargets(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -122,18 +135,18 @@ func (m *Manager) ToggleBossKey(ctx context.Context, key string) (*BossKeyToggle
 	}
 	anyShown := false
 	for k, pid := range pids {
-		shown, _, err := m.windowsShownOf(res.Instances[k], pid)
+		shown, _, err := s.WindowsShownOf(res.Instances[k], pid)
 		if err != nil {
 			if errs.CodeOf(err) == errs.Unsupported {
 				return nil, err
 			}
-			m.Log.Warnf("看不了窗口是否显示: %v", err)
+			s.log().Warnf("看不了窗口是否显示: %v", err)
 			continue
 		}
 		anyShown = anyShown || shown
 	}
 	res.Visible = !anyShown
-	if err := m.setWindowsVisible(ctx, res.Instances, res.Visible); err != nil {
+	if err := s.setWindowsVisible(ctx, res.Instances, res.Visible); err != nil {
 		return nil, err
 	}
 	return res, nil
@@ -142,8 +155,8 @@ func (m *Manager) ToggleBossKey(ctx context.Context, key string) (*BossKeyToggle
 // ShowHiddenWindows shows the windows of every windowed running instance that has one hidden (the tray icon, and
 // the manager's exit: hidden windows would otherwise have nothing left to bring them back). Returns the instances
 // it showed.
-func (m *Manager) ShowHiddenWindows(ctx context.Context) ([]int, error) {
-	targets, err := m.BossKeyTargets(ctx)
+func (s *Service) ShowHiddenWindows(ctx context.Context) ([]int, error) {
+	targets, err := s.BossKeyTargets(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -152,26 +165,40 @@ func (m *Manager) ShowHiddenWindows(ctx context.Context) ([]int, error) {
 		if !t.Windowed {
 			continue
 		}
-		if shown, n, err := m.windowsShownOf(t.Index, t.PID); err == nil && n > 0 && !shown {
+		if shown, n, err := s.WindowsShownOf(t.Index, t.PID); err == nil && n > 0 && !shown {
 			hidden = append(hidden, t.Index)
 		} else if err != nil && errs.CodeOf(err) == errs.Unsupported {
 			return nil, err
 		}
 	}
-	if err := m.setWindowsVisible(ctx, hidden, true); err != nil {
+	if err := s.setWindowsVisible(ctx, hidden, true); err != nil {
 		return nil, err
 	}
 	return hidden, nil
 }
 
-func (m *Manager) setWindowsVisible(ctx context.Context, indexes []int, visible bool) error {
+func (s *Service) setWindowsVisible(ctx context.Context, indexes []int, visible bool) error {
 	for _, i := range slices.Sorted(slices.Values(indexes)) {
-		if _, err := m.SetWindowVisible(ctx, i, visible); err != nil {
+		if err := s.SetWindowVisible(ctx, i, visible); err != nil {
 			if errs.CodeOf(err) == errs.Unsupported {
 				return err
 			}
-			m.Log.Warnf("ModAVD 实例 %d 的窗口没切换成: %v", i, err)
+			s.log().Warnf("ModAVD 实例 %d 的窗口没切换成: %v", i, err)
 		}
+	}
+	return nil
+}
+
+func requireWindows() error {
+	if root.CurrentPlatform().Windows() {
+		return nil
+	}
+	return errs.New(errs.Unsupported, "当前平台暂不支持此操作")
+}
+
+func ctxErr(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return errs.Wrap(errs.Canceled, err, "已取消")
 	}
 	return nil
 }

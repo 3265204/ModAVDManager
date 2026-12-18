@@ -12,6 +12,12 @@ import (
 	"modavd/internal/host"
 )
 
+// windowTargetOf is (*Manager).windowTargetOf; a test replaces it.
+var windowTargetOf = (*Manager).windowTargetOf
+
+// emulatorWindowsShown is host.EmulatorWindowsShown; a test replaces it.
+var emulatorWindowsShown = host.EmulatorWindowsShown
+
 // qemuWindowed: qemu p runs with the emulator window. known=false when that cannot be told (its command line is
 // unreadable).
 func qemuWindowed(p host.Process) (windowed, known bool) {

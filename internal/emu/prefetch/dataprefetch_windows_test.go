@@ -1,4 +1,4 @@
-package emu
+package prefetch
 
 import (
 	"context"
@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"modavd/internal/avd"
+	"modavd/internal/engine"
 	"modavd/internal/host"
 	"modavd/internal/instsettings"
 	"modavd/internal/logx"
@@ -90,7 +91,7 @@ func (c *prefetchLogs) all() []string {
 	return append([]string{}, c.msgs...)
 }
 
-func prefetchManager(t *testing.T, availMB uint64, err error) (*Manager, *prefetchLogs, *avd.Instance) {
+func prefetchManager(t *testing.T, availMB uint64, err error) (*Service, *prefetchLogs, *avd.Instance) {
 	t.Helper()
 	saved := systemMemory
 	systemMemory = func() (host.SystemMemory, error) {
@@ -99,7 +100,7 @@ func prefetchManager(t *testing.T, availMB uint64, err error) (*Manager, *prefet
 	t.Cleanup(func() { systemMemory = saved })
 	logs := &prefetchLogs{}
 	dir := t.TempDir()
-	return &Manager{Log: logx.New(logs.sink())}, logs, &avd.Instance{Index: 4, Name: "mas_4", Dir: dir}
+	return &Service{Log: logx.New(logs.sink())}, logs, &avd.Instance{Index: 4, Name: "mas_4", Dir: dir}
 }
 
 func waitLog(t *testing.T, logs *prefetchLogs, sub string) string {
@@ -119,10 +120,10 @@ func waitLog(t *testing.T, logs *prefetchLogs, sub string) string {
 
 func TestStartDataPrefetchReadsAndLogs(t *testing.T) {
 	m, logs, inst := prefetchManager(t, 8192, nil)
-	if err := os.WriteFile(filepath.Join(inst.Dir, userdataOverlay), make([]byte, 3<<20), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(inst.Dir, "userdata-qemu.img.qcow2"), make([]byte, 3<<20), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	cancel := m.startDataPrefetch(context.Background(), inst, instsettings.Defaults())
+	cancel := m.StartDataPrefetch(context.Background(), inst, instsettings.Defaults())
 	defer cancel()
 	line := waitLog(t, logs, "数据盘预读: 读了")
 	if !strings.Contains(line, "读了 3 MB") {
@@ -135,12 +136,12 @@ func TestStartDataPrefetchReadsAndLogs(t *testing.T) {
 func TestStartDataPrefetchSkips(t *testing.T) {
 	// the switch off: not read, one line naming where it came from
 	m, logs, inst := prefetchManager(t, 8192, nil)
-	if err := os.WriteFile(filepath.Join(inst.Dir, userdataOverlay), make([]byte, 1<<20), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(inst.Dir, "userdata-qemu.img.qcow2"), make([]byte, 1<<20), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	s := instsettings.Defaults()
 	s.DataPrefetch = false
-	m.startDataPrefetch(context.Background(), inst, s)()
+	m.StartDataPrefetch(context.Background(), inst, s)()
 	waitLog(t, logs, "数据盘预读: 已按")
 	time.Sleep(50 * time.Millisecond)
 	if msgs := logs.all(); len(msgs) != 1 {
@@ -149,21 +150,21 @@ func TestStartDataPrefetchSkips(t *testing.T) {
 
 	// low memory: skipped with its reason
 	m, logs, inst = prefetchManager(t, 3000, nil)
-	os.WriteFile(filepath.Join(inst.Dir, userdataOverlay), make([]byte, 1<<20), 0o644)
-	m.startDataPrefetch(context.Background(), inst, instsettings.Defaults())()
+	os.WriteFile(filepath.Join(inst.Dir, "userdata-qemu.img.qcow2"), make([]byte, 1<<20), 0o644)
+	m.StartDataPrefetch(context.Background(), inst, instsettings.Defaults())()
 	if l := waitLog(t, logs, "数据盘预读: 跳过"); !strings.Contains(l, "3000 MB") {
 		t.Errorf("low memory: %q", l)
 	}
 
 	// memory unreadable: skipped
 	m, logs, inst = prefetchManager(t, 8192, errors.New("boom"))
-	os.WriteFile(filepath.Join(inst.Dir, userdataOverlay), make([]byte, 1<<20), 0o644)
-	m.startDataPrefetch(context.Background(), inst, instsettings.Defaults())()
+	os.WriteFile(filepath.Join(inst.Dir, "userdata-qemu.img.qcow2"), make([]byte, 1<<20), 0o644)
+	m.StartDataPrefetch(context.Background(), inst, instsettings.Defaults())()
 	waitLog(t, logs, "读不到电脑的可用内存")
 
 	// no data disk file: silent
 	m, logs, inst = prefetchManager(t, 8192, nil)
-	m.startDataPrefetch(context.Background(), inst, instsettings.Defaults())()
+	m.StartDataPrefetch(context.Background(), inst, instsettings.Defaults())()
 	time.Sleep(50 * time.Millisecond)
 	if msgs := logs.all(); len(msgs) != 0 {
 		t.Errorf("no file: %q", msgs)
@@ -173,15 +174,28 @@ func TestStartDataPrefetchSkips(t *testing.T) {
 // The context of the start ends it: the file is closed, so it can be deleted at once.
 func TestStartDataPrefetchEndsWithContext(t *testing.T) {
 	m, logs, inst := prefetchManager(t, 8192, nil)
-	file := filepath.Join(inst.Dir, userdataOverlay)
+	file := filepath.Join(inst.Dir, "userdata-qemu.img.qcow2")
 	if err := os.WriteFile(file, make([]byte, 8<<20), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	m.startDataPrefetch(ctx, inst, instsettings.Defaults())
+	m.StartDataPrefetch(ctx, inst, instsettings.Defaults())
 	waitLog(t, logs, "数据盘预读: 开机结束或被取消")
 	if err := os.Remove(file); err != nil {
 		t.Errorf("file still held: %v", err)
 	}
+}
+
+func TestNextDataPrefetchReadsOverlay(t *testing.T) {
+	m, logs, inst := prefetchManager(t, 8192, nil)
+	inst.Engine = engine.Next
+	for i, name := range []string{"userdata.img", "userdata-qemu.img.qcow2", "encryptionkey.img.qcow2", "userdata.img.qcow2"} {
+		if err := os.WriteFile(filepath.Join(inst.Dir, name), []byte(strings.Repeat("x", (i+1)<<20)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cancel := m.StartDataPrefetch(context.Background(), inst, instsettings.Defaults())
+	defer cancel()
+	waitLog(t, logs, "实例 4 数据盘预读: 读了 4 MB")
 }

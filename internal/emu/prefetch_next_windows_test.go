@@ -1,29 +1,74 @@
 package emu
 
 import (
+	"bytes"
 	"context"
 	"debug/elf"
+	"encoding/binary"
 	"fmt"
 	"io"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
-	"modavd/internal/engine"
 	"modavd/internal/instsettings"
 	"modavd/internal/logx"
 )
 
-func TestNextDataPrefetchReadsOverlay(t *testing.T) {
-	m, logs, inst := prefetchManager(t, 8192, nil)
-	inst.Engine = engine.Next
-	for i, name := range []string{"userdata.img", userdataOverlay, "encryptionkey.img.qcow2", "userdata.img.qcow2"} {
-		writeTestFile(t, filepath.Join(inst.Dir, name), strings.Repeat("x", (i+1)<<20))
+type prefetchLogs struct {
+	mu   sync.Mutex
+	msgs []string
+}
+
+func (c *prefetchLogs) sink() logx.Sink {
+	return func(_ logx.Level, msg string) {
+		c.mu.Lock()
+		c.msgs = append(c.msgs, msg)
+		c.mu.Unlock()
 	}
-	cancel := m.startDataPrefetch(context.Background(), inst, instsettings.Defaults())
-	defer cancel()
-	waitLog(t, logs, "实例 4 数据盘预读: 读了 4 MB")
+}
+
+func (c *prefetchLogs) all() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]string{}, c.msgs...)
+}
+
+func waitLog(t *testing.T, logs *prefetchLogs, sub string) string {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		for _, m := range logs.all() {
+			if strings.Contains(m, sub) {
+				return m
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("no log line with %q in %q", sub, logs.all())
+	return ""
+}
+
+func elfHeader(class elf.Class, machine elf.Machine, typ elf.Type) []byte {
+	var b bytes.Buffer
+	b.Write([]byte{0x7f, 'E', 'L', 'F', byte(class), byte(elf.ELFDATA2LSB), byte(elf.EV_CURRENT), 0})
+	b.Write(make([]byte, 8))
+	le := binary.LittleEndian
+	binary.Write(&b, le, uint16(typ))
+	binary.Write(&b, le, uint16(machine))
+	binary.Write(&b, le, uint32(elf.EV_CURRENT))
+	if class == elf.ELFCLASS32 {
+		binary.Write(&b, le, [3]uint32{})
+		binary.Write(&b, le, uint32(0))
+		binary.Write(&b, le, [6]uint16{52})
+		return b.Bytes()
+	}
+	binary.Write(&b, le, [3]uint64{}) // entry, phoff, shoff
+	binary.Write(&b, le, uint32(0))   // flags
+	binary.Write(&b, le, [6]uint16{64})
+	return b.Bytes()
 }
 
 func TestNextLaunchPrefetchAfterBoot(t *testing.T) {

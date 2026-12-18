@@ -1,4 +1,5 @@
-package emu
+// Package prefetch handles host data-disk sequential prefetch and guest launch-prefetch daemon setup.
+package prefetch
 
 import (
 	"bytes"
@@ -13,10 +14,13 @@ import (
 	"strings"
 	"time"
 
+	"modavd/internal/adb"
 	"modavd/internal/avd"
 	"modavd/internal/engine"
 	"modavd/internal/guest"
+	"modavd/internal/host"
 	"modavd/internal/instsettings"
+	"modavd/internal/logx"
 	"modavd/internal/root"
 )
 
@@ -41,9 +45,45 @@ const launchPrefetchTimeout = 20 * time.Second
 // guestPrefetchTool is where the tool goes in the guest (the script's default BIN).
 var guestPrefetchTool = guest.Remote(guest.PrefetchTool)
 
+// systemMemory queries host physical memory; tests replace it.
+var systemMemory = host.GetSystemMemory
+
+// Service coordinates host data prefetch and guest launch prefetch for one root.
+type Service struct {
+	Log              *logx.Logger
+	SkipDiskStep     func(inst *avd.Instance, op func(engine.DiskOps) bool, what string) bool
+	BridgePayloadDir func() string
+	PushGuestScript  func(ctx context.Context, i int, name string) (string, bool)
+	Push             func(ctx context.Context, i int, local, remote string) bool
+	Shell            func(ctx context.Context, i int, command string, timeout time.Duration) adb.Result
+	SystemMemory     func() (host.SystemMemory, error)
+}
+
+func (s *Service) log() *logx.Logger {
+	if s != nil && s.Log != nil {
+		return s.Log
+	}
+	return logx.Nop()
+}
+
+func (s *Service) skipDiskStep(inst *avd.Instance, op func(engine.DiskOps) bool, what string) bool {
+	if s.SkipDiskStep != nil {
+		return s.SkipDiskStep(inst, op, what)
+	}
+	spec, ok := engine.For(inst.Engine)
+	return !ok || !op(spec.Disk)
+}
+
+func (s *Service) sysMemory() (host.SystemMemory, error) {
+	if s.SystemMemory != nil {
+		return s.SystemMemory()
+	}
+	return systemMemory()
+}
+
 // prefetchToolPath is the tool in the SDK the instance runs on.
-func (m *Manager) prefetchToolPath() string {
-	return filepath.Join(m.bridgePayloadDir(), guest.PrefetchTool)
+func (s *Service) prefetchToolPath() string {
+	return filepath.Join(s.BridgePayloadDir(), guest.PrefetchTool)
 }
 
 // prefetchDaemonCommand takes only a package, never the activity. Check again at the guest shell boundary.
@@ -55,47 +95,47 @@ func prefetchDaemonCommand(remote, pkg string) string {
 	return cmd
 }
 
-// setupLaunchPrefetch pushes the tool when the guest's copy differs from the package's, then starts the daemon (once
+// SetupLaunchPrefetch pushes the tool when the guest's copy differs from the package's, then starts the daemon (once
 // per boot it replays; an adopted instance keeps its watcher). settings: off by launch_prefetch.
-func (m *Manager) setupLaunchPrefetch(ctx context.Context, inst *avd.Instance, settings instsettings.Settings, pkg string) {
-	if m.skipDiskStep(inst, func(d engine.DiskOps) bool { return d.Prefetch }, "启动预读") {
+func (s *Service) SetupLaunchPrefetch(ctx context.Context, inst *avd.Instance, settings instsettings.Settings, pkg string) {
+	if s.skipDiskStep(inst, func(d engine.DiskOps) bool { return d.Prefetch }, "启动预读") {
 		return
 	}
 	if !root.CurrentPlatform().Windows() || !bridgeGuestSupported(inst.Config) {
 		return
 	}
 	i := inst.Index
-	remote, ok := m.pushGuestScript(ctx, i, guest.LaunchPrefetch)
+	remote, ok := s.PushGuestScript(ctx, i, guest.LaunchPrefetch)
 	if !ok {
 		return
 	}
 	if !settings.LaunchPrefetch {
-		m.shell(ctx, i, "su 0 sh "+remote+" off", launchPrefetchTimeout)
-		m.Log.Infof("实例 %d 启动预读: 已按 %s 关闭", i, settings.Origin(instsettings.KeyLaunchPrefetch))
+		s.Shell(ctx, i, "su 0 sh "+remote+" off", launchPrefetchTimeout)
+		s.log().Infof("实例 %d 启动预读: 已按 %s 关闭", i, settings.Origin(instsettings.KeyLaunchPrefetch))
 		return
 	}
-	local := m.prefetchToolPath()
+	local := s.prefetchToolPath()
 	b, err := os.ReadFile(local)
 	if errors.Is(err, os.ErrNotExist) {
-		m.Log.Infof("实例 %d 启动预读: 这个包里没有客体程序 %s，跳过", i, local)
+		s.log().Infof("实例 %d 启动预读: 这个包里没有客体程序 %s，跳过", i, local)
 		return
 	}
 	if err == nil {
 		err = prefetchToolCheck(b)
 	}
 	if err != nil {
-		m.Log.Warnf("实例 %d 启动预读: 包里的客体程序不能用（%v），跳过", i, err)
+		s.log().Warnf("实例 %d 启动预读: 包里的客体程序不能用（%v），跳过", i, err)
 		return
 	}
-	if !m.ensurePrefetchTool(ctx, i, local, b) {
+	if !s.ensurePrefetchTool(ctx, i, local, b) {
 		return
 	}
-	started := m.shell(ctx, i, prefetchDaemonCommand(remote, pkg), launchPrefetchTimeout).Out
-	status := m.shell(ctx, i, "su 0 sh "+remote+" status", 0).Out
+	started := s.Shell(ctx, i, prefetchDaemonCommand(remote, pkg), launchPrefetchTimeout).Out
+	status := s.Shell(ctx, i, "su 0 sh "+remote+" status", 0).Out
 	if warn, msg := launchPrefetchReport(i, started, status); warn {
-		m.Log.Warnf("%s", msg)
+		s.log().Warnf("%s", msg)
 	} else {
-		m.Log.Infof("%s", msg)
+		s.log().Infof("%s", msg)
 	}
 }
 
@@ -117,17 +157,17 @@ func prefetchToolCheck(b []byte) error {
 
 // ensurePrefetchTool makes the guest's tool the package's (b, read from local): pushed beside it and moved over it
 // when the hashes differ. A replay running the old one goes on with it.
-func (m *Manager) ensurePrefetchTool(ctx context.Context, i int, local string, b []byte) bool {
-	s := sha256.Sum256(b)
-	sum := hex.EncodeToString(s[:])
-	if sumOf(m.shell(ctx, i, "sha256sum "+guestPrefetchTool+" 2>/dev/null", 0).Out) == sum {
+func (s *Service) ensurePrefetchTool(ctx context.Context, i int, local string, b []byte) bool {
+	sumBytes := sha256.Sum256(b)
+	sum := hex.EncodeToString(sumBytes[:])
+	if sumOf(s.Shell(ctx, i, "sha256sum "+guestPrefetchTool+" 2>/dev/null", 0).Out) == sum {
 		return true
 	}
-	if !m.push(ctx, i, local, guestPrefetchTool+".new") {
+	if !s.Push(ctx, i, local, guestPrefetchTool+".new") {
 		return false
 	}
-	if r := m.shell(ctx, i, "chmod 755 "+guestPrefetchTool+".new && mv -f "+guestPrefetchTool+".new "+guestPrefetchTool, 0); r.Code != 0 {
-		m.Log.Warnf("实例 %d 启动预读: 换不了客体程序: %s", i, orText(tail(r.Out, 200), fmt.Sprintf("退出码 %d", r.Code)))
+	if r := s.Shell(ctx, i, "chmod 755 "+guestPrefetchTool+".new && mv -f "+guestPrefetchTool+".new "+guestPrefetchTool, 0); r.Code != 0 {
+		s.log().Warnf("实例 %d 启动预读: 换不了客体程序: %s", i, orText(tail(r.Out, 200), fmt.Sprintf("退出码 %d", r.Code)))
 		return false
 	}
 	return true
@@ -190,4 +230,86 @@ func prefetchManifestState(state string) string {
 		return state
 	}
 	return fmt.Sprintf("%d MB，%d 小时前录的", mb, hours)
+}
+
+func bridgeGuestSupported(cfg *avd.Ini) bool {
+	for _, key := range []string{"abi.type", "hw.cpu.arch"} {
+		switch strings.ToLower(cfg.Value(key)) {
+		case "arm64", "arm64-v8a", "aarch64":
+			return false
+		}
+	}
+	return true
+}
+
+func sumOf(out string) string {
+	f := strings.Fields(out)
+	if len(f) == 0 || len(f[0]) != 64 || strings.Trim(f[0], "0123456789abcdef") != "" {
+		return ""
+	}
+	return f[0]
+}
+
+func outputLines(s string) []string {
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	s = strings.ReplaceAll(s, "\r", "\n")
+	s = strings.TrimSuffix(s, "\n")
+	if s == "" {
+		return nil
+	}
+	return strings.Split(s, "\n")
+}
+
+func parseStatusLines(out string) map[string]string {
+	lines := map[string]string{}
+	for _, line := range outputLines(out) {
+		key, value, _ := strings.Cut(line, ":")
+		lines[key] = strings.TrimSpace(value)
+	}
+	return lines
+}
+
+func tail(s string, n int) string {
+	s = strings.TrimSpace(s)
+	if len(s) <= n {
+		return s
+	}
+	cut := len(s) - n
+	for cut < len(s) && (s[cut]&0xC0) == 0x80 {
+		cut++
+	}
+	return s[cut:]
+}
+
+func orText(s, def string) string {
+	if s == "" {
+		return def
+	}
+	return s
+}
+
+func validAppPackage(s string) bool {
+	if s == "" || len(s) > 256 {
+		return false
+	}
+	segs := strings.Split(s, ".")
+	if len(segs) < 2 {
+		return false
+	}
+	for _, seg := range segs {
+		if seg == "" {
+			return false
+		}
+		for k, r := range seg {
+			letter := r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z'
+			digit := r >= '0' && r <= '9'
+			if k == 0 && !letter {
+				return false
+			}
+			if k > 0 && !letter && !digit && r != '_' {
+				return false
+			}
+		}
+	}
+	return true
 }

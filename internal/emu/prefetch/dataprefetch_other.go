@@ -1,6 +1,6 @@
 //go:build !windows
 
-package emu
+package prefetch
 
 import "os"
 

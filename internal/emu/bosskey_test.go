@@ -191,8 +191,13 @@ func TestToggleBossKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []BossKeyTarget{{0, shared, false, 0}, {1, shared, true, 1001}, {2, shared, true, 1002}, {3, shared, false, 1003},
-		{4, "Ctrl+Alt+Shift+4", true, 1004}}
+	want := []BossKeyTarget{
+		{Index: 0, BossKey: shared, Windowed: false, PID: 0},
+		{Index: 1, BossKey: shared, Windowed: true, PID: 1001},
+		{Index: 2, BossKey: shared, Windowed: true, PID: 1002},
+		{Index: 3, BossKey: shared, Windowed: false, PID: 1003},
+		{Index: 4, BossKey: "Ctrl+Alt+Shift+4", Windowed: true, PID: 1004},
+	}
 	if !slices.Equal(targets, want) {
 		t.Fatalf("targets %+v", targets)
 	}

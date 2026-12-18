@@ -1,6 +1,6 @@
 //go:build windows
 
-package emu
+package windowctl
 
 import (
 	"context"
@@ -10,8 +10,8 @@ import (
 	"modavd/internal/win"
 )
 
-func (m *Manager) ArrangeWindows(ctx context.Context) (int, error) {
-	targets, err := m.BossKeyTargets(ctx)
+func (s *Service) ArrangeWindows(ctx context.Context) (int, error) {
+	targets, err := s.BossKeyTargets(ctx)
 	if err != nil {
 		return 0, err
 	}
@@ -22,7 +22,7 @@ func (m *Manager) ArrangeWindows(ctx context.Context) (int, error) {
 			continue
 		}
 		program := false
-		if k, ok := instanceEngine(m.Root, target.Index); ok && k == engine.Next {
+		if k, ok := engine.Of(s.Root.InstanceMeta(target.Index)); ok && k == engine.Next {
 			program = true
 		}
 		arrange = append(arrange, win.ArrangeTarget{PID: target.PID, Program: program})

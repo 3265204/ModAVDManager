@@ -1,4 +1,4 @@
-package emu
+package prefetch
 
 import (
 	"context"
@@ -67,12 +67,12 @@ func prefetchFile(ctx context.Context, path string, limit int64) (int64, error) 
 	return done, nil
 }
 
-// startDataPrefetch starts the prefetch of inst's data disk in the background, before the emulator is launched, and
+// StartDataPrefetch starts the prefetch of inst's data disk in the background, before the emulator is launched, and
 // returns the function that ends it (always callable, more than once). It does nothing where the host does not have it
 // (not Windows), when the switch is off, when the file is not there or when the available memory is low.
-func (m *Manager) startDataPrefetch(ctx context.Context, inst *avd.Instance, settings instsettings.Settings) context.CancelFunc {
+func (s *Service) StartDataPrefetch(ctx context.Context, inst *avd.Instance, settings instsettings.Settings) context.CancelFunc {
 	none := func() {}
-	if m.skipDiskStep(inst, func(d engine.DiskOps) bool { return d.Prefetch }, "数据盘预读") {
+	if s.skipDiskStep(inst, func(d engine.DiskOps) bool { return d.Prefetch }, "数据盘预读") {
 		return none
 	}
 	if !dataPrefetchSupported {
@@ -80,7 +80,7 @@ func (m *Manager) startDataPrefetch(ctx context.Context, inst *avd.Instance, set
 	}
 	i := inst.Index
 	if !settings.DataPrefetch {
-		m.Log.Infof("实例 %d 数据盘预读: 已按 %s 关闭", i, settings.Origin(instsettings.KeyDataPrefetch))
+		s.log().Infof("实例 %d 数据盘预读: 已按 %s 关闭", i, settings.Origin(instsettings.KeyDataPrefetch))
 		return none
 	}
 	// Both engines keep boot writes in the top qcow2 layer. Never fall back to the sparse backing file.
@@ -88,18 +88,18 @@ func (m *Manager) startDataPrefetch(ctx context.Context, inst *avd.Instance, set
 	path := filepath.Join(inst.Dir, spec.DataDisk[len(spec.DataDisk)-1])
 	if _, err := os.Stat(path); err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {
-			m.Log.Infof("实例 %d 数据盘预读: 跳过，读不到数据盘文件的信息: %v", i, err)
+			s.log().Infof("实例 %d 数据盘预读: 跳过，读不到数据盘文件的信息: %v", i, err)
 		}
 		return none
 	}
 	// read here, not in the goroutine: the number is the one at the moment the boot is launched
-	sys, err := systemMemory()
+	sys, err := s.sysMemory()
 	if err != nil {
-		m.Log.Infof("实例 %d 数据盘预读: 跳过，读不到电脑的可用内存: %v", i, err)
+		s.log().Infof("实例 %d 数据盘预读: 跳过，读不到电脑的可用内存: %v", i, err)
 		return none
 	}
 	if sys.AvailPhys < dataPrefetchMinAvail {
-		m.Log.Infof("实例 %d 数据盘预读: 跳过，电脑的可用物理内存只有 %d MB，不到 %d MB", i, sys.AvailPhys>>20, dataPrefetchMinAvail>>20)
+		s.log().Infof("实例 %d 数据盘预读: 跳过，电脑的可用物理内存只有 %d MB，不到 %d MB", i, sys.AvailPhys>>20, dataPrefetchMinAvail>>20)
 		return none
 	}
 	pctx, cancel := context.WithCancel(ctx)
@@ -114,13 +114,13 @@ func (m *Manager) startDataPrefetch(ctx context.Context, inst *avd.Instance, set
 		took := time.Since(t0).Seconds()
 		switch {
 		case err == nil:
-			m.Log.Infof("实例 %d 数据盘预读: 读了 %d MB，用了 %.1f 秒", i, n>>20, took)
+			s.log().Infof("实例 %d 数据盘预读: 读了 %d MB，用了 %.1f 秒", i, n>>20, took)
 		case errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded):
-			m.Log.Infof("实例 %d 数据盘预读: 开机结束或被取消，读了 %d MB（%.1f 秒）就停了", i, n>>20, took)
+			s.log().Infof("实例 %d 数据盘预读: 开机结束或被取消，读了 %d MB（%.1f 秒）就停了", i, n>>20, took)
 		case errors.Is(err, fs.ErrNotExist):
 			// gone between the check and the open
 		default:
-			m.Log.Infof("实例 %d 数据盘预读: 出错，读了 %d MB（%.1f 秒）就停了: %v", i, n>>20, took, err)
+			s.log().Infof("实例 %d 数据盘预读: 出错，读了 %d MB（%.1f 秒）就停了: %v", i, n>>20, took, err)
 		}
 	}()
 	return cancel
