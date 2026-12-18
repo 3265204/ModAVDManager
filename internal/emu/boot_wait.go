@@ -2,7 +2,6 @@ package emu
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -285,16 +284,6 @@ var errBootClosing = bootwait.ErrClosing
 var errBootStopped = bootwait.ErrStopped
 
 var errAdoptedGone = bootwait.ErrAdoptedGone
-
-// relaunchAfterAdoptedGone: the start boots the instance itself after the qemu it adopted exited before Android was
-// up (err is errAdoptedGone). That is a guest which was powering off and no longer answered adb when the start looked
-// (the window's ×, measured 11-02: adb goes about 1.3 s after the click, qemu 5–8 s), so only in the first round,
-// never for the boot watch, only when the exit came within shutdownExitWait of the adopt, and only when no stop of
-// this instance was seen meanwhile. A qemu adopted for longer, or ended by a stop (modavd stop, AUTO-MAS stopping a
-// start it gave up on), was turned off on purpose: booting it again would overrule that.
-func relaunchAfterAdoptedGone(round int, watch bool, err error, adoptedFor time.Duration, stopSeen bool) bool {
-	return round == 1 && !watch && errors.Is(err, errAdoptedGone) && adoptedFor <= shutdownExitWait && !stopSeen
-}
 
 // shutdownExitWait is how long a start waits for the qemu of a guest that is powering off to exit. The emulator's own
 // safe shutdown (the window's ×) gives Android 15 s and ends itself 25 s after the click at the latest; AUTO-MAS's

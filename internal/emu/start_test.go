@@ -529,33 +529,3 @@ func TestWaitBootSeesStopDuringAdbProbe(t *testing.T) {
 		t.Fatalf("stop during probe: stopSeen=%v, err=%v", stopSeen, err)
 	}
 }
-
-// TestRelaunchAfterAdoptedGone: the start boots the instance itself only for an adopted qemu that went away soon after
-// the adopt (the window's ×) without a stop of the instance, in its first round, and never for the boot watch.
-func TestRelaunchAfterAdoptedGone(t *testing.T) {
-	gone := errs.Wrap(errs.LaunchFailed, errAdoptedGone, "gone")
-	other := errs.New(errs.LaunchFailed, "emulator.exe exited")
-	soon, late := 2*time.Second, shutdownExitWait+time.Second
-	for _, c := range []struct {
-		name       string
-		round      int
-		watch      bool
-		err        error
-		adoptedFor time.Duration
-		stopSeen   bool
-		want       bool
-	}{
-		{"× shortly after the adopt", 1, false, gone, soon, false, true},
-		{"right at the limit", 1, false, gone, shutdownExitWait, false, true},
-		{"adopted for longer", 1, false, gone, late, false, false},
-		{"a stop was seen", 1, false, gone, soon, true, false},
-		{"second round", 2, false, gone, soon, false, false},
-		{"boot watch", 1, true, gone, soon, false, false},
-		{"another error", 1, false, other, soon, false, false},
-		{"timeout", 1, false, errs.New(errs.Timeout, "timeout"), soon, false, false},
-	} {
-		if got := relaunchAfterAdoptedGone(c.round, c.watch, c.err, c.adoptedFor, c.stopSeen); got != c.want {
-			t.Errorf("%s: %v, want %v", c.name, got, c.want)
-		}
-	}
-}
