@@ -8,12 +8,13 @@
 | --- | --- | --- |
 | 新建选哪个编号、何时取消或完成、进度怎么估算 | [provision](provision/) | [crud.go](crud.go)、[createinit.go](createinit.go) 在锁内安排第一次开机和关机 |
 | 克隆时哪些镜像重写、复制需要多少空间 | [clonetree](clonetree/) 的 Plan 和 Copy | [clone.go](clone.go) 持锁，复制成功后才注册；失败则回滚 |
-| 同一进程重启客体后该不该报“在线” | [bootready](bootready/) 的 Store.State | [start.go](start.go) 开始/结束记录，[status.go](status.go) 读取；[bootprogress](bootprogress/) 只管进度条 |
+| 同一进程重启客体后该不该报“在线” | [bootready](bootready/) 的 Store.State | [boot_state.go](boot_state.go) 开始/结束记录，[status.go](status.go) 读取；[bootprogress](bootprogress/) 只管进度条 |
 | 普通关机、重试、何时退到强制终止 | [shutdown](shutdown/) 的 Policy.Run | [stop.go](stop.go) 选实例并持锁，[stop_backend.go](stop_backend.go) 提供针对目标进程的实际操作 |
 | ADB 等待、收养进程或继续未完成的设置 | [bootwait](bootwait/)、[bootsetup](bootsetup/)、[runtimeproc](runtimeproc/) | [start.go](start.go) 共享同一次启动的锁、进程身份和取消原因 |
-| 宿主启动参数、开机后调优 | [launch.go](launch.go)、[hostlaunch](hostlaunch/)、[hostsched](hostsched/) | [afterboot.go](afterboot.go) 将宿主和 [guesttune](guesttune/) 客体步骤编排在一起 |
-| 执行桥的跨重启进度、互斥与内容核对 | [bridgeboot](bridgeboot/)、[bridgepayload](bridgepayload/) | [bridge.go](bridge.go)、[bridge_recovery.go](bridge_recovery.go) 保留镜像恢复事务及回滚顺序 |
-| 新引擎窗口为什么没起来或没退出 | [windowproc](windowproc/) | [window_next.go](window_next.go) 核对窗口所属的启动轮次 |
+| 宿主启动参数、开机后调优 | [hostlaunch](hostlaunch/) 和 [hostsched](hostsched/) | [afterboot.go](afterboot.go) 将宿主和 [guesttune](guesttune/) 客体步骤编排在一起 |
+| 执行桥的跨重启进度、互斥与内容核对 | [bridgeboot](bridgeboot/)、[bridgepayload](bridgepayload/)、[bridgejournal](bridgejournal/) | [bridge.go](bridge.go)、[bridge_recovery.go](bridge_recovery.go) 保留镜像恢复事务及回滚顺序 |
+| 客体桌面与图形渲染 | [guesthome](guesthome/)、[guesttune](guesttune/) | [firstboot.go](firstboot.go) 与开机后流程选择何时执行 |
+| 新引擎窗口为什么没起来或没退出 | [windowproc](windowproc/) | [window.go](window.go) 核对窗口所属的启动轮次 |
 | 开机读到哪份 modavd.toml，输入法要不要升级 | [instsettings](../instsettings/)、[guestime](guestime/) | [launch.go](launch.go)、[ime.go](ime.go) 绑定当前实例 |
 
 ## 功能包索引
@@ -28,7 +29,7 @@
 
 ### 启动、关机与监控
 
-- [hostlaunch/](hostlaunch/README.md)：宿主启动环境。
+- [hostlaunch/](hostlaunch/README.md)：经典/Next 启动参数、环境与截图路径。
 - [hostsched/](hostsched/README.md)：宿主 CPU 调度计划。
 - [bootprogress/](bootprogress/README.md)：开机进度与耗时。
 - [bootwait/](bootwait/README.md)：安卓开机探测、超时和中断。
@@ -45,6 +46,8 @@
 - [bridgeboot/](bridgeboot/README.md)：执行桥的跨重启事务与进度。
 - [guestime/](guestime/README.md)：宿主输入法的客体安装与选择。
 - [bridgepayload/](bridgepayload/README.md)：执行桥文件清单和摘要比对，不执行安装。
+- [bridgejournal/](bridgejournal/README.md)：执行桥恢复记录和重试判定，不做回滚。
+- [guesthome/](guesthome/README.md)：客体桌面安装、迁移和校验。
 - [apkinstall/](apkinstall/README.md)：APK 安装。
 - [launchapp/](launchapp/README.md)：启动客体应用。
 - [gameimport/](gameimport/README.md)：游戏导入。
@@ -66,4 +69,4 @@
 
 - 功能包不导入 `modavd/internal/emu`，只接收实际需要的路径、已选进程、锁或小型回调。多个功能确实共用的数据协议才进入 contract。
 - 在功能目录写能单独运行的测试；使用真实 Manager 拼接多个服务、验证生命周期锁和平台后端的测试留在根包。调试一个包用 `go test ./internal/emu/<包名>`，改过接线再执行 `go test ./...` 和 `go vet ./...`。
-- 尚未拆成独立包的是启动/收养、首次客体初始化、执行桥重启等跨阶段事务。再拆启动时先明确“谁拥有当前启动轮次和取消信号”；再拆执行桥时先把已认领实例和重启锁做成一次操作的显式输入，避免多个服务各自续跑。
+- 启动/收养、首次客体初始化和桥接恢复跨多个阶段；根包保留一次事务的实例、锁、轮次和收尾顺序。再拆时传递已确定的轮次或已核实的目标，不再引入并行的入口。
