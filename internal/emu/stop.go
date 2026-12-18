@@ -84,7 +84,7 @@ func (m *Manager) CheckBridgeRestart(i int) error {
 }
 
 // Stop shuts instance i down (see StopResult.Method). Stopping an offline instance is not an error, but stopping one
-// whose start has not launched qemu yet is errs.Busy (see waitStartingQemu). errs.Internal when Windows refuses to
+// whose start has not launched qemu yet is errs.Busy (see shutdown.WaitStartingQemu). errs.Internal when Windows refuses to
 // end qemu (see qemuNotEnded). An external stop of a creating instance is errs.Busy unless CancelCreate is explicit;
 // Force only selects the shutdown method. While the execution bridge's startup task restarts the instance (from its
 // first restart until the task ends, bridgeboot.go) a stop that is not the task's own is errs.Busy, Force or not;
@@ -154,7 +154,7 @@ func (m *Manager) Stop(ctx context.Context, i int, opt StopOptions) (*StopResult
 		// before this stop is over, and no other stop can get in between (see the header comment).
 		mm.Log.Infof("ModAVD 实例 %d 正在开机，等模拟器起来再关（最多 %.0f 秒）", i, startingQemuWait.Seconds())
 		var found, starting bool
-		p, found, starting, err = waitStartingQemu(ctx, startingQemuWait, startingQemuPoll,
+		p, found, starting, err = shutdown.WaitStartingQemu(ctx, startingQemuWait, startingQemuPoll,
 			func() (host.Process, bool, error) { return mm.qemuOf(i) }, func() bool { return mm.lockHeld(i, "start") })
 		if err != nil {
 			return nil, err
@@ -167,7 +167,7 @@ func (m *Manager) Stop(ctx context.Context, i int, opt StopOptions) (*StopResult
 		// Only a qemu that really is that start's fresh one goes without a sync. One that was there all along (the
 		// first scan can come back empty when the process snapshot fails) may be a booted guest: it takes the normal
 		// path, sync included, even if that runs past the budget.
-		launching = found && justLaunched(p, started, mm.booting(i))
+		launching = found && shutdown.JustLaunched(p.StartedAt(), started, mm.booting(i))
 		if found && !launching {
 			mm.Log.Warnf("ModAVD 实例 %d 等开机时找到的模拟器不是刚拉起的（pid %d），按正常关机处理", i, p.PID)
 		}

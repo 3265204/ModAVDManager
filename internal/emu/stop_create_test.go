@@ -411,3 +411,116 @@ func TestDeleteClearsStaleCancelAndLocks(t *testing.T) {
 		}
 	}
 }
+
+func TestStopTargetsIncludesOnlyActiveCreationsAndQemu(t *testing.T) {
+	m := New(managerTestRoot(t, 0, 1, 2, 3, 4, 6, 7), nil)
+	for i, state := range map[int]string{1: creationCreating, 2: creationCreating, 3: creationFailed, 4: creationCreating, 6: creationFailed} {
+		if err := m.creationAttempt().Set(i, state, "", ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// 1 is between boots; 2 is also running; 4 is a killed creator's stale state.
+	// A create lock without creating metadata (7) does not publish an attempt.
+	for _, i := range []int{1, 2, 7} {
+		l, ok, err := win.TryLock(m.lockPath(i, "create"))
+		if err != nil || !ok {
+			t.Fatalf("create lock %d: %v %v", i, ok, err)
+		}
+		t.Cleanup(l.Unlock)
+	}
+	savedScan, savedBooted := qemuScan, statusBooted
+	t.Cleanup(func() { qemuScan, statusBooted = savedScan, savedBooted })
+	scans := 0
+	qemuScan = func(indexes []int) map[int]win.Process {
+		scans++
+		if !slices.Equal(indexes, []int{0, 1, 2, 3, 4, 6, 7}) {
+			t.Errorf("scan indexes %v", indexes)
+		}
+		return map[int]win.Process{2: {PID: 4242}, 3: {PID: 4243}, 9: {PID: 4249}}
+	}
+	statusBooted = func(*Manager, context.Context, int) (bool, bool) {
+		t.Fatal("stop target discovery called adb")
+		return false, false
+	}
+	targets, err := m.StopTargets(context.Background())
+	if err != nil || !slices.Equal(targets, []int{1, 2, 3}) || scans != 1 {
+		t.Fatalf("targets %v, scans %d, error %v", targets, scans, err)
+	}
+}
+
+// A launcher that is still alive without a registered qemu makes the instance a stop target: stop --all must report
+// the same uncertain shutdown as a single stop instead of skipping it. This test process stands in for the launcher.
+func TestStopTargetsIncludesUnregisteredLiveLauncher(t *testing.T) {
+	m := New(managerTestRoot(t, 3), nil)
+	me, ok := host.FindProcess(uint32(os.Getpid()))
+	if !ok {
+		t.Skip("cannot find this process")
+	}
+	saved := qemuScan
+	qemuScan = func([]int) map[int]host.Process { return nil }
+	t.Cleanup(func() { qemuScan = saved })
+
+	if err := m.writeSetupMarker(3, setupMarker{EmulatorPID: me.PID, EmulatorCreated: me.Created}); err != nil {
+		t.Fatal(err)
+	}
+	if targets, err := m.StopTargets(context.Background()); err != nil || !slices.Equal(targets, []int{3}) {
+		t.Fatalf("live launcher: targets %v, error %v", targets, err)
+	}
+	if _, err := m.Stop(context.Background(), 3, StopOptions{}); errs.CodeOf(err) != errs.Timeout {
+		t.Fatalf("single stop with a live launcher: %v", err)
+	}
+
+	// Without the creation time the marker is not an identity to act on.
+	if err := m.writeSetupMarker(3, setupMarker{EmulatorPID: me.PID}); err != nil {
+		t.Fatal(err)
+	}
+	if targets, err := m.StopTargets(context.Background()); err != nil || len(targets) != 0 {
+		t.Fatalf("launcher without creation time: targets %v, error %v", targets, err)
+	}
+
+	// Gone: not a target either.
+	if err := m.writeSetupMarker(3, setupMarker{EmulatorPID: 0xFFFFFFF0, EmulatorCreated: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if targets, err := m.StopTargets(context.Background()); err != nil || len(targets) != 0 {
+		t.Fatalf("launcher gone: targets %v, error %v", targets, err)
+	}
+}
+
+func TestStopTargetCreationEndsBeforeStop(t *testing.T) {
+	for _, state := range []string{"ready", "failed", "exited"} {
+		t.Run(state, func(t *testing.T) {
+			m, _ := opsTestManager(t)
+			i := 3
+			if _, err := m.Create(context.Background(), CreateRequest{Index: &i, filesOnly: true}); err != nil {
+				t.Fatal(err)
+			}
+			if err := m.creationAttempt().Set(i, creationCreating, "", ""); err != nil {
+				t.Fatal(err)
+			}
+			l, ok, err := win.TryLock(m.lockPath(i, "create"))
+			if err != nil || !ok {
+				t.Fatalf("create lock: %v %v", ok, err)
+			}
+			t.Cleanup(l.Unlock)
+			targets, err := m.StopTargets(context.Background())
+			if err != nil || !slices.Equal(targets, []int{i}) {
+				t.Fatalf("active target: %v %v", targets, err)
+			}
+			switch state {
+			case "ready":
+				err = m.creationAttempt().Finish(context.Background(), i)
+			case "failed":
+				err = m.creationAttempt().Set(i, creationFailed, "setup failed", "")
+			}
+			l.Unlock()
+			if err != nil {
+				t.Fatal(err)
+			}
+			stopped, err := m.Stop(context.Background(), targets[0], StopOptions{CancelCreate: true})
+			if err != nil || stopped.InterruptedCreate || stopped.Method != "already_offline" || m.creationAttempt().Canceled(i) {
+				t.Fatalf("stale creation target: %+v %v, marker %v", stopped, err, m.creationAttempt().Canceled(i))
+			}
+		})
+	}
+}

@@ -6,7 +6,6 @@ import (
 	"io"
 	"path/filepath"
 	"slices"
-	"time"
 
 	"modavd/internal/avd"
 	"modavd/internal/errs"
@@ -42,37 +41,6 @@ func (m *Manager) bootStopped(i int, q host.Process) bool {
 	return q.PID != 0 && q.Created != 0 && m.readStoppedQemu(i).Names(q) && (m.stopping(i) || !q.Alive())
 }
 
-// waitStartingQemu polls find every poll, for up to wait, while starting() says a start holds the start lock.
-// found: its qemu appeared. stillStarting: no qemu, and the start lock is still held at the end; false when the start
-// let go without one (it failed, or was canceled before launching), so the instance is simply offline. A cancel ends
-// the wait with errs.Canceled.
-func waitStartingQemu(ctx context.Context, wait, poll time.Duration, find func() (host.Process, bool, error),
-	starting func() bool) (p host.Process, found, stillStarting bool, err error) {
-	deadline := time.Now().Add(wait)
-	for {
-		if p, ok, err := find(); err != nil {
-			return host.Process{}, false, false, err
-		} else if ok {
-			return p, true, false, nil
-		}
-		if !starting() {
-			// A start that launched qemu and then failed leaves it running (a cancel never ends qemu): look once
-			// more, it may have appeared between the two checks.
-			p, ok, err := find()
-			return p, ok, false, err
-		}
-		left := time.Until(deadline)
-		if left <= 0 {
-			return host.Process{}, false, true, nil
-		}
-		select {
-		case <-ctx.Done():
-			return host.Process{}, false, true, ctxErr(ctx)
-		case <-time.After(min(poll, left)):
-		}
-	}
-}
-
 // unregisteredLauncherOf: no qemu is registered for i, but the setup marker of this round names a launcher
 // (emulator.exe: PID and creation time) that is still alive. Only that recorded identity is looked at, never a
 // process name; a launcher that is gone (or whose PID now names another process) is none. Stop and StopTargets share
@@ -99,17 +67,6 @@ func (m *Manager) unregisteredLauncher(i int) error {
 	}
 	return errs.Newf(errs.Timeout, "实例 %d 的启动器（pid %d）还在运行，但 qemu 没登记，关机状态不确定", i, p.PID).
 		WithAdvice("等启动器退出后再试；它退出后实例会自己关机")
-}
-
-// justLaunched: qemu p, found while waiting for a start that began waiting at waitStarted, is that start's freshly
-// launched one. The start holds the boot lock from just before the launch until sys.boot_completed (booting), and a
-// qemu launched during the wait was created after it began (2 s of slack for the clocks of the snapshot).
-func justLaunched(p host.Process, waitStarted time.Time, booting bool) bool {
-	if booting {
-		return true
-	}
-	at := p.StartedAt()
-	return !at.IsZero() && !at.Before(waitStarted.Add(-2*time.Second))
 }
 
 // StopTargets is a sorted snapshot of this root's running instances and instances

@@ -5,3 +5,5 @@
 **边界：** 不查找实例、不获取生命周期锁，不直接执行 ADB/终止进程：上一级 stop.go 选定目标，stop_backend.go 传入该目标的操作。
 
 **验证：** 本包测试从 [guest_test.go](guest_test.go) 开始。 在仓库根目录运行 `go test ./internal/emu/shutdown`；Windows 专属测试需在 Windows 运行。
+
+开机与关机交叠时，等待进程登记和区分刚启动、已运行的规则在 [launch.go](launch.go)，同目录测试跨平台。实例目标、启动锁和进程来源仍由根包提供。
