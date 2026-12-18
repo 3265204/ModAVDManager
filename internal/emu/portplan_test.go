@@ -24,6 +24,7 @@ import (
 
 	"modavd/internal/adb"
 	"modavd/internal/avd"
+	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
 	"modavd/internal/instsettings"
@@ -364,7 +365,7 @@ func TestPortPlanReachesEveryAdbCall(t *testing.T) {
 	if err := os.WriteFile(r.LauncherAPK(), []byte("not really an apk"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	call("installLauncher", func() { m.installLauncher(ctx, 6) })
+	call("installLauncher", func() { m.guestHome().Install(ctx, 6, engine.Classic, true) })
 	call("ensureLogcat", func() { m.ensureLogcat(ctx, 6) })
 
 	// the logcat capture is started detached: give it a moment to write its line

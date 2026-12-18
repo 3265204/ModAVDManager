@@ -3,15 +3,13 @@
 package emu
 
 import (
+	"modavd/internal/emu/guesthome"
 	"modavd/internal/emu/guesttune"
 	"os"
 	"reflect"
-	"strconv"
 	"strings"
 	"testing"
-	"time"
 
-	"modavd/internal/adb"
 	"modavd/internal/jsonord"
 	"modavd/internal/logx"
 	"modavd/internal/root"
@@ -60,7 +58,7 @@ func TestWriteInitMeta(t *testing.T) {
 	}
 	renderer := "GLES: Google (NVIDIA Corporation), Android Emulator OpenGL ES Translator (NVIDIA GeForce RTX 4080/PCIe/SSE2), OpenGL ES 3.0"
 	// The classic first boot records no render setting ("" keeps the record as it was).
-	if err := m.writeInitMeta(2, true, lightLauncherPackage, renderer, false, "", nil); err != nil {
+	if err := m.writeInitMeta(2, true, guesthome.Package, renderer, false, "", nil); err != nil {
 		t.Fatal(err)
 	}
 	if !m.initialized(2) {
@@ -72,7 +70,7 @@ func TestWriteInitMeta(t *testing.T) {
 	if got := meta.Keys(); !reflect.DeepEqual(got, wantKeys) {
 		t.Errorf("keys %q, want %q", got, wantKeys)
 	}
-	if s, _ := meta.Get("launcher").Str(); s != lightLauncherPackage {
+	if s, _ := meta.Get("launcher").Str(); s != guesthome.Package {
 		t.Errorf("launcher = %q", s)
 	}
 	if at, _ := meta.Get("initializedAt").Str(); len(at) != len("2026-10-28T15:04:05") || strings.ContainsAny(at, "Z+") {
@@ -155,154 +153,6 @@ func TestJSONTruthy(t *testing.T) {
 	}
 }
 
-// A missing APK or instance record must not even probe the guest.
-func TestEnsureListLauncherSkips(t *testing.T) {
-	r, err := root.New(testutil.TempDir(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	meta := `{"instances":{"2":{"initialized":true,"launcher":"` + legacyLauncherPackage + `"}}}`
-	writeTestFile(t, r.MetadataPath(), meta)
-	m := &Manager{Root: r, Log: logx.Nop()}
-	m.ensureListLauncher(2, setupLaunched, guestIO{})
-	writeTestFile(t, r.LauncherAPK(), "apk")
-	m.ensureListLauncher(3, setupLaunched, guestIO{})
-	if got, err := os.ReadFile(r.MetadataPath()); err != nil || string(got) != meta {
-		t.Fatalf("metadata changed: %s, %v", got, err)
-	}
-}
-
-func TestEnsureListLauncher(t *testing.T) {
-	r, err := root.New(testutil.TempDir(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	writeTestFile(t, r.LauncherAPK(), "apk")
-	m := &Manager{Root: r, Log: logx.Nop()}
-	type step struct {
-		command string
-		result  adb.Result
-	}
-	home := func(component string) step {
-		return step{resolveHome, adb.Result{Out: "priority=0\r\n" + component + "\r\n"}}
-	}
-	legacy := home(legacyLauncherPackage + "/.ui.HomeActivity")
-	pixel := home(pixelLauncherPackage + "/com.android.launcher3.uioverrides.QuickstepLauncher")
-	list := home(lightLauncherHome)
-	install := step{"install -r " + r.LauncherAPK(), adb.Result{Out: "Success\n"}}
-	set := step{"cmd package set-home-activity --user 0 " + lightLauncherHome, adb.Result{}}
-	uninstall := step{"pm uninstall --user 0 " + legacyLauncherPackage, adb.Result{Out: "Success\n"}}
-	listLegacy := "pm list packages --user 0 " + legacyLauncherPackage
-	show := step{"input keyevent KEYCODE_HOME", adb.Result{}}
-	version := func(line string) step {
-		return step{"pm list packages --show-versioncode --user 0 " + lightLauncherPackage, adb.Result{Out: line}}
-	}
-	versionCode := func(delta int) step {
-		return version("package:" + lightLauncherPackage + " versionCode:" + strconv.Itoa(root.LauncherVersionCode+delta))
-	}
-	v1 := versionCode(-1)
-	v2 := versionCode(0)
-	for _, tc := range []struct {
-		name, recorded string
-		mode           bootSetup
-		steps          []step
-		switched       bool
-	}{
-		{"adopted", legacyLauncherPackage, setupAdopted, nil, false},
-		{"owed", legacyLauncherPackage, setupOwed, nil, false},
-		{"older list", lightLauncherPackage, setupLaunched, []step{v1, list, install}, true},
-		{"older list inactive", lightLauncherPackage, setupLaunched, []step{v1, pixel}, false},
-		{"older list install failed", lightLauncherPackage, setupLaunched, []step{v1, list, {install.command, adb.Result{Code: 1}}}, false},
-		{"same version", lightLauncherPackage, setupLaunched, []step{v2}, true},
-		{"newer version", lightLauncherPackage, setupLaunched, []step{versionCode(1)}, false},
-		{"similar package", lightLauncherPackage, setupLaunched, []step{version("package:" + lightLauncherPackage + ".other versionCode:1")}, false},
-		{"unknown record", root.FossifyLauncherPackage, setupLaunched, nil, false},
-		{"legacy now Pixel", legacyLauncherPackage, setupLaunched, []step{pixel}, false},
-		{"Pixel now legacy", "pixel", setupLaunched, []step{legacy}, false},
-		{"third party", legacyLauncherPackage, setupLaunched, []step{home("other.home/.Home")}, false},
-		{"manual list selection", legacyLauncherPackage, setupLaunched, []step{list}, false},
-		{"resolver", "pixel", setupLaunched, []step{home("android/.ResolverActivity")}, false},
-		{"malformed", legacyLauncherPackage, setupLaunched, []step{home(legacyLauncherPackage + "/")}, false},
-		{"probe failed", legacyLauncherPackage, setupLaunched, []step{{resolveHome, adb.Result{Code: 1, Out: legacy.result.Out}}}, false},
-		{"install failed", "pixel", setupLaunched, []step{pixel, {install.command, adb.Result{Code: 1}}}, false},
-		{"set failed", legacyLauncherPackage, setupLaunched, []step{legacy, install, {set.command, adb.Result{Code: 1}}}, false},
-		{"switch not confirmed", legacyLauncherPackage, setupLaunched, []step{legacy, install, set, legacy}, false},
-		{"lost Pixel confirmation", "pixel", setupLaunched, []step{pixel, install, set, {resolveHome, adb.Result{Code: 1}}}, false},
-		{"uninstall failed", legacyLauncherPackage, setupLaunched, []step{legacy, install, set, list, {uninstall.command, adb.Result{Code: 1}}}, false},
-		{"legacy", legacyLauncherPackage, setupLaunched, []step{legacy, install, set, list, uninstall, show}, true},
-		{"Pixel", "pixel", setupLaunched, []step{pixel, install, set, list, show}, true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			before := `{"instances":{"1":{"initialized":true,"launcher":"` + tc.recorded + `"}}}`
-			writeTestFile(t, r.MetadataPath(), before)
-			steps := tc.steps
-			attempted := false
-			next := func(command string) adb.Result {
-				t.Helper()
-				if len(steps) == 0 || steps[0].command != command {
-					t.Fatalf("unexpected command %q, remaining steps: %v", command, steps)
-				}
-				if command == set.command {
-					attempted = true
-				}
-				res := steps[0].result
-				steps = steps[1:]
-				return res
-			}
-			g := guestIO{
-				shell: func(cmd string, _ time.Duration) adb.Result { return next(cmd) },
-				adb:   func(_ time.Duration, args ...string) adb.Result { return next(strings.Join(args, " ")) },
-			}
-			m.ensureListLauncher(1, tc.mode, g)
-			if len(steps) != 0 {
-				t.Fatalf("missing steps: %v", steps)
-			}
-			if !tc.switched && !attempted {
-				if got, err := os.ReadFile(r.MetadataPath()); err != nil || string(got) != before {
-					t.Fatalf("metadata changed: %s, %v", got, err)
-				}
-				return
-			}
-			if !tc.switched {
-				meta := r.InstanceMeta(1)
-				if got, _ := meta.Get("launcher").Str(); got != tc.recorded || !meta.Has("launcherMigrationFrom") {
-					t.Fatalf("pending migration lost or recorded as complete: %q", got)
-				}
-				// A pending switch still leaves a third-party HOME and a running instance alone.
-				m.ensureListLauncher(1, setupOwed, g)
-				steps = []step{home("other.home/.Home")}
-				m.ensureListLauncher(1, setupLaunched, g)
-				if len(steps) != 0 || !r.InstanceMeta(1).Has("launcherMigrationFrom") {
-					t.Fatal("expected only a HOME probe")
-				}
-				// Android switched, but we lost the confirmation or the final write. Never press HOME again.
-				steps = []step{list, v2}
-				if tc.recorded == legacyLauncherPackage {
-					if tc.name == "uninstall failed" {
-						steps = append(steps, step{listLegacy, adb.Result{Out: "package:" + legacyLauncherPackage + "\r\n"}}, uninstall)
-					} else {
-						steps = append(steps, step{listLegacy, adb.Result{Out: "package:" + legacyLauncherPackage + ".other"}})
-					}
-				}
-				m.ensureListLauncher(1, setupLaunched, g)
-				if len(steps) != 0 {
-					t.Fatalf("missing recovery steps: %v", steps)
-				}
-			}
-			if r.InstanceMeta(1).Has("launcherMigrationFrom") {
-				t.Fatal("completed migration still pending")
-			}
-			if got, _ := r.InstanceMeta(1).Get("launcher").Str(); got != lightLauncherPackage {
-				t.Fatalf("launcher = %q", got)
-			}
-			if code, _ := r.InstanceMeta(1).Get("launcherVersionCode").Int(); code != root.LauncherVersionCode {
-				t.Fatalf("launcherVersionCode = %d", code)
-			}
-			m.ensureListLauncher(1, setupLaunched, g) // no second migration
-		})
-	}
-}
-
 func TestFirstBootConstants(t *testing.T) {
 	masDebloat := []string{
 		"com.google.android.googlequicksearchbox", "com.google.android.youtube", "com.google.android.apps.youtube.music",
@@ -317,8 +167,8 @@ func TestFirstBootConstants(t *testing.T) {
 	if !reflect.DeepEqual(guesttune.ClassicPreinstalled(), masDebloat) {
 		t.Errorf("debloat list differs from AUTO-MAS DEBLOAT_PACKAGES: %q", guesttune.ClassicPreinstalled())
 	}
-	if lightLauncherHome != "com.modavd.applist/.MainActivity" || legacyLauncherPackage != "de.jrpie.android.launcher" ||
-		pixelLauncherPackage != "com.google.android.apps.nexuslauncher" {
+	if guesthome.HomeComponent != "com.modavd.applist/.MainActivity" || guesthome.LegacyPackage != "de.jrpie.android.launcher" ||
+		guesthome.ClassicStockPackage != "com.google.android.apps.nexuslauncher" {
 		t.Error("launcher constants changed")
 	}
 }

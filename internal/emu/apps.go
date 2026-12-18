@@ -70,10 +70,6 @@ type (
 
 func ParseAppTarget(s string) (AppTarget, error) { return launchapp.ParseAppTarget(s) }
 
-func parseLauncherComponent(pkg, out string) (string, bool) {
-	return launchapp.ParseLauncherComponent(pkg, out)
-}
-
 // appGuestOf is how openApp reaches the guest; tests replace it with a fake guest.
 var appGuestOf = (*Manager).appGuest
 

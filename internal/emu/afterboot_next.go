@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"modavd/internal/emu/guesthome"
 	"time"
 
 	"modavd/internal/avd"
@@ -13,8 +14,6 @@ import (
 	"modavd/internal/errs"
 	"modavd/internal/guestpatch"
 	"modavd/internal/instsettings"
-	"modavd/internal/jsonord"
-	"modavd/internal/root"
 )
 
 // afterBootNext first checks KernelSU on rooted Play images and can request
@@ -171,8 +170,8 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 	launcher := "pixel"
 	if regularFile(m.Root.LauncherAPK()) {
 		launch := trace.Begin("launcher-install")
-		launcher = m.installLauncherPackage(ctx, i, stockLauncherPackage(inst.Engine), rooted)
-		if launcher != lightLauncherPackage {
+		launcher = m.guestHome().Install(ctx, i, inst.Engine, rooted)
+		if launcher != guesthome.Package {
 			launch.End("error")
 			failures = append(failures, "安装应用列表桌面失败（桌面仍是原生 Pixel）")
 		} else {
@@ -290,7 +289,7 @@ func (m *Manager) afterBootNextHostIme(ctx context.Context, i int, prog *progres
 func (m *Manager) afterBootNextChecks(ctx context.Context, inst *avd.Instance, mode bootSetup, orientation string, rooted bool) {
 	i := inst.Index
 	trace := bootTiming(ctx)
-	trace.Run("launcher-check", func() { m.ensureNextLauncher(ctx, inst, mode, rooted) })
+	trace.Run("launcher-check", func() { m.guestHome().EnsureNext(ctx, inst, mode == setupLaunched, rooted) })
 	if mode == setupLaunched {
 		trace.Run("renderer-recheck", func() { m.guestTune().RecheckRenderer(ctx, inst) })
 	}
@@ -321,71 +320,6 @@ func (m *Manager) afterBootNextChecks(ctx context.Context, inst *avd.Instance, m
 	}
 	if mode == setupLaunched || mode == setupNextRebooted {
 		trace.Run("debloat-catch-up", func() { m.guestTune().CatchUpPreinstalled(ctx, i, nextPreinstalledPolicy) })
-	}
-}
-
-// ensureNextLauncher runs on later boots of an initialized instance. An old
-// preview instance has no launcher record (the first new-engine setup installed
-// none): it gets the list launcher here, the way classic ensureListLauncher
-// finishes a known old launcher's migration. A user's own HOME recorded as
-// something else is left alone; so is a "pixel" record (a first boot without
-// the launcher APK) once the actual HOME is not the stock launcher. Only a launched boot, as in classic: an adopted
-// one may have a user app in front.
-func (m *Manager) ensureNextLauncher(ctx context.Context, inst *avd.Instance, mode bootSetup, rooted bool) {
-	if mode != setupLaunched {
-		return
-	}
-	i := inst.Index
-	meta := m.Root.InstanceMeta(i)
-	if meta == nil {
-		return
-	}
-	g := m.guestIO(ctx, i)
-	previous, _ := meta.Get("launcher").Str()
-	switch previous {
-	case lightLauncherPackage:
-		if code, _ := meta.Get("launcherVersionCode").Int(); regularFile(m.Root.LauncherAPK()) && code < root.LauncherVersionCode {
-			if m.updateListLauncher(i, g) {
-				m.recordNextLauncher(i)
-			}
-		}
-	case "", "pixel", legacyLauncherPackage:
-		// The record is what we installed, not what is HOME now: an old preview
-		// instance has none at all, and the user may have chosen a launcher since.
-		// A first boot without the launcher APK records "pixel" and the user may
-		// have chosen one after that too. An empty or "pixel" record migrates only
-		// while the actual HOME is the stock launcher; a chosen or unreadable HOME
-		// is kept, as classic ensureListLauncher reads HOME before migrating.
-		if (previous == "" || previous == "pixel") && !isDefaultHome(g, stockLauncherPackage(inst.Engine)) {
-			return
-		}
-		if !regularFile(m.Root.LauncherAPK()) || !m.installListAPK(i, g) || !m.setListHome(i, g) {
-			return
-		}
-		if rooted {
-			ok, saved, out := m.removeLauncherPackage(ctx, i, stockLauncherPackage(inst.Engine))
-			m.logReport(pixelLauncherRemoveReport(i, "卸载原生 Pixel 桌面", ok, saved, out))
-		}
-		m.showListHome(i, g)
-		m.recordNextLauncher(i)
-		m.Log.Infof("实例 %d 桌面已换成应用列表", i)
-	default:
-		return
-	}
-	if rooted {
-		m.ensureStockLauncherRemoved(ctx, i, stockLauncherPackage(inst.Engine))
-	}
-}
-
-// recordNextLauncher writes what the launcher step installed, so the next boot
-// checks it instead of installing it again.
-func (m *Manager) recordNextLauncher(i int) {
-	if err := m.Root.EditInstanceMeta(i, func(meta *jsonord.Obj) error {
-		meta.Set("launcher", jsonord.NewString(lightLauncherPackage))
-		meta.Set("launcherVersionCode", jsonord.NewInt(root.LauncherVersionCode))
-		return nil
-	}); err != nil {
-		m.Log.Warnf("实例 %d 已切换应用列表桌面，但初始化记录没更新: %v", i, err)
 	}
 }
 

@@ -44,24 +44,23 @@ const (
 	startLockWait = DefaultBootTimeout + 300*time.Second
 	stopLockWait  = 60 * time.Second
 
-	adbServerStartOnClose  = shutdown.AdbServerStartOnClose
-	homeTimeout            = shutdown.HomeTimeout
-	shutdownSyncTimeout    = shutdown.ShutdownSyncTimeout
-	gracefulDeadline       = shutdown.GracefulDeadline
-	syncTimeout            = shutdown.SyncTimeout
-	consoleKillTimeout     = shutdown.ConsoleKillTimeout
-	closeTimeout           = shutdown.CloseTimeout
-	forceKillWait          = shutdown.ForceKillWait
-	fallbackSyncTimeout    = shutdown.FallbackSyncTimeout
-	fallbackKillMin        = shutdown.FallbackKillMin
-	fallbackKillMax        = shutdown.FallbackKillMax
-	fallbackForceKillWait  = shutdown.FallbackForceKillWait
-	minFreeDiskGBToBoot    = precheck.MinFreeDiskGBToBoot
-	logKeepPerInstance     = contract.LogKeepPerInstance
-	logsDirMaxBytes        = contract.LogsDirMaxBytes
-	guestTmpDir            = "/data/local/tmp"
-	sdcardMountWait        = 60 * time.Second
-	installLauncherTimeout = 180 * time.Second
+	adbServerStartOnClose = shutdown.AdbServerStartOnClose
+	homeTimeout           = shutdown.HomeTimeout
+	shutdownSyncTimeout   = shutdown.ShutdownSyncTimeout
+	gracefulDeadline      = shutdown.GracefulDeadline
+	syncTimeout           = shutdown.SyncTimeout
+	consoleKillTimeout    = shutdown.ConsoleKillTimeout
+	closeTimeout          = shutdown.CloseTimeout
+	forceKillWait         = shutdown.ForceKillWait
+	fallbackSyncTimeout   = shutdown.FallbackSyncTimeout
+	fallbackKillMin       = shutdown.FallbackKillMin
+	fallbackKillMax       = shutdown.FallbackKillMax
+	fallbackForceKillWait = shutdown.FallbackForceKillWait
+	minFreeDiskGBToBoot   = precheck.MinFreeDiskGBToBoot
+	logKeepPerInstance    = contract.LogKeepPerInstance
+	logsDirMaxBytes       = contract.LogsDirMaxBytes
+	guestTmpDir           = "/data/local/tmp"
+	sdcardMountWait       = 60 * time.Second
 )
 
 // Manager works on one root. Log gets the progress messages.

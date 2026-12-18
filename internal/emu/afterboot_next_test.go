@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"modavd/internal/emu/guesthome"
 	"modavd/internal/emu/guesttune"
 	"os"
 	"path/filepath"
@@ -950,7 +951,7 @@ func (f *nextBootFake) exec(_ context.Context, args []string, stdout, _ io.Write
 		fmt.Fprintf(stdout, "Package: %s new state: disabled-user\n", pkg)
 	case strings.Contains(cmd, "pm list packages"):
 		if strings.Contains(cmd, "--show-versioncode") {
-			fmt.Fprintf(stdout, "package:%s versionCode:%d\n", lightLauncherPackage, root.LauncherVersionCode)
+			fmt.Fprintf(stdout, "package:%s versionCode:%d\n", guesthome.Package, root.LauncherVersionCode)
 			break
 		}
 		listed := f.packages
@@ -968,12 +969,12 @@ func (f *nextBootFake) exec(_ context.Context, args []string, stdout, _ io.Write
 			fmt.Fprintln(stdout, "package:"+pkg)
 		}
 	case strings.Contains(cmd, "set-home-activity"):
-		f.home = lightLauncherHome
+		f.home = guesthome.HomeComponent
 	case strings.Contains(cmd, "resolve-activity"):
 		fmt.Fprintln(stdout, "priority=0")
 		home := f.home
 		if home == "" {
-			home = lightLauncherHome
+			home = guesthome.HomeComponent
 		}
 		fmt.Fprintln(stdout, home)
 	case strings.Contains(cmd, "pm uninstall --user 0"):
@@ -1278,7 +1279,7 @@ func TestAfterBootNextFirstBootSteps(t *testing.T) {
 		t.Fatalf("language request: %+v, %v", s, err)
 	}
 	f := &nextBootFake{
-		packages:   []string{"com.google.android.youtube", "com.google.android.apps.maps", pixelLauncherPackage},
+		packages:   []string{"com.google.android.youtube", "com.google.android.apps.maps", guesthome.ClassicStockPackage},
 		regionalID: s.LocaleRequest.ID,
 	}
 	m.ADB.Exec = f.exec
@@ -1291,7 +1292,7 @@ func TestAfterBootNextFirstBootSteps(t *testing.T) {
 	if meta == nil || !jsonTruthy(meta.Get("initialized")) {
 		t.Fatalf("not initialized: %v", meta)
 	}
-	if got, _ := meta.Get("launcher").Str(); got != lightLauncherPackage {
+	if got, _ := meta.Get("launcher").Str(); got != guesthome.Package {
 		t.Errorf("launcher = %q", got)
 	}
 	if got, _ := meta.Get("renderer").Str(); !strings.Contains(got, "GLES:") {
@@ -1340,11 +1341,11 @@ func TestAfterBootNextSecondBootChecks(t *testing.T) {
 	inst := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
 	i := inst.Index
 	writeNextLauncherAPK(t, m)
-	if err := m.writeInitMeta(i, true, lightLauncherPackage, "", false, "host", nil); err != nil {
+	if err := m.writeInitMeta(i, true, guesthome.Package, "", false, "host", nil); err != nil {
 		t.Fatal(err)
 	}
 	fastDebloatWait(t)
-	f := &nextBootFake{packages: []string{pixelLauncherPackage}}
+	f := &nextBootFake{packages: []string{guesthome.ClassicStockPackage}}
 	m.ADB.Exec = f.exec
 	fakeNextQemu(t)
 	if _, err := m.afterBoot(ctx, inst, instsettings.Defaults(), setupLaunched, avd.OrientationLandscape,
@@ -1354,7 +1355,7 @@ func TestAfterBootNextSecondBootChecks(t *testing.T) {
 	if f.count("svc bluetooth disable") != 0 || f.count("install -r ") != 0 {
 		t.Errorf("the second boot repeated the first-boot setup: %q", f.cmds)
 	}
-	if f.count("pm list packages --user 0 "+pixelLauncherPackage) != 1 {
+	if f.count("pm list packages --user 0 "+guesthome.ClassicStockPackage) != 1 {
 		t.Errorf("the launcher was not checked: %q", f.cmds)
 	}
 	if f.count("wm user-rotation lock") != 1 {
@@ -1497,7 +1498,7 @@ func TestRecheckRendererOnlyOnLaunchedBoot(t *testing.T) {
 			ctx := context.Background()
 			inst := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
 			i := inst.Index
-			if err := m.writeInitMeta(i, true, lightLauncherPackage, nvidia, false, "host", nil); err != nil {
+			if err := m.writeInitMeta(i, true, guesthome.Package, nvidia, false, "host", nil); err != nil {
 				t.Fatal(err)
 			}
 			m.guestTune().RecordPreinstalledVersion(i)
@@ -1596,7 +1597,7 @@ func TestAfterBootNextOldPreviewGetsLauncher(t *testing.T) {
 		t.Fatal(err)
 	}
 	fastDebloatWait(t)
-	f := &nextBootFake{packages: []string{pixelLauncherPackage}, home: pixelLauncherPackage + "/.Launcher"}
+	f := &nextBootFake{packages: []string{guesthome.ClassicStockPackage}, home: guesthome.ClassicStockPackage + "/.Launcher"}
 	m.ADB.Exec = f.exec
 	fakeNextQemu(t)
 	if _, err := m.afterBoot(ctx, inst, instsettings.Defaults(), setupLaunched, avd.OrientationLandscape,
@@ -1607,10 +1608,10 @@ func TestAfterBootNextOldPreviewGetsLauncher(t *testing.T) {
 	if !jsonTruthy(meta.Get("initialized")) {
 		t.Error("the catch-up unset initialized")
 	}
-	if got, _ := meta.Get("launcher").Str(); got != lightLauncherPackage {
+	if got, _ := meta.Get("launcher").Str(); got != guesthome.Package {
 		t.Errorf("launcher = %q after the catch-up", got)
 	}
-	for _, sub := range []string{"install -r ", "set-home-activity", "pm uninstall --user 0 " + pixelLauncherPackage} {
+	for _, sub := range []string{"install -r ", "set-home-activity", "pm uninstall --user 0 " + guesthome.ClassicStockPackage} {
 		if f.count(sub) == 0 {
 			t.Errorf("missing %q in %q", sub, f.cmds)
 		}
@@ -1640,7 +1641,7 @@ func TestAfterBootNextOldPreviewKeepsChosenHome(t *testing.T) {
 				t.Fatal(err)
 			}
 			fastDebloatWait(t)
-			f := &nextBootFake{packages: []string{pixelLauncherPackage}, home: tc.home, fail: tc.fail}
+			f := &nextBootFake{packages: []string{guesthome.ClassicStockPackage}, home: tc.home, fail: tc.fail}
 			m.ADB.Exec = f.exec
 			fakeNextQemu(t)
 			if _, err := m.afterBoot(ctx, inst, instsettings.Defaults(), setupLaunched, avd.OrientationLandscape,
@@ -1672,7 +1673,7 @@ func TestAfterBootNextPixelRecordChecksHome(t *testing.T) {
 	}{
 		{"user selected", "com.example.other/.Home", nil, false},
 		{"unreadable", "", []string{"resolve-activity"}, false},
-		{"stock launcher", pixelLauncherPackage + "/.Launcher", nil, true},
+		{"stock launcher", guesthome.ClassicStockPackage + "/.Launcher", nil, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r, _ := portPlanRoot(t)
@@ -1685,7 +1686,7 @@ func TestAfterBootNextPixelRecordChecksHome(t *testing.T) {
 				t.Fatal(err)
 			}
 			fastDebloatWait(t)
-			f := &nextBootFake{packages: []string{pixelLauncherPackage}, home: tc.home, fail: tc.fail}
+			f := &nextBootFake{packages: []string{guesthome.ClassicStockPackage}, home: tc.home, fail: tc.fail}
 			m.ADB.Exec = f.exec
 			fakeNextQemu(t)
 			if _, err := m.afterBoot(ctx, inst, instsettings.Defaults(), setupLaunched, avd.OrientationLandscape,
@@ -1694,9 +1695,9 @@ func TestAfterBootNextPixelRecordChecksHome(t *testing.T) {
 			}
 			want := "pixel"
 			if tc.migrate {
-				want = lightLauncherPackage
+				want = guesthome.Package
 			}
-			for _, sub := range []string{"install -r ", "set-home-activity", "pm uninstall --user 0 " + pixelLauncherPackage} {
+			for _, sub := range []string{"install -r ", "set-home-activity", "pm uninstall --user 0 " + guesthome.ClassicStockPackage} {
 				if n := f.count(sub); (n != 0) != tc.migrate {
 					t.Errorf("%q ran %d times, migrate=%v: %q", sub, n, tc.migrate, f.cmds)
 				}
@@ -1721,7 +1722,7 @@ func TestAfterBootNextFailuresDoNotStopBoot(t *testing.T) {
 	fastDebloatWait(t)
 	s, _ := m.readRegional(i)
 	f := &nextBootFake{
-		packages:   []string{pixelLauncherPackage},
+		packages:   []string{guesthome.ClassicStockPackage},
 		fail:       []string{"wm user-rotation lock", "org.modavd.regional.Regional"},
 		regionalID: s.LocaleRequest.ID,
 	}

@@ -397,10 +397,11 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 			return
 		}
 		// 9a) a resumed setup may already have a game in front. Only migrate HOME on a fresh launch.
-		m.ensureListLauncher(i, mode, m.guestIO(ctx, i))
+		home := m.guestHome()
+		home.EnsureClassic(i, mode == setupLaunched, home.GuestAt(ctx, i))
 		// 9b) the stock launcher stays removed (pixellauncher.go): an older start lost its removal to a restart
 		if mode != setupAdopted {
-			m.ensurePixelLauncherRemoved(ctx, i)
+			m.guestHome().EnsureClassicStockRemoved(ctx, i)
 		}
 	}
 	keepalive := func() {
