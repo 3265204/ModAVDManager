@@ -5,6 +5,7 @@ package emu
 import (
 	"context"
 	"encoding/json"
+	"modavd/internal/emu/hostlaunch"
 	"os"
 	"path/filepath"
 	"slices"
@@ -119,7 +120,7 @@ func TestNextCustomResources(t *testing.T) {
 		if err != nil || boot != mb || in.Config.Value("hw.ramSize") != want || !ok || cores != cpu || in.FPS() != fps {
 			t.Fatalf("boot %d/%v, cfg %v", boot, err, in.Config)
 		}
-		args, err := launchArgsFor(engine.Next, in, 20000, boot, launchOptions{gpuMode: "host"})
+		args, err := launchArgsFor(engine.Next, in, 20000, boot, hostlaunch.ArgsOptions{GPUMode: "host"})
 		if err != nil || !strings.Contains(strings.Join(args, " "), "-memory "+want+" -lowram") {
 			t.Fatalf("launch args: %v/%v", args, err)
 		}

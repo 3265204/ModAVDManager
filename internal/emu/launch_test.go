@@ -44,14 +44,14 @@ var (
 )
 
 func TestBuildLaunchArgs(t *testing.T) {
-	if got := buildLaunchArgs("mas_3", 20030, 4096, launchOptions{headless: true}); !reflect.DeepEqual(got, masArgsHeadless) {
+	if got := hostlaunch.ClassicArgs("mas_3", 20030, 4096, hostlaunch.ArgsOptions{Headless: true}); !reflect.DeepEqual(got, masArgsHeadless) {
 		t.Errorf("headless:\n got %q\nwant %q", got, masArgsHeadless)
 	}
-	if got := buildLaunchArgs("mas_3", 20030, 4096, launchOptions{}); !reflect.DeepEqual(got, masArgsWindow) {
+	if got := hostlaunch.ClassicArgs("mas_3", 20030, 4096, hostlaunch.ArgsOptions{}); !reflect.DeepEqual(got, masArgsWindow) {
 		t.Errorf("window:\n got %q\nwant %q", got, masArgsWindow)
 	}
 	// another instance: only the name, ports and memory move
-	got := buildLaunchArgs("mas_0", 20000, 6144, launchOptions{headless: true})
+	got := hostlaunch.ClassicArgs("mas_0", 20000, 6144, hostlaunch.ArgsOptions{Headless: true})
 	if got[1] != "mas_0" || got[6] != "20000,20001" || got[8] != "20002" || got[13] != "6144" {
 		t.Errorf("mas_0: %q", got)
 	}
@@ -77,13 +77,13 @@ func TestBuildLaunchArgsSound(t *testing.T) {
 	soundless := [][2]string{{"-audio", "none"}, {"-feature", "-VirtioSndCard"}}
 	for _, c := range []struct {
 		name string
-		o    launchOptions
+		o    hostlaunch.ArgsOptions
 		base []string
 	}{
-		{"headless", launchOptions{headless: true, sound: true}, masArgsHeadless},
-		{"window", launchOptions{sound: true}, masArgsWindow},
+		{"headless", hostlaunch.ArgsOptions{Headless: true, Sound: true}, masArgsHeadless},
+		{"window", hostlaunch.ArgsOptions{Sound: true}, masArgsWindow},
 	} {
-		got := buildLaunchArgs("mas_3", 20030, 4096, c.o)
+		got := hostlaunch.ClassicArgs("mas_3", 20030, 4096, c.o)
 		if want := without(c.base, soundless...); !reflect.DeepEqual(got, want) {
 			t.Errorf("%s with sound:\n got %q\nwant %q", c.name, got, want)
 		}
@@ -98,12 +98,12 @@ func TestBuildLaunchArgsSound(t *testing.T) {
 // TestBuildLaunchArgsSavePath: -save-path <dir> right after -memory (ModAVD/ModAVD#231); nothing when "".
 func TestBuildLaunchArgsSavePath(t *testing.T) {
 	dir := `X:\Pictures\ModAVD`
-	got := buildLaunchArgs("mas_3", 20030, 4096, launchOptions{headless: true, savePath: dir})
+	got := hostlaunch.ClassicArgs("mas_3", 20030, 4096, hostlaunch.ArgsOptions{Headless: true, SavePath: dir})
 	want := append(append(append([]string(nil), masArgsHeadless[:14]...), "-save-path", dir), masArgsHeadless[14:]...)
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("save path:\n got %q\nwant %q", got, want)
 	}
-	got = buildLaunchArgs("mas_3", 20030, 4096, launchOptions{sound: true, savePath: dir})
+	got = hostlaunch.ClassicArgs("mas_3", 20030, 4096, hostlaunch.ArgsOptions{Sound: true, SavePath: dir})
 	if k := slices.Index(got, "-save-path"); k < 0 || got[k+1] != dir {
 		t.Errorf("save path with sound: %q", got)
 	}

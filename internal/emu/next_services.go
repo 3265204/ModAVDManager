@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"modavd/internal/emu/bootsetup"
+	"modavd/internal/emu/contract"
 	"os"
 	"strconv"
 	"strings"
@@ -90,9 +91,9 @@ func (p nextServices) id() string {
 }
 
 const (
-	nextProxyFile    = "proxy/" + guest.ProxyDaemonName
-	nextProxyConfig  = "proxy/" + appproxy.ConfigName
-	nextServiceArg   = "modavd.services="
+	nextProxyFile   = "proxy/" + guest.ProxyDaemonName
+	nextProxyConfig = "proxy/" + appproxy.ConfigName
+
 	nextServiceFiles = "boot-completed.sh " + nextProxyFile + " " + nextProxyConfig + " " + guest.AppKeepalive
 )
 
@@ -160,7 +161,7 @@ const nextServiceStart = `
 # may see the newly staged module with the old ID. Do not reuse stale settings
 # or start anything over adb; the next manager cold start applies the update.
 case " $(cat /proc/cmdline) " in
-  *" ` + nextServiceArg + `@PROFILE@ "*) ;;
+  *" ` + contract.NextServiceBootArg + `@PROFILE@ "*) ;;
   *) exit 0 ;;
 esac
 MODDIR=${0%/*}

@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"modavd/internal/emu/contract"
+	"modavd/internal/emu/hostlaunch"
 	"slices"
 	"strings"
 	"testing"
@@ -121,7 +123,7 @@ func TestE25Archive(t *testing.T) {
 		t.Fatal("incomplete or unexpected module")
 	}
 	hook := files["boot-completed.sh"]
-	for _, want := range []string{nextServiceArg + profile.id(), "/proc/cmdline", nextPrintkWrite, "su 2000", "id -u", "-s watch modavd-app-keepalive", "cleanup.lock",
+	for _, want := range []string{contract.NextServiceBootArg + profile.id(), "/proc/cmdline", nextPrintkWrite, "su 2000", "id -u", "-s watch modavd-app-keepalive", "cleanup.lock",
 		nextProxyFile + " start", payload.sums[nextProxyConfig], payload.sums[nextProxyFile], payload.sums[guest.AppKeepalive], "record_service proxy ready", "record_service cleanup ready"} {
 		if !strings.Contains(hook, want) || strings.Contains(files["post-fs-data.sh"], want) {
 			t.Errorf("wrong phase or missing: %s", want)
@@ -196,10 +198,10 @@ func TestE25ABIAndLaunch(t *testing.T) {
 	}{
 		{"rd", profile.id(), true}, {"rd", "bad arg", false}, {"", profile.id(), false}, {"rd", "", false},
 	} {
-		args, err := launchArgsFor(engine.Next, inst, 20030, 6144, launchOptions{gpuMode: "host", nextRamdisk: tc.ramdisk, nextServiceID: tc.id})
+		args, err := launchArgsFor(engine.Next, inst, 20030, 6144, hostlaunch.ArgsOptions{GPUMode: "host", NextRamdisk: tc.ramdisk, NextServiceID: tc.id})
 		cmd := strings.Join(args, " ")
 		if err != nil || slices.Index(args, "-append") < 0 || strings.Count(cmd, "-append") != 1 || strings.Contains(cmd, "sensitive") ||
-			strings.Contains(cmd, nextServiceArg) != tc.want || (tc.want && !strings.Contains(cmd, nextServiceArg+profile.id())) {
+			strings.Contains(cmd, contract.NextServiceBootArg) != tc.want || (tc.want && !strings.Contains(cmd, contract.NextServiceBootArg+profile.id())) {
 			t.Fatal(args, err)
 		}
 	}
@@ -294,7 +296,7 @@ func TestE25R2StaleAdoptedProfileNeverStarts(t *testing.T) {
 		guard := strings.Index(s, `case " $(cat /proc/cmdline) " in`)
 		stop := strings.Index(s, "*) exit 0 ;;")
 		worker := strings.Index(s, "start_cleanup()")
-		if guard < 0 || stop <= guard || worker <= stop || !strings.Contains(s, nextServiceArg+p.id()) {
+		if guard < 0 || stop <= guard || worker <= stop || !strings.Contains(s, contract.NextServiceBootArg+p.id()) {
 			t.Fatal("stale profile guard must precede all worker starts")
 		}
 		return

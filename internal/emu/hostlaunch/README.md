@@ -10,3 +10,5 @@
 进程环境见 environment.go：由私有 ADB 环境、引擎自身数据目录、宿主图形设置和每次启动的额外选项组合。KeymapEnv 负责把窗口回调绑定到实例，不决定是否应该启用按键映射。
 
 截图目录的选择与创建见 screenshots.go；WHPX 同步磁盘参数和 _CST 表由 syncio_windows_args.go 决定。诊断上一次启动遗留的共享内存属于 diag。
+
+ClassicArgs 和 NextArgs 构造各自引擎的命令行，接受明确的启动选项；黄金测试约束现有参数不变。进程能否归属某实例和何时启动仍由各自的入口处理。

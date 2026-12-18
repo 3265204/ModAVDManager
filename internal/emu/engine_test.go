@@ -2,6 +2,7 @@ package emu
 
 import (
 	"encoding/json"
+	"modavd/internal/emu/hostlaunch"
 	"reflect"
 	"slices"
 	"strings"
@@ -53,13 +54,13 @@ func TestOpsForClassic(t *testing.T) {
 	if s := ops.Spec(); s.Kind != engine.Classic {
 		t.Errorf("Spec().Kind = %q, want %q", s.Kind, engine.Classic)
 	}
-	o := launchOptions{headless: true}
+	o := hostlaunch.ArgsOptions{Headless: true}
 	got, err := ops.LaunchArgs("mas_3", 20030, 4096, o)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := buildLaunchArgs("mas_3", 20030, 4096, o); !reflect.DeepEqual(got, want) {
-		t.Errorf("LaunchArgs = %q, want buildLaunchArgs %q", got, want)
+	if want := hostlaunch.ClassicArgs("mas_3", 20030, 4096, o); !reflect.DeepEqual(got, want) {
+		t.Errorf("LaunchArgs = %q, want hostlaunch.ClassicArgs %q", got, want)
 	}
 }
 

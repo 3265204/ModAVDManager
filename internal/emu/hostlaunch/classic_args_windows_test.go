@@ -1,6 +1,6 @@
 //go:build windows
 
-package emu
+package hostlaunch
 
 import (
 	"reflect"
@@ -32,26 +32,26 @@ var (
 		"-global", "virtio-blk-pci.ioeventfd=off", "-acpitable", `file=..\..\avd\mas_0.avd\modavd-cst.aml`}
 )
 
-// TestClassicLaunchArgsGolden: buildLaunchArgs keeps the classic engine's exact output.
+// TestClassicLaunchArgsGolden: ClassicArgs keeps the classic engine's exact output.
 func TestClassicLaunchArgsGolden(t *testing.T) {
 	for _, c := range []struct {
 		name    string
 		avdName string
 		console int
 		memory  int
-		o       launchOptions
+		o       ArgsOptions
 		extra   []string
 		want    []string
 	}{
-		{"headless", "mas_3", 20030, 4096, launchOptions{headless: true}, nil, classicGoldenHeadless},
-		{"window, sound, save path", "mas_3", 20030, 6144,
-			launchOptions{sound: true, savePath: `X:\Pictures\ModAVD`}, nil, classicGoldenWindow},
-		{"extra qemu args", "mas_0", 20000, 3072, launchOptions{headless: true},
+		{"Headless", "mas_3", 20030, 4096, ArgsOptions{Headless: true}, nil, classicGoldenHeadless},
+		{"window, Sound, save path", "mas_3", 20030, 6144,
+			ArgsOptions{Sound: true, SavePath: `X:\Pictures\ModAVD`}, nil, classicGoldenWindow},
+		{"extra qemu args", "mas_0", 20000, 3072, ArgsOptions{Headless: true},
 			[]string{"-global", "virtio-blk-pci.ioeventfd=off", "-acpitable", `file=..\..\avd\mas_0.avd\modavd-cst.aml`},
 			classicGoldenExtra},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			if got := buildLaunchArgs(c.avdName, c.console, c.memory, c.o, c.extra...); !reflect.DeepEqual(got, c.want) {
+			if got := ClassicArgs(c.avdName, c.console, c.memory, c.o, c.extra...); !reflect.DeepEqual(got, c.want) {
 				t.Errorf("changed:\n got %q\nwant %q", got, c.want)
 			}
 		})

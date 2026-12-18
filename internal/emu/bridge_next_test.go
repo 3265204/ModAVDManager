@@ -2,6 +2,7 @@ package emu
 
 import (
 	"fmt"
+	"modavd/internal/emu/hostlaunch"
 	"os"
 	"slices"
 	"strings"
@@ -104,7 +105,7 @@ func TestNextBridgeLaunchArgs(t *testing.T) {
 		map[string]string{instsettings.NDKFastSigsegvEnv: longName})
 	play := &avd.Instance{Engine: engine.Next, Name: "mas_3", Config: avd.NewIni()}
 	play.Config.Set("image.sysdir.1", "system-images/android-37.0/google_apis_playstore/x86_64/")
-	base, err := launchArgsFor(engine.Next, play, 20030, 6144, launchOptions{gpuMode: "host", nextRamdisk: "rd.img"})
+	base, err := launchArgsFor(engine.Next, play, 20030, 6144, hostlaunch.ArgsOptions{GPUMode: "host", NextRamdisk: "rd.img"})
 	if err != nil {
 		t.Fatal(err)
 	}

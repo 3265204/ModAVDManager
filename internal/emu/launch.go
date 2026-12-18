@@ -28,117 +28,6 @@ import (
 // adbServerStartTimeout is how long a launch waits for the private server (AUTO-MAS ensure_adb_server default).
 const adbServerStartTimeout = 20 * time.Second
 
-const balloonDevice = "virtio-balloon-pci,free-page-reporting=on"
-
-// buildLaunchArgs is the emulator.exe argument list: AUTO-MAS build_launch_args item for item, then no netsim (each
-// switch was verified on real instances; the long reasons for AUTO-MAS's switches are in its docstring):
-//   - cold boot (-no-snapshot), like MAS does with LDPlayer / MuMu every round;
-//   - no boot animation (-no-boot-anim) without a window, and on Windows with one too: there the manager's boot
-//     cover hides the window until the boot is done (overlay.go), so nobody sees it, and without it the boot
-//     completes 1–2.5 s sooner (12-11, a windowed 4-core instance: 27.3–28.7 -> 26.2 s until start returns). The
-//     cover is Windows only (overlay_other.go), so a window elsewhere keeps the animation as its only sign of
-//     progress (skipBootAnim);
-//   - -audio none and -feature -VirtioSndCard: no host sound and no guest sound card (the image's virtio-snd ignores
-//     hw.audio*); qemu CPU on the 1999 main screen 147% -> 104%. Both are left out only for a boot that gets sound
-//     (o.sound): the instance's sound mode (avd.SoundModeMeta; ModAVD/ModAVD#226, #373) is "always", or "window"
-//     and this boot has the window; the emulator shows its volume button exactly when it was not started with
-//     -audio none;
-//   - -save-path: the folder the emulator's screenshot button saves to (o.savePath, hostlaunch.ScreenshotSavePath;
-//     ModAVD/ModAVD#231); left out when empty, and the emulator keeps its own default;
-//   - -memory: the instance's own setting (avd.MemoryFor), hw.ramSize is left alone;
-//   - the Windows balloon (free page reporting) is on; QuickbootFileBacked has to be off for it, or the guest RAM is
-//     a file mapping whose pages qemu cannot drop;
-//   - VulkanBatchedDescriptorSetUpdate: without it Endfield's render thread spent 67.5% in synchronous
-//     vkAllocateDescriptorSets round trips;
-//   - disk write-through: the guest sends no flushes, yet a hard kill keeps what was written (nobarrier broke 3/3
-//     AVDs, this 6/6 survived). Everything after -qemu belongs to QEMU, so it comes last;
-//   - no netsim (-WiFiPacketStream, -BluetoothEmulation, -Uwb): all emulators of a Windows user share one netsimd
-//     (found in TMPDIR, else %LOCALAPPDATA%\Temp), and once it wedges no instance on the machine boots (ModAVDManager
-//     #32). Wi-Fi then comes from the emulator's own hostapd and slirp, where it falls back when netsim is unreachable;
-//     no Bluetooth, which the first boot turns off anyway. Uwb is on in the SDK defaults, only the image keeps it off.
-//
-// qemuExtra comes last, still inside the -qemu part: the manager's own QEMU arguments (hostlaunch.SyncIOArgs).
-//
-// On Windows the guest kernel also gets tsc=nowatchdog (tscNoWatchdogArgs).
-//
-// The window is not an instance option: it is decided at boot by whoever starts it.
-func buildLaunchArgs(avdName string, console, memoryMB int, o launchOptions, qemuExtra ...string) []string {
-	args := []string{
-		"-avd", avdName,
-		"-no-snapshot",
-		"-gpu", "host",
-		"-ports", fmt.Sprintf("%d,%d", console, console+1),
-		"-grpc", strconv.Itoa(console + 2),
-		"-grpc-use-token",
-	}
-	if !o.sound {
-		args = append(args, "-audio", "none")
-	}
-	args = append(args, "-memory", strconv.Itoa(memoryMB))
-	if o.savePath != "" {
-		args = append(args, "-save-path", o.savePath)
-	}
-	if o.headless {
-		args = append(args, "-no-window")
-	}
-	if skipBootAnim(o.headless, root.CurrentPlatform().Windows()) {
-		args = append(args, "-no-boot-anim")
-	}
-	if p := root.CurrentPlatform(); p.MirrorOS == "macos" && p.GuestABI == "arm64-v8a" {
-		// API35 uses guest ANGLE over Vulkan/MoltenVK for GLES3.1 on Apple
-		// Silicon. -gpu host alone selects the older host GLES translation path.
-		args = append(args, "-feature", "GuestAngle,Vulkan")
-	}
-	args = append(args, "-feature", "-QuickbootFileBacked")
-	if !o.sound {
-		args = append(args, "-feature", "-VirtioSndCard")
-	}
-	args = append(args,
-		"-feature", "VulkanBatchedDescriptorSetUpdate",
-		"-feature", "-WiFiPacketStream",
-		"-feature", "-BluetoothEmulation",
-		"-feature", "-Uwb",
-		"-qemu",
-		"-global", "virtio-blk-device.write-cache=off",
-		"-global", "virtio-blk-device.config-wce=off",
-	)
-	// Google's stock QEMU does not implement ModAVD's custom balloon property.
-	if root.CurrentPlatform().Windows() {
-		args = append(args, "-device", balloonDevice)
-	}
-	if root.CurrentPlatform().MirrorOS == "win" {
-		args = append(args, tscNoWatchdogArgs...)
-	}
-	return append(args, qemuExtra...)
-}
-
-// skipBootAnim: the boot animation is left out without a window, and with one where the boot cover hides it (Windows).
-func skipBootAnim(headless, bootCover bool) bool { return headless || bootCover }
-
-// launchOptions are the per-boot choices of buildLaunchArgs. The zero value is a windowed boot without sound or
-// screenshot folder.
-type launchOptions struct {
-	nextPlay      bool
-	nextRamdisk   string
-	nextServiceID string
-	nextBalloon   bool   // enable free page reporting on this Next boot
-	headless      bool   // no window
-	sound         bool   // this boot gets host sound and a guest sound card (avd.SoundMode.Card)
-	savePath      string // -save-path; "" leaves it out
-	gpuMode       string // config.ini hw.gpu.mode; only the new engine reads it (nextGPU)
-}
-
-// tscNoWatchdogArgs keeps the guest on the TSC clocksource for the whole run (ModAVD/ModAVD#110). WHPX gives the
-// guest no kvm-clock, so when the kernel's clocksource watchdog drops the TSC the only clock left is the HPET, which
-// QEMU emulates: every clock read exits to the host. The watchdog compares the TSC against that HPET and gives up on
-// the TSC when an HPET read is slow three times in a row ("hpet read-back delay ..., attempt 3, marking unstable"),
-// which a busy host eventually causes. On a production instance it happened after 13.8 hours; from then on
-// Arknights' render thread spent 72% of its time in read_hpet and the game fell to about 5 fps until the next cold
-// boot. tsc=nowatchdog only takes the TSC out of the watchdog; the boot-time TSC synchronization check still runs, so
-// vCPUs whose TSCs really differ are still caught (unlike tsc=reliable, which skips that check too). "-append" after
-// -qemu is merged into the kernel command line by the emulator, not passed on to QEMU as a replacement.
-var tscNoWatchdogArgs = []string{"-append", "tsc=nowatchdog"}
-
 // launchPlan is what prepareLaunch settled before emulator.exe is started.
 type launchPlan struct {
 	engine       engine.Kind
@@ -316,13 +205,13 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 	if _, err := avd.ApplySound(m.Root, i, sound); err != nil {
 		m.Log.Warnf("实例 %d 的声音设置没能写进 config.ini，这次照样按开机参数开机: %v", i, err)
 	}
-	o := launchOptions{headless: headless, sound: sound, savePath: hostlaunch.ScreenshotSavePath(m.Log, picturesDir),
-		gpuMode: inst.Config.Value("hw.gpu.mode")}
-	o.nextRamdisk = ramdisk
-	o.nextServiceID = serviceID
+	o := hostlaunch.ArgsOptions{Headless: headless, Sound: sound, SavePath: hostlaunch.ScreenshotSavePath(m.Log, picturesDir),
+		GPUMode: inst.Config.Value("hw.gpu.mode")}
+	o.NextRamdisk = ramdisk
+	o.NextServiceID = serviceID
 	span := bootTiming(ctx).Begin("balloon-launch-plan")
-	o.nextBalloon = m.nextBalloonEnabled(settings, ramdisk)
-	if o.nextBalloon {
+	o.NextBalloon = m.nextBalloonEnabled(settings, ramdisk)
+	if o.NextBalloon {
 		span.End("configured")
 	} else {
 		span.End("omitted")
@@ -421,16 +310,16 @@ func (m *Manager) qemuPassthroughArgs(k engine.Kind, inst *avd.Instance, setting
 }
 
 // launchArgsFor is the per-engine dispatcher: the classic branch calls
-// buildLaunchArgs unchanged, the new engine builds its list in launch_next.go.
+// hostlaunch.ClassicArgs unchanged, the new engine builds its list in launch_next.go.
 // k comes from strictEngine; opsFor still keeps its nil check for the day a
 // known engine has no ops yet.
-func launchArgsFor(k engine.Kind, inst *avd.Instance, console, memoryMB int, o launchOptions, qemuExtra ...string) ([]string, error) {
+func launchArgsFor(k engine.Kind, inst *avd.Instance, console, memoryMB int, o hostlaunch.ArgsOptions, qemuExtra ...string) ([]string, error) {
 	ops := opsFor(k)
 	if ops == nil {
 		return nil, errs.Newf(errs.Unsupported, "实例 %d 用的是未知引擎 %q，不能开机", inst.Index, k)
 	}
 	if k == engine.Next {
-		o.nextPlay = inst.NextPlay()
+		o.NextPlay = inst.NextPlay()
 	}
 	return ops.LaunchArgs(inst.Name, console, memoryMB, o, qemuExtra...)
 }
