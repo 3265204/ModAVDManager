@@ -10,6 +10,7 @@ import (
 
 	"modavd/internal/adb"
 	"modavd/internal/avd"
+	emuwindow "modavd/internal/emu/window"
 	"modavd/internal/engine"
 	"modavd/internal/host"
 	"modavd/internal/jsonord"
@@ -69,7 +70,7 @@ func (w *bootWatch) smartMemoryBackground() bool {
 	defer lock.Unlock()
 
 	var viewer host.Process
-	if _, recorded := w.m.readWindowRecord(w.i); recorded {
+	if _, recorded := w.m.windowProcess().Read(w.i); recorded {
 		var ok bool
 		viewer, ok = w.m.windowProgramOf(w.i, &w.q)
 		if !ok {
@@ -86,7 +87,7 @@ func (w *bootWatch) smartMemoryBackground() bool {
 		return false
 	}
 	for _, p := range procs {
-		if !isWindowProgramName(p.Name) || (p.PID == viewer.PID && p.Created == viewer.Created) {
+		if !emuwindow.IsProgramName(p.Name) || (p.PID == viewer.PID && p.Created == viewer.Created) {
 			continue
 		}
 		if !w.smartMemoryOtherViewer(host.Process{PID: p.PID, Created: p.Created}) {
@@ -108,7 +109,7 @@ func (w *bootWatch) smartMemoryOtherViewer(p host.Process) bool {
 	if err != nil {
 		return false
 	}
-	same, known := windowrec.SamePathKnown(image, windowProgramExe(w.m.Root))
+	same, known := windowrec.SamePathKnown(image, emuwindow.Exe(w.m.Root))
 	if !known || !same {
 		return known
 	}

@@ -2,6 +2,7 @@ package emu
 
 import (
 	"fmt"
+	"modavd/internal/emu/hostlaunch"
 	"path/filepath"
 	"strconv"
 
@@ -200,7 +201,7 @@ func requireDiskInfoEngine(in *avd.Instance) (engine.Spec, error) {
 // host or emu types stays here; engine.Spec is the pure data.
 type engineOps interface {
 	Spec() engine.Spec
-	LaunchArgs(avdName string, console, memoryMB int, o launchOptions, qemuExtra ...string) ([]string, error)
+	LaunchArgs(avdName string, console, memoryMB int, o hostlaunch.ArgsOptions, qemuExtra ...string) ([]string, error)
 	ClaimProcess(r *root.Root, p host.Process, i int) bool
 }
 
@@ -263,10 +264,50 @@ func (classicOps) Spec() engine.Spec {
 	return s
 }
 
-func (classicOps) LaunchArgs(avdName string, console, memoryMB int, o launchOptions, qemuExtra ...string) ([]string, error) {
-	return buildLaunchArgs(avdName, console, memoryMB, o, qemuExtra...), nil
+func (classicOps) LaunchArgs(avdName string, console, memoryMB int, o hostlaunch.ArgsOptions, qemuExtra ...string) ([]string, error) {
+	return hostlaunch.ClassicArgs(avdName, console, memoryMB, o, qemuExtra...), nil
 }
 
 func (classicOps) ClaimProcess(r *root.Root, p host.Process, i int) bool {
 	return adb.QemuBelongsTo(r, p, i)
+}
+
+// requireWindows gates operations whose host implementation is still Windows-only.
+// Keeping this check at the public operation boundary prevents a non-Windows stub
+// from creating markers, metadata, locks, or other partial state before failing.
+func requireWindows() error {
+	if !root.CurrentPlatform().Windows() {
+		return errs.New(errs.Unsupported, "当前平台暂不支持此操作")
+	}
+	return nil
+}
+
+// requireLifecycle only opens shared instance operations when the host can prove
+// QEMU ownership, lock files and query ports. In particular a no-cgo Darwin build
+// must fail before creating instance metadata or partial initialization state.
+func requireLifecycle() error {
+	p := root.CurrentPlatform()
+	if p.Supported() && adb.OwnershipSupported {
+		return nil
+	}
+	return errs.New(errs.Unsupported, "当前平台暂不支持实例管理")
+}
+
+// nextOps is the new engine on the emu side: its launch arguments (B4). Process
+// claiming is B5 and is not implemented here.
+type nextOps struct{}
+
+func (nextOps) Spec() engine.Spec {
+	s, _ := engine.For(engine.Next)
+	return s
+}
+
+func (nextOps) LaunchArgs(avdName string, console, memoryMB int, o hostlaunch.ArgsOptions, qemuExtra ...string) ([]string, error) {
+	return hostlaunch.NextArgs(avdName, console, memoryMB, o, qemuExtra...)
+}
+
+func (nextOps) ClaimProcess(r *root.Root, p host.Process, i int) bool {
+	// Only the runtime file in the root's own discovery directory: no run lock,
+	// no executable, no command line (ENGINE-DESIGN §7.5).
+	return adb.QemuBelongsToNext(r, p, i)
 }

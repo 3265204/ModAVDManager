@@ -36,6 +36,4 @@
 
 # Data disks and qcow2
 /internal/emu/disk*              @qiyinxi
-/internal/emu/compact*           @qiyinxi
-/internal/emu/datagrow*          @qiyinxi
-/internal/emu/bridge_backing*    @qiyinxi
+/internal/emu/bridge/backing*    @qiyinxi

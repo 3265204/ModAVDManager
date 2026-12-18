@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	emuwindow "modavd/internal/emu/window"
 	"modavd/internal/host"
 	"modavd/internal/root"
 )
@@ -67,23 +68,23 @@ func TestSmartMemoryCycleWindowState(t *testing.T) {
 				processes = append(processes, host.ProcessCounters{PID: viewer.PID + 1, Created: viewer.Created, Name: viewer.Name})
 			}
 			f := &windowFakes{
-				image: func(host.Process) (string, error) { return windowProgramExe(m.Root), nil },
+				image: func(host.Process) (string, error) { return emuwindow.Exe(m.Root), nil },
 				cmdline: func(p host.Process) ([]string, error) {
 					if p.PID == viewer.PID {
 						if tt.record == "unverified" {
 							return nil, os.ErrPermission
 						}
-						return windowProgramArgs(root.AvdName(i), console, m.Root.AdbServerPort()), nil
+						return emuwindow.Args(root.AvdName(i), console, m.Root.AdbServerPort()), nil
 					}
 					switch tt.unrecorded {
 					case "ownership error":
 						return nil, os.ErrPermission
 					case "unknown args":
-						return []string{windowProgramExe(m.Root)}, nil
+						return []string{emuwindow.Exe(m.Root)}, nil
 					case "other":
-						return windowProgramArgs(root.AvdName(i+1), m.Root.Ports().Console(i+1), m.Root.AdbServerPort()), nil
+						return emuwindow.Args(root.AvdName(i+1), m.Root.Ports().Console(i+1), m.Root.AdbServerPort()), nil
 					default:
-						return windowProgramArgs(root.AvdName(i), console, m.Root.AdbServerPort()), nil
+						return emuwindow.Args(root.AvdName(i), console, m.Root.AdbServerPort()), nil
 					}
 				},
 			}
