@@ -1,4 +1,4 @@
-// 合并自：appproxy_facade.go、approot_facade.go、diag_facade.go、disk_facade.go、gameimport_facade.go、gles32_facade.go、overlay_facade.go、playstore_facade.go、precheck_facade.go、prefetch_facade.go、provision_facade.go、reclaim_facade.go、regional_facade.go、trace_facade.go、watch_facade.go、windowctl_facade.go、kernelsu_facade.go、installerx_facade.go、guestlinker.go、directchain.go、nosigsegv.go、ime.go、next_services.go、next_service_boot.go、bridge_next_lists.go、guestsetup.go、apps.go
+// 合并自：appproxy_facade.go、approot_facade.go、diag_facade.go、disk_facade.go、gameimport_facade.go、gles32_facade.go、overlay_facade.go、playstore_facade.go、precheck_facade.go、prefetch_facade.go、provision_facade.go、reclaim_facade.go、regional_facade.go、trace_facade.go、watch_facade.go、windowctl_facade.go、kernelsu_facade.go、installerx_facade.go、guestlinker.go、bridgegames.go、bridge_backing.go、directchain.go、nosigsegv.go、ime.go、next_services.go、next_service_boot.go、bridge_next_lists.go、guestsetup.go、apps.go
 
 package emu
 
@@ -15,6 +15,8 @@ import (
 	emuappproxy "modavd/internal/emu/appproxy"
 	"modavd/internal/emu/approot"
 	"modavd/internal/emu/bootsetup"
+	emubridgebacking "modavd/internal/emu/bridgebacking"
+	emubridgegames "modavd/internal/emu/bridgegames"
 	"modavd/internal/emu/contract"
 	emudiag "modavd/internal/emu/diag"
 	"modavd/internal/emu/directchain"
@@ -3431,4 +3433,75 @@ func (m *Manager) openApp(ctx context.Context, i int, t AppTarget) *AppLaunch {
 
 func (m *Manager) LaunchApp(ctx context.Context, i int, t AppTarget) (*LaunchResult, error) {
 	return m.appLauncher().LaunchApp(ctx, i, t)
+}
+
+// ==================== bridgegames.go ====================
+// Thin facade forwarding the execution bridge game gate list to internal/emu/bridgegames.
+const (
+	gateManagedProp = emubridgegames.GateManagedProp
+	gateOnPrefix    = emubridgegames.GateOnPrefix
+	gateTargetProp  = emubridgegames.GateTargetProp
+)
+
+type bridgeGamesState = emubridgegames.State
+
+func readBridgeGamesState(out string) bridgeGamesState { return emubridgegames.ReadState(out) }
+
+func bridgeGamesScript(s bridgeGamesState, want []string) string {
+	return emubridgegames.Script(s, want)
+}
+
+func bridgeGamesOff(s bridgeGamesState, want []string) []string { return emubridgegames.Off(s, want) }
+
+func bridgeGamesOn(s bridgeGamesState, want []string) []string { return emubridgegames.On(s, want) }
+
+func bridgeGamesReport(i int, want []string, desc string, now bridgeGamesState) (warn bool, msg string) {
+	return emubridgegames.Report(i, want, desc, now)
+}
+
+func (m *Manager) bridgeGamesService() emubridgegames.Service {
+	return emubridgegames.Service{
+		Log:        m.Log,
+		Shell:      m.shell,
+		Su:         m.su,
+		BridgeProp: bridgeProp,
+	}
+}
+
+func (m *Manager) switchBridgeGames(ctx context.Context, i int, s bridgeGamesState, want []string) (bridgeGamesState, bool) {
+	return m.bridgeGamesService().Switch(ctx, i, s, want)
+}
+
+func (m *Manager) setupBridgeGames(ctx context.Context, inst *avd.Instance, settings instsettings.Settings) {
+	m.bridgeGamesService().Setup(ctx, inst, settings)
+}
+
+// ==================== bridge_backing.go ====================
+// Thin facade forwarding executable-bridge overlay backing checks to internal/emu/bridgebacking.
+const bridgeBackingFile = emubridgebacking.BackingFile
+
+type (
+	backingProof = emubridgebacking.Proof
+	backingDisk  = emubridgebacking.Disk
+)
+
+func (m *Manager) bridgeBackingService() emubridgebacking.Service {
+	return emubridgebacking.Service{
+		Root:        m.Root,
+		Log:         m.Log,
+		QemuImgInfo: m.qemuImgInfo,
+		RunQemuImg:  m.runQemuImg,
+	}
+}
+
+func (m *Manager) prepareBridgeBackings(ctx context.Context, in *avd.Instance) error {
+	return m.bridgeBackingService().Prepare(ctx, in)
+}
+
+func (m *Manager) inspectBridgeDisk(ctx context.Context, overlay, target string, standard bool) (*backingDisk, error) {
+	return m.bridgeBackingService().Inspect(ctx, overlay, target, standard)
+}
+
+func (m *Manager) rebaseBridgeCopy(ctx context.Context, repair backingDisk) error {
+	return m.bridgeBackingService().Rebase(ctx, repair)
 }

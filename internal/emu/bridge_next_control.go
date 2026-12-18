@@ -11,7 +11,6 @@ import (
 	"modavd/internal/emu/nextbridge"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
-	"modavd/internal/guestpatch"
 	"modavd/internal/instsettings"
 	"modavd/internal/jsonord"
 )
@@ -22,16 +21,11 @@ import (
 const nextBridgeRecovery = "restore-stock"
 
 func nextBridgeID() string {
-	f := nextBridgeProfile().Files
-	return guestpatch.SHA256Hex([]byte(f[0].SHA256 + f[1].SHA256))
+	return nextbridge.BridgeID(nextBridgePinnedPair())
 }
 
 func nextBridgeSupported(in *avd.Instance) bool {
-	if !in.NextPlay() || !bridgeGuestSupported(in.Config) {
-		return false
-	}
-	spec, ok := engine.For(in.Engine)
-	return ok && spec.Features.ModuleBridge && engine.Offered(spec)
+	return nextbridge.Supported(in)
 }
 
 func (m *Manager) nextBridgePair() (*nextBridgePair, error) {
@@ -42,17 +36,7 @@ func (m *Manager) nextBridgePair() (*nextBridgePair, error) {
 // Prefer the stock translation library for auto only. Never change TOML or
 // override an explicit request for the patch or an opt-out from KernelSU.
 func nextBridgeSettings(s *instsettings.Settings) error {
-	if s.NextKernelSU == "off" {
-		return errs.New(errs.NotReady, "新引擎执行桥需要启用 KernelSU")
-	}
-	if s.NDKTablePatch && s.Source(instsettings.KeyNDKTablePatch) != instsettings.Auto {
-		return errs.New(errs.NotReady, "新引擎执行桥需要原厂转译库，请将 guest.ndk_table_patch 设为 false 或 auto")
-	}
-	if _, err := encodeNextBridgeLists(s); err != nil {
-		return err
-	}
-	s.NDKTablePatch = false
-	return nil
+	return nextbridge.Settings(s)
 }
 
 // A per-boot copy is consumed by both launch and normal module maintenance.
@@ -161,9 +145,9 @@ func (m *Manager) finishNextBridgeStart(ctx context.Context, in *avd.Instance, m
 }
 
 const (
-	nextBridgeTrialMarked   = "MODAVD_BRIDGE_FALLBACK"
-	nextBridgeTrialUnmarked = "MODAVD_BRIDGE_FALLBACK_UNMARKED"
-	nextBridgeTrialCleared  = "MODAVD_BRIDGE_TRIAL_CLEARED"
+	nextBridgeTrialMarked   = nextbridge.TrialMarked
+	nextBridgeTrialUnmarked = nextbridge.TrialUnmarked
+	nextBridgeTrialCleared  = nextbridge.TrialCleared
 )
 
 // nextBridgeFallback checks the active, pinned module on this completed
@@ -182,50 +166,7 @@ func (m *Manager) nextBridgeFallback(ctx context.Context, i int, bootID string, 
 }
 
 func nextBridgeFallbackScript(bootID string, clearTrial bool) (script, receipt string) {
-	f := nextBridgeProfile().Files
-	script = `set -e
-[ "$(getprop sys.boot_completed)" = 1 ]
-[ "$(cat /proc/sys/kernel/random/boot_id)" = ` + bootID + ` ]
-[ -n "$(getprop ro.boot.modavd.bridge.games)" ]
-entry=$(getprop ro.dalvik.vm.native.bridge)
-[ -n "$entry" ] && [ "$entry" != libmodavd_bridge.so ] || exit 1
-su 0 sh -c ` + "'" + `set -e
-[ "$(getenforce)" = Enforcing ]
-[ "$(cat /proc/sys/kernel/random/boot_id)" = ` + bootID + ` ]
-mod=` + nextModuleDir + `
-[ "$(realpath "$mod")" = "$mod" ] && [ -d "$mod" ] && [ ! -L "$mod" ] || exit 1
-[ "$(stat -c %u:%g "$mod")" = 0:0 ]
-for flag in disable remove; do
-  [ ! -e "$mod/$flag" ] && [ ! -L "$mod/$flag" ] || exit 1
-done
-` + nextBridgeDirCheck + `
-bridge_pair_dir "$mod/bridge"
-check() {
-  digest=$(sha256sum "$mod/bridge/$1")
-  [ "${digest%% *}" = "$2" ]
-}
-check ` + f[0].Name + " " + f[0].SHA256 + `
-check ` + f[1].Name + " " + f[1].SHA256 + `
-trial="$mod/.bridge-starting"
-`
-	if !clearTrial {
-		script += `if [ ! -e "$trial" ] && [ ! -L "$trial" ]; then
-  echo ` + nextBridgeTrialUnmarked + `
-  exit 0
-fi
-`
-	}
-	script += `[ "$(realpath "$trial")" = "$trial" ] && [ -d "$trial" ] && [ ! -L "$trial" ] || exit 1
-[ "$(stat -c %u:%g "$trial")" = 0:0 ]
-`
-	receipt = nextBridgeTrialMarked
-	if clearTrial {
-		script += `[ "$(getprop ro.dalvik.vm.native.bridge)" = libndk_translation.so ]
-rmdir "$trial"
-`
-		receipt = nextBridgeTrialCleared
-	}
-	return script + "echo " + receipt + "'", receipt
+	return nextbridge.FallbackScript(nextBridgePinnedPair(), nextModuleDir, nextBridgeDirCheck, bootID, clearTrial)
 }
 
 // Only an explicit command, on a stopped instance. Never take down a game
@@ -378,15 +319,5 @@ func (m *Manager) nextBridgeCommand(ctx context.Context, i int, action string) (
 // Keep the underlying start error and its code. An incomplete identity is never
 // permission to stop by PID; the user can request a normal stop by instance.
 func nextBridgeUnverifiedQemuError(i int, pid uint32, cause error) error {
-	message := fmt.Sprintf("无法核对实例 %d 的 QEMU（PID %d）创建时间，未自动关机", i, pid)
-	switch cause {
-	case nil:
-		cause = errBootStopped
-	case errBootStopped:
-		// The automatic stop was refused; the running guest did not shut down.
-	default:
-		message = fmt.Sprintf("无法核对实例 %d 的 QEMU（PID %d）创建时间，未自动关机：%s", i, pid, errs.As(cause).Message)
-	}
-	return errs.Wrap(errs.CodeOf(cause), cause, message).
-		WithAdvice(fmt.Sprintf("请确认实例 %d 仍在运行后，通过管理器正常关机，或在同一根目录运行 modavd stop %d", i, i))
+	return nextbridge.UnverifiedQemuError(i, pid, cause)
 }

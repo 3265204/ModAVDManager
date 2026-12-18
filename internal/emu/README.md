@@ -12,7 +12,8 @@
 | 普通关机、重试、何时退到强制终止 | [shutdown](shutdown/) 的 Execute / Policy.Run | [stop.go](stop.go) 绑定实例并持锁，[stop_backend.go](stop_backend.go) 提供针对目标进程的实际操作 |
 | ADB 等待、收养进程或继续未完成的设置 | [bootwait](bootwait/)、[bootsetup](bootsetup/)、[runtimeproc](runtimeproc/) | [start.go](start.go) 共享同一次启动的锁、进程身份和取消原因 |
 | 宿主启动参数、开机后调优 | [hostlaunch](hostlaunch/) 和 [hostsched](hostsched/) | [afterboot.go](afterboot.go) 将宿主和 [guesttune](guesttune/) 客体步骤编排在一起 |
-| 执行桥的跨重启进度、备份回写、内容核对 | [bridgeboot](bridgeboot/)、[bridgepayload](bridgepayload/)、[bridgejournal](bridgejournal/)、[bridgebackup](bridgebackup/) | [bridge_recovery.go](bridge_recovery.go) 保持原实例的事务锁，绑定历史进程与实际操作 |
+| 执行桥的跨重启进度、备份回写、内容核对 | [bridgeboot](bridgeboot/)、[bridgepayload](bridgepayload/)、[bridgejournal](bridgejournal/)、[bridgebackup](bridgebackup/)、[bridgebacking](bridgebacking/) | [bridge_recovery.go](bridge_recovery.go) 保持原实例的事务锁，绑定历史进程与实际操作；覆盖层后备镜像校验在 [launch.go](launch.go) 前完成 |
+| 执行桥的游戏名单属性与回读 | [bridgegames](bridgegames/) | [afterboot.go](afterboot.go) 与 [facades.go](facades.go) 绑定本轮客体连接和属性写入时机 |
 | 客体桌面与图形渲染 | [guesthome](guesthome/)、[guesttune](guesttune/) | [facades.go](facades.go) 绑定选定的客体操作；[bootsetup](bootsetup/) 决定首启步骤 |
 | 客体库补丁挂不挂、状态怎么判、覆盖层烘焙计划 | [guestfix](guestfix/) | [guestfix.go](guestfix.go)、[guestbake.go](guestbake.go) 绑定本轮 ADB、锁和推送；[afterboot.go](afterboot.go) 决定何时执行 |
 | 系统安装器要不要装、失败后怎么恢复 | [installerx](installerx/) | [facades.go](facades.go) 转接 Manager 调用，[bridge.go](bridge.go) 与 [start.go](start.go) 绑定锁、重启与恢复顺序 |
@@ -54,6 +55,8 @@
 - [bridgepayload/](bridgepayload/README.md)：执行桥文件清单和摘要比对，不执行安装。
 - [bridgejournal/](bridgejournal/README.md)：执行桥恢复记录和重试判定，不做回滚。
 - [bridgebackup/](bridgebackup/README.md)：执行桥离线覆盖层备份、校验与回滚文件。
+- [bridgebacking/](bridgebacking/README.md)：执行桥覆盖层后备镜像记录、校验与 rebase。
+- [bridgegames/](bridgegames/README.md)：执行桥游戏名单属性、两步切换与报告。
 - [guesthome/](guesthome/README.md)：客体桌面安装、迁移和校验。
 - [guestfix/](guestfix/README.md)：客体库补丁协议、挂载判定和覆盖层烘焙规则。
 - [guestlinker/](guestlinker/README.md)：API 37 linker64 符号名别名挂载与缓存记录。
