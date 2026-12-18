@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"modavd/internal/emu/bootsetup"
 	"os"
 	"path/filepath"
 	"strings"
@@ -276,7 +277,7 @@ func TestE25R3SameBootStartRetriesRequiredProxyReceipt(t *testing.T) {
 	// A temporary write failure on adoption must not eat the only copy
 	// of the launch intent, even when ordinary setup has already expired.
 	if err := m.writeSetupMarker(in.Index, setupMarker{QemuPID: q.PID, QemuCreated: q.Created,
-		ValidUntil: time.Now().Add(-time.Hour).Unix(), NextServices: &nextServiceExpect{Proxy: true}}); err != nil {
+		ValidUntil: time.Now().Add(-time.Hour).Unix(), NextServices: &bootsetup.ServiceExpectation{Proxy: true}}); err != nil {
 		t.Fatal(err)
 	}
 	blocked := m.nextServiceBootPath(in.Index)
@@ -289,13 +290,13 @@ func TestE25R3SameBootStartRetriesRequiredProxyReceipt(t *testing.T) {
 	if err := os.Remove(blocked); err != nil {
 		t.Fatal(err)
 	}
-	if mk, ok := m.readSetupMarker(in.Index); !ok || !mk.matches(q) || mk.NextServices == nil || !mk.NextServices.Proxy {
+	if mk, ok := m.readSetupMarker(in.Index); !ok || !mk.Matches(q) || mk.NextServices == nil || !mk.NextServices.Proxy {
 		t.Fatal("lost the only proxy intent on write failure")
 	}
 	// The original launch wanted a proxy, but the settings for the next
 	// cold boot now say off. Re-reading metadata would silently drop the check.
 	if err := m.writeSetupMarker(in.Index, setupMarker{QemuPID: q.PID, QemuCreated: q.Created,
-		ValidUntil: time.Now().Add(time.Hour).Unix(), NextServices: &nextServiceExpect{Proxy: true}}); err != nil {
+		ValidUntil: time.Now().Add(time.Hour).Unix(), NextServices: &bootsetup.ServiceExpectation{Proxy: true}}); err != nil {
 		t.Fatal(err)
 	}
 	start := func(wantFail bool) {
@@ -404,7 +405,7 @@ func TestNextProxyStatusRequiresReceiptForCurrentGuest(t *testing.T) {
 	// Expired tuning and no start lock: a failed first write has not
 	// transferred this boot's proxy requirement out of the marker yet.
 	mk := setupMarker{QemuPID: q.PID, QemuCreated: q.Created, ValidUntil: time.Now().Add(-time.Hour).Unix(),
-		NextServices: &nextServiceExpect{Proxy: true}}
+		NextServices: &bootsetup.ServiceExpectation{Proxy: true}}
 	if err := m.writeSetupMarker(i, mk); err != nil {
 		t.Fatal(err)
 	}
@@ -412,7 +413,7 @@ func TestNextProxyStatusRequiresReceiptForCurrentGuest(t *testing.T) {
 	q.Created++
 	check(string(StatusOnline), 0)
 	q.Created--
-	rec, err := m.trackNextServiceBoot(i, q, testBootA, mk.NextServices)
+	rec, err := m.trackNextServiceBoot(i, q, testBootA, (*nextServiceExpect)(mk.NextServices))
 	if err != nil || rec == nil || !rec.Expect.Proxy {
 		t.Fatalf("lost launch intent: %+v %v", rec, err)
 	}

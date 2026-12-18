@@ -399,13 +399,6 @@ func (m *Manager) lockBridgeOperation(i int) (*host.FileLock, error) {
 	return lock, nil
 }
 
-// setupMarkerPath is <root>\avd\.mas_<i>.setup: written by a start that launched qemu (it holds that qemu's PID and
-// creation time) and removed once the whole after-boot setup is done. A later start that adopts the same qemu and
-// finds the marker treats the boot as fresh: the cancelled / timed-out start never got to the one-time steps.
-func (m *Manager) setupMarkerPath(i int) string {
-	return filepath.Join(m.Root.AvdHome(), "."+root.AvdName(i)+".setup")
-}
-
 // guestLockPath is <root>\avd\.mas_<i>.guest.lock, held while a modavd process does something in the guest that a
 // zygote restart would break (InstallAPK). A start that owes the Vulkan fix of this boot (setup marker) mounts it, which
 // restarts zygote, only when it can take this lock.

@@ -3,6 +3,7 @@ package emu
 import (
 	"context"
 	"fmt"
+	"modavd/internal/emu/bootsetup"
 	"path/filepath"
 	"time"
 
@@ -314,7 +315,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 		timeout = DefaultBootTimeout
 	}
 	// how long after qemu started a marker this start writes stays good (a long timeout_s gives a later deadline)
-	window := setupMarkerWindow(timeout)
+	window := bootsetup.Window(timeout)
 	prog := &progressor{fn: opt.Progress}
 	var stopBefore bootRecord
 
@@ -426,7 +427,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 		if marker == nil {
 			return err
 		}
-		return withSetupAdvice(err, setupAdvice(marker.until(), time.Now()))
+		return bootsetup.WithAdvice(err, bootsetup.Advice(marker.Until(), time.Now()))
 	}
 	onQemu := func(q host.Process) {
 		watchQemu(q)
@@ -499,13 +500,13 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			prog.emit("launch", fmt.Sprintf("实例 %d 已在运行（pid %d），不重新开机", i, p.PID), progressLaunch)
 			adopted, adoptedAt = &p, time.Now()
 			mk, ok := m.readSetupMarker(i)
-			if ok && mk.matches(p) {
+			if ok && mk.Matches(p) {
 				// The receipt requirement is not subject to the deadline on
 				// resuming ordinary boot tuning.
-				nextIntent = mk.NextServices
+				nextIntent = (*nextServiceExpect)(mk.NextServices)
 			}
 			now := time.Now()
-			switch use, stale := setupMarkerUse(mk, ok, p, now); {
+			switch use, stale := bootsetup.Use(mk, ok, p, now); {
 			case use:
 				m.Log.Infof("实例 %d 这次开机后的设置还没做完（拉起它的那次启动被取消或超时了），这次接着做完", i)
 				if mk.QemuPID == 0 {
@@ -514,7 +515,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 				}
 				if mk.ValidUntil == 0 {
 					// written by an older modavd: keep the deadline it was just judged by, so the messages can name it
-					mk.ValidUntil = mk.deadline(p).Unix()
+					mk.ValidUntil = mk.Deadline(p).Unix()
 				}
 				// this start works on the boot now: what status waits for until the setup's record comes (bootready.go)
 				mk.AliveMS = readyClockMS()
@@ -530,8 +531,8 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			case stale:
 				// this boot has run long enough to be in use; the interrupted start is long past
 				why := "读不出这次开机的时间"
-				if d := mk.deadline(p); !d.IsZero() {
-					why = "接着做设置的期限 " + clockText(d, now) + " 已过"
+				if d := mk.Deadline(p); !d.IsZero() {
+					why = "接着做设置的期限 " + bootsetup.ClockText(d, now) + " 已过"
 				}
 				m.Log.Infof("实例 %d 的开机设置标记已过期（%s），按已在运行的实例处理，客体库补丁等下次开机再挂", i, why)
 				// Keep the only copy of a pending proxy requirement until
@@ -627,7 +628,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			// qemu's own start). Before the overlay: the round is published first.
 			marker = &setupMarker{EmulatorPID: p.PID, EmulatorCreated: p.Created, LogFile: plan.logPath,
 				Orientation: inst.Orientation(), ValidUntil: launchedAt.Add(window).Unix(), AliveMS: readyClockMS(), Round: roundID,
-				NextServices: nextIntent}
+				NextServices: (*bootsetup.ServiceExpectation)(nextIntent)}
 			roundPublished = m.writeSetupMarker(i, *marker) == nil
 			coverWindow(launchWindow, host.Process{})
 			if launchWindow && inst.Engine == engine.Next {
@@ -831,7 +832,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	orientation := inst.Orientation()
 	var owedUntil time.Time // the deadline the deferred-mount warning names
 	if marker != nil {
-		owedUntil = marker.until()
+		owedUntil = marker.Until()
 		if marker.Orientation != "" {
 			orientation = marker.Orientation
 		}

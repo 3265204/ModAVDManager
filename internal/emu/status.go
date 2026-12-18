@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"modavd/internal/emu/bootsetup"
 	"slices"
 	"strconv"
 	"sync"
@@ -46,7 +47,7 @@ func (m *Manager) closingItself(i int, p host.Process, answered bool, now time.T
 		return false
 	}
 	mk, ok := m.readSetupMarker(i)
-	use, _ := setupMarkerUse(mk, ok, p, now)
+	use, _ := bootsetup.Use(mk, ok, p, now)
 	return !use
 }
 

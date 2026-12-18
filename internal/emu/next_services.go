@@ -3,6 +3,7 @@ package emu
 import (
 	"fmt"
 	"maps"
+	"modavd/internal/emu/bootsetup"
 	"os"
 	"strconv"
 	"strings"
@@ -219,10 +220,7 @@ start_cleanup() {
 if start_cleanup; then record_service cleanup ready; else record_service cleanup failed; fi
 `
 
-type nextServiceExpect struct {
-	Proxy   bool `json:"proxy,omitempty"`
-	Cleanup bool `json:"cleanup,omitempty"`
-}
+type nextServiceExpect bootsetup.ServiceExpectation
 
 func (p nextServices) expect() nextServiceExpect {
 	return nextServiceExpect{Proxy: len(p.proxy) > 0, Cleanup: p.clean}

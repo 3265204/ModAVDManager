@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"modavd/internal/emu/bootsetup"
 	"os"
 	"path"
 	"path/filepath"
@@ -743,9 +744,9 @@ func guestFixDeferredMessage(i int, profiles []guestpatch.Profile, b mountBlocke
 	case until.IsZero():
 		retry = b.then + "再 start 一次，或下次开机自动挂"
 	case !now.Before(until):
-		retry = "这次开机接着做设置的期限（" + clockText(until, now) + "）已过，等下次开机自动挂"
+		retry = "这次开机接着做设置的期限（" + bootsetup.ClockText(until, now) + "）已过，等下次开机自动挂"
 	default:
-		retry = b.then + "在 " + clockText(until, now) + " 前再 start 一次，过了这个时间就等下次开机自动挂"
+		retry = b.then + "在 " + bootsetup.ClockText(until, now) + " 前再 start 一次，过了这个时间就等下次开机自动挂"
 	}
 	names := make([]string, len(profiles))
 	for k, p := range profiles {

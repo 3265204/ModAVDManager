@@ -76,7 +76,7 @@ func (m *Manager) applyBootRotation(ctx context.Context, inst *avd.Instance, ori
 	rot := bootUserRotation(inst, orientation)
 	if marker, ok := m.readSetupMarker(i); ok && marker.ClickedRotation != nil {
 		q, running, _ := startFindQemu(m, i)
-		if n := *marker.ClickedRotation; running && marker.matches(q) && n >= 0 && n <= 3 {
+		if n := *marker.ClickedRotation; running && marker.Matches(q) && n >= 0 && n <= 3 {
 			orientation, rot = marker.Orientation, n
 		}
 	}

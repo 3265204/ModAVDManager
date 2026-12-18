@@ -3,6 +3,7 @@ package emu
 import (
 	"context"
 	"modavd/internal/emu/bootready"
+	"modavd/internal/emu/bootsetup"
 	"modavd/internal/emu/contract"
 	"modavd/internal/host"
 	"time"
@@ -32,7 +33,7 @@ func (m *Manager) readiness() bootready.Store {
 		Write: func(p string, b []byte, t string) error { return readyWrite(p, b, t) },
 		Marker: func(i int, q host.Process, now time.Time) (bootready.Marker, bool) {
 			mk, ok := m.readSetupMarker(i)
-			use, _ := setupMarkerUse(mk, ok, q, now)
+			use, _ := bootsetup.Use(mk, ok, q, now)
 			return bootready.Marker{Round: mk.Round, AliveMS: mk.AliveMS}, use
 		},
 		ReleaseHeartbeat: m.releaseSetupMarker,

@@ -58,7 +58,7 @@ func (m *Manager) windowProgramWindowClosing(i int, q host.Process) bool {
 func (m *Manager) windowBootIdentity(i int, q host.Process) windowrec.Record {
 	if mk, ok := m.readSetupMarker(i); ok {
 		sameLauncher := mk.EmulatorPID != 0 && mk.EmulatorPID == q.PID && mk.EmulatorCreated == q.Created
-		if sameLauncher || mk.matches(q) {
+		if sameLauncher || mk.Matches(q) {
 			return windowrec.Record{QemuPID: mk.QemuPID, QemuCreated: mk.QemuCreated,
 				EmulatorPID: mk.EmulatorPID, EmulatorCreated: mk.EmulatorCreated}
 		}

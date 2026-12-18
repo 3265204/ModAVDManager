@@ -136,7 +136,7 @@ func (m *Manager) finishUserOrientationLocked(ctx context.Context, i int, q host
 	if err := avd.SaveUserOrientationLocked(m.Root, i, orientation); err != nil {
 		return err
 	}
-	pending = pending && marker.matches(q)
+	pending = pending && marker.Matches(q)
 	if angle == "" && !pending {
 		return nil
 	}

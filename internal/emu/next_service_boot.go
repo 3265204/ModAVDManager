@@ -104,5 +104,5 @@ func (m *Manager) nextBootProxyPending(i int, q host.Process, guestBootID func()
 	// Cancellation or a failed first write may leave only the original
 	// intent. It outlives the setup heartbeat, lock and resumption window.
 	mk, ok := m.readSetupMarker(i)
-	return ok && mk.matches(q) && mk.NextServices != nil && mk.NextServices.Proxy
+	return ok && mk.Matches(q) && mk.NextServices != nil && mk.NextServices.Proxy
 }
