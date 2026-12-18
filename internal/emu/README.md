@@ -36,6 +36,7 @@
 - [bootsetup/](bootsetup/README.md)：未完成的开机标记及接续条件。
 - [runtimeproc/](runtimeproc/README.md)：宿主进程归属与冲突识别。
 - [bootready/](bootready/README.md)：本轮启动是否就绪。
+- [inststatus/](inststatus/README.md)：实例状态快照与展示优先级。
 - [shutdown/](shutdown/README.md)：关机执行顺序与时间预算。
 - [watch/](watch/README.md)：实例守护与资源监视。
 - [diag/](diag/README.md)：诊断与日志。

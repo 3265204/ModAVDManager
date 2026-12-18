@@ -5,6 +5,7 @@ import (
 
 	"modavd/internal/avd"
 	"modavd/internal/emu/contract"
+	"modavd/internal/emu/inststatus"
 	"modavd/internal/engine"
 	"modavd/internal/host"
 )
@@ -15,11 +16,11 @@ import (
 type Status string
 
 const (
-	StatusOffline      Status = "offline"       // no qemu process for this instance
-	StatusStarting     Status = "starting"      // qemu runs, Android has not finished booting (sys.boot_completed != 1), or its after-boot setup is not done
-	StatusOnline       Status = "online"        // booted and set up (or 60 s after a start began setting it up)
-	StatusCreating     Status = "creating"      // create is running its first headless boot
-	StatusCreateFailed Status = "create_failed" // create stopped with an error; resume or delete is allowed
+	StatusOffline      Status = Status(inststatus.Offline)      // no qemu process for this instance
+	StatusStarting     Status = Status(inststatus.Starting)     // qemu runs, Android has not finished booting (sys.boot_completed != 1), or its after-boot setup is not done
+	StatusOnline       Status = Status(inststatus.Online)       // booted and set up (or 60 s after a start began setting it up)
+	StatusCreating     Status = Status(inststatus.Creating)     // create is running its first headless boot
+	StatusCreateFailed Status = Status(inststatus.CreateFailed) // create stopped with an error; resume or delete is allowed
 )
 
 type Ports struct {

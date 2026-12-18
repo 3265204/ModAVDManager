@@ -11,6 +11,7 @@ import (
 	"modavd/internal/emu/bridgejournal"
 	emudiag "modavd/internal/emu/diag"
 	"modavd/internal/emu/guesttune"
+	"modavd/internal/emu/inststatus"
 	"strconv"
 	"sync"
 	"time"
@@ -211,55 +212,24 @@ func (m *Manager) instanceInfoSnapshot(ctx context.Context, in *avd.Instance, p 
 		// report another root's mapping on the same port.
 		info.Screencap.ShmReady = host.SharedMemoryExists(info.Screencap.Shm)
 	}
-	info.Status = statusOf(info.Running, info.Booted)
 	startHeld := m.lockHeld(i, "start")
-	// Booted is Android's own state and stays as it is; online also needs the after-boot setup of this boot to be done
-	// (bootready.go). Not for the result of Start itself (booted known): it is built right after the setup.
-	if info.Status == StatusOnline && booted == nil {
-		guestBootID := sync.OnceValue(m.guestBootIDOf(ctx, i))
-		setup := m.readiness().State(i, *p, startHeld, time.Now(), guestBootID, "")
-		if !setup.Ready {
-			info.Status, info.SetupStep, info.SetupProgress = StatusStarting, setup.Step, setup.Progress
-		}
-		info.SetupUnfinished = setup.Unfinished
-		if in.NextPlay() && m.nextBootProxyPending(i, *p, guestBootID) {
-			// Unlike ordinary post-boot tuning, proxy readiness must
-			// not time out to online after an unsuccessful Start.
-			info.Status = StatusStarting
-			if info.SetupStep == "" {
-				info.SetupStep = readyStepTune
-			}
-		}
-	}
-	// A completed Next Start discounts its own start lock before deriving
-	// the bridge state. The stop/bridge locks still win as usual.
-	reportStarting := startHeld && !(startComplete && in.Engine == engine.Next)
-	info.Busy = busyOf(m.stopping(i), reportStarting, m.lockHeld(i, "bridge"))
-	// The bridge's startup task (bridgeboot.go): during its first boot the boot speaks for itself as above; once that
-	// boot is set up, the task is starting until it ends (the bridge's step, its restarts, the gaps without qemu), on
-	// the task's one bar.
-	if task, ok := m.readBridgeBoot(i); booted == nil && ok && (task.SetUp || task.Restarting) {
-		info.Status, info.Busy = StatusStarting, "starting"
-		info.SetupStep, info.SetupProgress, info.SetupUnfinished = task.Step, task.Done*100/progressTotal, ""
-		if task.Restarting && !info.Booted {
-			info.SetupStep = "bridge-restart"
-		}
-	}
-	if info.Busy == "" && closing {
-		info.Busy, info.ClosingItself = "stopping", true
-	}
-	if info.Status != StatusOnline {
-		info.BootProgress = min(m.startBar(i, startHeld), progressTotal-1)
-	}
-	// "creating" overrides what the boots of that setup look like from outside
-	switch info.Creation {
-	case creationCreating:
-		info.Status, info.Busy, info.ClosingItself = StatusCreating, "creating", false
-		info.SetupStep, info.SetupProgress, info.SetupUnfinished, info.BootProgress = "", 0, "", 0
-	case creationFailed:
-		info.Status = StatusCreateFailed
-		info.SetupStep, info.SetupProgress, info.SetupUnfinished, info.BootProgress = "", 0, "", 0
-	}
+	view := inststatus.Project(inststatus.Observation{
+		Running: info.Running, Booted: info.Booted, KnownBoot: booted != nil,
+		Closing: closing, StartHeld: startHeld, OwnCompletedStart: startComplete && in.Engine == engine.Next,
+		Creation: info.Creation,
+	}, inststatus.Readers{
+		Ready: func() (bootSetupState, bool) {
+			guestBootID := sync.OnceValue(m.guestBootIDOf(ctx, i))
+			setup := m.readiness().State(i, *p, startHeld, time.Now(), guestBootID, "")
+			return setup, in.NextPlay() && m.nextBootProxyPending(i, *p, guestBootID)
+		},
+		Locks:    func() (bool, bool) { return m.stopping(i), m.lockHeld(i, "bridge") },
+		Bridge:   func() (bridgeBootState, bool) { return m.readBridgeBoot(i) },
+		Progress: func() int { return m.startBar(i, startHeld) },
+	})
+	info.Status, info.Busy, info.ClosingItself = Status(view.Status), view.Busy, view.ClosingItself
+	info.SetupStep, info.SetupProgress, info.SetupUnfinished = view.SetupStep, view.SetupProgress, view.SetupUnfinished
+	info.BootProgress = view.BootProgress
 
 	cfg, meta := m.instanceConfig(in)
 	info.Config = cfg
@@ -332,34 +302,6 @@ func (m *Manager) instanceInfoSnapshot(ctx context.Context, in *avd.Instance, p 
 		info.BridgeRetry = snap != nil && (snap.Retry || snap.RetryBoot)
 	}
 	return info
-}
-
-// statusOf maps the two observations to a Status (AUTO-MAS _status_of without the freeze marker, which only lives in
-// AUTO-MAS's watchdog).
-func statusOf(running, booted bool) Status {
-	switch {
-	case !running:
-		return StatusOffline
-	case booted:
-		return StatusOnline
-	default:
-		return StatusStarting
-	}
-}
-
-// busyOf: a stop that runs wins over a start (a stop does not wait for a start, and ends it). The bridge install
-// wins over both: it stops and starts the instance itself, a cold boot or two, while holding the bridge lock.
-func busyOf(stopping, starting, bridging bool) string {
-	switch {
-	case bridging:
-		return "bridging"
-	case stopping:
-		return "stopping"
-	case starting:
-		return "starting"
-	default:
-		return ""
-	}
 }
 
 // Bridge states (InstanceInfo.Bridge).

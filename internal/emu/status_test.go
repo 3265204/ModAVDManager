@@ -38,19 +38,6 @@ func TestStatusRenderSettingOnlyForNext(t *testing.T) {
 	}
 }
 
-func TestStatusOfAndBusyOf(t *testing.T) {
-	if statusOf(false, false) != StatusOffline || statusOf(false, true) != StatusOffline {
-		t.Fatal("no qemu = offline")
-	}
-	if statusOf(true, false) != StatusStarting || statusOf(true, true) != StatusOnline {
-		t.Fatal("qemu: starting until booted")
-	}
-	if busyOf(false, false, false) != "" || busyOf(false, true, false) != "starting" || busyOf(true, false, false) != "stopping" ||
-		busyOf(true, true, false) != "stopping" || busyOf(false, false, true) != "bridging" || busyOf(true, true, true) != "bridging" {
-		t.Fatal("busyOf")
-	}
-}
-
 // TestBridgeStateWithoutGuest: what info / list say about the bridge of an instance that is off or still booting
 // (no guest to ask). Only a turned-off bridge is certain; the marker, which stays while the bridge is installed,
 // means unknown once the first boot has run.

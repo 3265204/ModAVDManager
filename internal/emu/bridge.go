@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"modavd/internal/emu/bridgejournal"
+	"modavd/internal/emu/inststatus"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -225,7 +226,7 @@ func (m *Manager) finishBridge(ctx context.Context, i int, opt StartOptions, res
 	lock.Unlock()
 	// the instance in the result was read under this lock: the install is over now
 	if r != nil && r.Instance.Busy == "bridging" {
-		r.Instance.Busy = busyOf(m.stopping(i), false, false)
+		r.Instance.Busy = inststatus.BusyOf(m.stopping(i), false, false)
 	}
 	return r, err
 }
