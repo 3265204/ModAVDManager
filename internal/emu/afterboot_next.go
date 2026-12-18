@@ -219,7 +219,7 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 	}
 	gpuMode := inst.Config.Value("hw.gpu.mode")
 	renderTiming := trace.Begin("renderer-check")
-	renderer, software, rendererOK := m.rendererState(ctx, i, gpuMode)
+	renderer, software, rendererOK := m.guestTune().RendererState(ctx, i, gpuMode)
 	if rendererOK {
 		renderTiming.End("observed")
 	} else {
@@ -330,7 +330,7 @@ func (m *Manager) afterBootNextChecks(ctx context.Context, inst *avd.Instance, m
 	trace := bootTiming(ctx)
 	trace.Run("launcher-check", func() { m.ensureNextLauncher(ctx, inst, mode, rooted) })
 	if mode == setupLaunched {
-		trace.Run("renderer-recheck", func() { m.recheckRenderer(ctx, inst) })
+		trace.Run("renderer-recheck", func() { m.guestTune().RecheckRenderer(ctx, inst) })
 	}
 	if mode != setupAdopted {
 		rotate := trace.Begin("orientation")
@@ -360,44 +360,6 @@ func (m *Manager) afterBootNextChecks(ctx context.Context, inst *avd.Instance, m
 	if mode == setupLaunched || mode == setupNextRebooted {
 		trace.Run("debloat-catch-up", func() { m.nextDebloatCatchUp(ctx, i) })
 	}
-}
-
-// recheckRenderer re-reads the renderer when this boot runs with a render setting the record was not made with
-// (ModAVD/ModAVD#612): the first boot detects the renderer once, so an instance whose config.ini hw.gpu.mode changed
-// since would keep showing the old one. Only a boot this call launched (setupLaunched): an adopted or owed qemu may
-// predate the setting's change, and the renderer it shows belongs to the setting it was launched with. A record
-// without a render setting (an instance initialized before it was recorded, or a first boot whose read failed) is
-// read again too. The record is left alone when the read gives no renderer: the next boot tries again.
-func (m *Manager) recheckRenderer(ctx context.Context, inst *avd.Instance) {
-	i := inst.Index
-	meta := m.Root.InstanceMeta(i)
-	if meta == nil {
-		return
-	}
-	mode := inst.Config.Value("hw.gpu.mode")
-	if v := meta.Get("gpuMode"); v != nil {
-		if recorded, _ := v.Str(); sameRenderSetting(recorded, mode) {
-			return
-		}
-	}
-	renderer, software, ok := m.rendererState(ctx, i, mode)
-	if !ok {
-		return
-	}
-	if err := m.Root.UpdateInstanceMeta(i, map[string]*jsonord.Value{
-		"renderer":         jsonord.NewString(renderer),
-		"softwareRenderer": jsonord.NewBool(software),
-		"gpuMode":          jsonord.NewString(mode),
-	}); err != nil {
-		m.Log.Warnf("实例 %d 渲染设置变了，重新检测的渲染器没写进 mas-avd.json: %v", i, err)
-		return
-	}
-	m.Log.Infof("实例 %d 渲染设置已改为 %s，渲染器重新检测为：%s", i, mode, renderer)
-}
-
-// sameRenderSetting: two hw.gpu.mode values are the same render setting (surrounding space and case do not matter).
-func sameRenderSetting(a, b string) bool {
-	return strings.EqualFold(strings.TrimSpace(a), strings.TrimSpace(b))
 }
 
 // disableNextDebloat disables the preinstalled apps of nextDebloatPackages that this image actually has (a package

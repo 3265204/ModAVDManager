@@ -90,7 +90,7 @@ func (m *Manager) firstBootInit(ctx context.Context, i int) {
 
 	// The classic engine never reads config.ini's hw.gpu.mode (only the new one does), so the detection is recorded
 	// without a render setting: "" keeps the record as it was.
-	renderer, software, _ := m.rendererState(ctx, i, "")
+	renderer, software, _ := m.guestTune().RendererState(ctx, i, "")
 	if ctx.Err() != nil {
 		// the commands above were cut short: do not record a half run, the next boot does it again
 		return
@@ -104,53 +104,6 @@ func (m *Manager) firstBootInit(ctx context.Context, i int) {
 	} else {
 		m.Log.Infof("ModAVD 实例 %d 初始化完成（桌面: %s）", i, launcher)
 	}
-}
-
-// rendererState reads the guest's GLES renderer and says whether it is a software implementation, and whether the
-// read gave a renderer at all. Without a usable GPU driver the guest falls back to software (SwiftShader on the
-// classic engine, lavapipe on the new one): the picture is right, but the title screen alone takes 6.6 cores. Record
-// it and say so instead of putting up with it silently. mode is the render setting this boot runs with (config.ini
-// hw.gpu.mode, "" where none is recorded): a boot that chose software itself is not told to update its driver.
-func (m *Manager) rendererState(ctx context.Context, i int, mode string) (renderer string, software, ok bool) {
-	res := m.shell(ctx, i, "dumpsys SurfaceFlinger | grep GLES", 0)
-	if res.Code == 0 {
-		renderer = glesRenderer(res.Out)
-	}
-	software = isSoftwareRenderer(renderer)
-	ok = res.Code == 0 && renderer != ""
-	if software {
-		if softwareSetting(mode) {
-			m.Log.Warnf("ModAVD 实例 %d 正在用软件渲染（%s）：渲染设置就是 software，游戏会占满 CPU", i, renderer)
-		} else {
-			m.Log.Warnf("ModAVD 实例 %d 正在用软件渲染（%s）：没有可用的显卡驱动，游戏会占满 CPU，请更新显卡驱动", i, renderer)
-		}
-	}
-	return renderer, software, ok
-}
-
-// isSoftwareRenderer: the GLES renderer string names a software implementation: SwiftShader (the classic engine's
-// fallback) or lavapipe / llvmpipe (the new engine's software Vulkan device, libvulkan_lvp.dll; the same
-// "device type 4 = CPU" judgement vkprobe.go makes of a probe). Any other string is a hardware driver's own.
-func isSoftwareRenderer(renderer string) bool {
-	s := strings.ToLower(renderer)
-	return strings.Contains(s, "swiftshader") || strings.Contains(s, "llvmpipe") || strings.Contains(s, "lavapipe")
-}
-
-// softwareSetting: the render setting is software (config.ini hw.gpu.mode; ModAVD/ModAVD#442 opened it for the new
-// engine, which renders with lavapipe then).
-func softwareSetting(mode string) bool {
-	return strings.EqualFold(strings.TrimSpace(mode), "software")
-}
-
-// glesRenderer picks the "GLES: vendor, renderer, version" line (the first line of the output is the
-// "------------RE GLES------------" header).
-func glesRenderer(out string) string {
-	for _, line := range outputLines(out) {
-		if line = strings.TrimSpace(line); strings.HasPrefix(line, "GLES:") {
-			return line
-		}
-	}
-	return ""
 }
 
 // writeInitMeta merges the first-boot result into instances.<i> like AUTO-MAS update_instance_meta: existing keys

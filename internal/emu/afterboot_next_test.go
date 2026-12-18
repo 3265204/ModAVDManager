@@ -1377,7 +1377,7 @@ func TestRecheckRenderer(t *testing.T) {
 	m.ADB.Exec = f.exec
 
 	// The record was made with the setting the instance starts with: nothing is read, the record stays.
-	m.recheckRenderer(ctx, inst)
+	m.guestTune().RecheckRenderer(ctx, inst)
 	if n := f.count("dumpsys SurfaceFlinger"); n != 0 {
 		t.Fatalf("the renderer was read with the setting unchanged: %d reads", n)
 	}
@@ -1402,7 +1402,7 @@ func TestRecheckRenderer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m.recheckRenderer(ctx, changed)
+	m.guestTune().RecheckRenderer(ctx, changed)
 	if f.count("dumpsys SurfaceFlinger") != 1 {
 		t.Fatalf("the renderer was not read again after the setting changed: %q", f.cmds)
 	}
@@ -1427,7 +1427,7 @@ func TestRecheckRenderer(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.fail = []string{"dumpsys SurfaceFlinger"}
-	m.recheckRenderer(ctx, back)
+	m.guestTune().RecheckRenderer(ctx, back)
 	if f.count("dumpsys SurfaceFlinger") != 2 {
 		t.Fatalf("the changed setting was not read again: %q", f.cmds)
 	}
@@ -1442,7 +1442,7 @@ func TestRecheckRenderer(t *testing.T) {
 	// The read works again: the record follows the setting and what the guest now reports.
 	f.fail = nil
 	f.gles = nvidia
-	m.recheckRenderer(ctx, back)
+	m.guestTune().RecheckRenderer(ctx, back)
 	meta = r.InstanceMeta(i)
 	if got, _ := meta.Get("renderer").Str(); got != nvidia {
 		t.Errorf("renderer = %q, want %q", got, nvidia)
@@ -1463,7 +1463,7 @@ func TestRecheckRenderer(t *testing.T) {
 		t.Fatal(err)
 	}
 	reads := f.count("dumpsys SurfaceFlinger")
-	m.recheckRenderer(ctx, back)
+	m.guestTune().RecheckRenderer(ctx, back)
 	if f.count("dumpsys SurfaceFlinger") != reads+1 {
 		t.Errorf("a record without gpuMode was not read again: %q", f.cmds)
 	}

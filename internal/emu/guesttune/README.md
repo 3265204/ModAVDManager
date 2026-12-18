@@ -5,3 +5,5 @@
 **边界：** 本包不决定重启顺序和就绪时机。
 
 **验证：** 本包测试从 [captive_portal_test.go](captive_portal_test.go) 开始。 在仓库根目录运行 `go test ./internal/emu/guesttune`；Windows 专属测试需在 Windows 运行。
+
+GLES 检测、软件渲染提示及记录何时过期，统一由 renderer.go 决定。

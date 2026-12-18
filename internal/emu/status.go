@@ -10,6 +10,7 @@ import (
 	"modavd/internal/emu/bootsetup"
 	"modavd/internal/emu/bridgejournal"
 	emudiag "modavd/internal/emu/diag"
+	"modavd/internal/emu/guesttune"
 	"slices"
 	"strconv"
 	"sync"
@@ -370,7 +371,7 @@ func (m *Manager) instanceInfoSnapshot(ctx context.Context, in *avd.Instance, p 
 		info.Launcher = metaText(meta.Get("launcher"))
 		info.Renderer = metaText(meta.Get("renderer"))
 		info.SoftwareRenderer = metaTruthy(meta.Get("softwareRenderer"))
-		info.RendererStale = rendererRecordStale(in.Engine, info.Renderer, info.SoftwareRenderer,
+		info.RendererStale = guesttune.RendererRecordStale(in.Engine, info.Renderer, info.SoftwareRenderer,
 			metaText(meta.Get("gpuMode")), info.GpuMode)
 		info.AppProxy = appProxySummary(meta)
 		store := playStoreRecord(meta)
@@ -420,17 +421,6 @@ func (m *Manager) instanceInfoSnapshot(ctx context.Context, in *avd.Instance, p 
 		info.BridgeRetry = snap != nil && (snap.Retry || snap.RetryBoot)
 	}
 	return info
-}
-
-// rendererRecordStale: the renderer record was made with another render setting than config.ini has now, so it is a
-// last result, not this boot's (ModAVD/ModAVD#612). Only the new engine reads hw.gpu.mode: for the classic engine the
-// setting says nothing about the detection, so its record is never stale. A record without a renderer is not stale
-// either: there is nothing to misattribute (the next launched boot reads it again).
-func rendererRecordStale(k engine.Kind, renderer string, software bool, recordedMode, mode string) bool {
-	if k != engine.Next || (renderer == "" && !software) {
-		return false
-	}
-	return !sameRenderSetting(recordedMode, mode)
 }
 
 // statusOf maps the two observations to a Status (AUTO-MAS _status_of without the freeze marker, which only lives in
