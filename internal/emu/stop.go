@@ -139,122 +139,37 @@ func (m *Manager) Stop(ctx context.Context, i int, opt StopOptions) (*StopResult
 		opt.BeforeShutdown()
 	}
 
-	started := time.Now()
-	res := &StopResult{Index: i, Name: in.Name, InterruptedCreate: creating}
-	p, ok, err := mm.qemuOf(i)
-	if err != nil {
-		return nil, err
-	}
-	// launching: p appeared while we waited for a start, so Android cannot be up yet (see the header comment).
-	launching := false
-	if !ok && mm.lockHeld(i, "start") {
-		// A start of this instance is under way but has not launched qemu yet (prechecks, the private server ...).
-		// already_offline would be a success the start then overrides by booting the instance. Wait a little for its
-		// qemu, still holding the stop lock: a start that has not got past its stop-lock check yet then cannot launch
-		// before this stop is over, and no other stop can get in between (see the header comment).
-		mm.Log.Infof("ModAVD 实例 %d 正在开机，等模拟器起来再关（最多 %.0f 秒）", i, startingQemuWait.Seconds())
-		var found, starting bool
-		p, found, starting, err = shutdown.WaitStartingQemu(ctx, startingQemuWait, startingQemuPoll,
-			func() (host.Process, bool, error) { return mm.qemuOf(i) }, func() bool { return mm.lockHeld(i, "start") })
-		if err != nil {
-			return nil, err
-		}
-		if !found && starting {
-			return nil, errs.WithDetails(errs.Newf(errs.Busy, "ModAVD 实例 %d 正在开机，模拟器还没起来，稍后再关", i).
-				WithAdvice("开机前的检查（硬件加速、Vulkan 等）可能要一两分钟"), map[string]string{errs.Reason: "starting"})
-		}
-		ok = found
-		// Only a qemu that really is that start's fresh one goes without a sync. One that was there all along (the
-		// first scan can come back empty when the process snapshot fails) may be a booted guest: it takes the normal
-		// path, sync included, even if that runs past the budget.
-		launching = found && shutdown.JustLaunched(p.StartedAt(), started, mm.booting(i))
-		if found && !launching {
-			mm.Log.Warnf("ModAVD 实例 %d 等开机时找到的模拟器不是刚拉起的（pid %d），按正常关机处理", i, p.PID)
-		}
-	}
-	if !ok {
-		if err := mm.unregisteredLauncher(i); err != nil {
-			return nil, err
-		}
-		res.Method = "already_offline"
-		if in.Engine == engine.Next {
-			// Trace only if a verified leftover window is actually processed.
-			// There was no live QEMU to send ADB or shutdown commands to.
-			var trace *shutdownTrace
-			mm.settleWindowProgram(i, host.Process{}, windowProgramExitWait, func() {
-				trace = newShutdownTrace(started, shutdownOrigin(opt, creating))
-				trace.Mark("stop", "qemu-already-offline")
-				trace.Mark("window", "start")
-			})
+	fx := shutdown.StopEffects{
+		Find:           func() (host.Process, bool, error) { return mm.qemuOf(i) },
+		Starting:       func() bool { return mm.lockHeld(i, "start") },
+		Booting:        func() bool { return mm.booting(i) },
+		Unregistered:   func() error { return mm.unregisteredLauncher(i) },
+		PublishReceipt: func(p host.Process) bool { return mm.recordStoppedQemu(i, p) },
+		RemoveReceipt:  func() { _ = os.Remove(mm.stoppedQemuPath(i)) },
+		Ops: func(ctx context.Context, p host.Process, trace *shutdownTrace) shutdown.Ops {
 			if trace != nil {
-				trace.Mark("window", "done")
-				trace.Finish(res.Method, nil)
-				trace.Save(mm.Root.LogsDir(), i)
+				ctx = context.WithValue(ctx, shutdownTraceKey{}, trace)
 			}
-		}
-		res.Warnings = c.Messages()
-		return res, nil
+			return stopOpsOf(mm, ctx, i, p)
+		},
 	}
-	// Only the boot the caller launched: a user's restart of the same instance is not ours to end.
-	if opt.expect != nil && (differentBootProcess(*opt.expect, p) ||
-		opt.exactExpect && (opt.expect.PID == 0 || opt.expect.Created == 0 || p.PID == 0 || p.Created == 0)) {
-		res.Method = "kept"
-		if opt.exactExpect && p.PID != 0 && p.PID == opt.expect.PID &&
-			(p.Created == 0 || opt.expect.Created == 0) {
-			res.unverifiedQemuPID = p.PID
-		}
-		res.Warnings = c.Messages()
-		return res, nil
-	}
-	// The qemu this stop handles: restart waits for this very process (PID and creation time) to be gone.
-	res.PID, res.Process = int(p.PID), p
-	// Publish after admission and before guest shutdown work. The boot can now stop its own work, even if
-	// QEMU exits and the stop releases its lock between two boot polls.
-	recorded := mm.recordStoppedQemu(i, p)
-	var trace *shutdownTrace
-	opsCtx := ctx
 	if in.Engine == engine.Next {
-		trace = newShutdownTrace(started, shutdownOrigin(opt, creating))
-		trace.Mark("stop", "start")
-		opsCtx = context.WithValue(ctx, shutdownTraceKey{}, trace)
-		defer trace.Save(mm.Root.LogsDir(), i)
-	}
-	ops := stopOpsOf(mm, opsCtx, i, p)
-	ops.Trace = trace
-	if prepare := ops.Prepare; prepare != nil {
-		ops.Prepare = func() (string, string) {
-			state, problem := prepare()
-			res.AdbState = state
-			return state, problem
+		fx.SettleWindow = func(p host.Process, wait time.Duration, verified func()) {
+			mm.settleWindowProgram(i, p, wait, verified)
 		}
 	}
-	var method string
-	var synced bool
-	if launching {
-		method, synced, err = shutdown.RunLaunching(ctx, mm.Log, i, shutdown.LaunchingKillTimeout(time.Since(started)), ops)
-	} else {
-		method, synced, err = shutdownPolicy().Run(ctx, mm.Log, i, opt.Force, started, ops)
-	}
-	res.Method, res.Synced = method, synced
-	if err == nil && in.Engine == engine.Next {
-		// The engine is gone. The window program follows it within seconds; one that does not is ended by its
-		// recorded PID (never looked up by name). What is left of the stop budget bounds the wait.
-		wait := windowProgramExitWait
-		if left := stopBudget - time.Since(started); left < wait {
-			wait = max(left, time.Second)
-		}
-		trace.Mark("window", "start")
-		mm.settleWindowProgram(i, p, wait, nil)
-		trace.Mark("window", "done")
-	}
-	trace.Finish(method, err)
-	res.Seconds = time.Since(started).Seconds()
-	res.Warnings = c.Messages()
+	result, err := shutdown.Execute(ctx, mm.Log, shutdown.StopRequest{
+		Index: i, Force: opt.Force, Expected: opt.expect, Exact: opt.exactExpect,
+		StartWait: startingQemuWait, StartPoll: startingQemuPoll, WindowWait: windowProgramExitWait,
+		LogsDir: mm.Root.LogsDir(), Origin: shutdownOrigin(opt, creating), Policy: shutdownPolicy(),
+	}, fx)
 	if err != nil {
-		if recorded && p.Alive() {
-			_ = os.Remove(mm.stoppedQemuPath(i))
-		}
 		return nil, err
 	}
-	return res, nil
+	return &StopResult{
+		Index: i, Name: in.Name, InterruptedCreate: creating, Method: result.Method,
+		Synced: result.Synced, Seconds: result.Seconds, Warnings: c.Messages(),
+		PID: int(result.Process.PID), Process: result.Process, AdbState: result.AdbState,
+		unverifiedQemuPID: result.UnverifiedPID,
+	}, nil
 }
