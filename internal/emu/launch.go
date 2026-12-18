@@ -2,7 +2,6 @@ package emu
 
 import (
 	"context"
-	"errors"
 	"fmt"
 
 	"modavd/internal/emu/contract"
@@ -163,48 +162,11 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 		return nil, err
 	}
 
-	wrote, err := avd.ApplyDisplay(m.Root, i)
+	presentation, err := hostlaunch.ApplyPresentation(m.Root, inst, k, window, m.Log, picturesDir)
 	if err != nil {
-		var e *errs.Error
-		if errors.As(err, &e) {
-			return nil, e
-		}
-		return nil, errs.Wrap(errs.Internal, err, fmt.Sprintf("实例 %d 写显示设置（config.ini）失败: %v", i, err))
+		return nil, err
 	}
-	if wrote {
-		// Display normalizes the config read before the write the same way ApplyDisplay did
-		w, h, dpi := inst.Display(avd.DPIMeta(m.Root.InstanceMeta(i)))
-		m.Log.Infof("实例 %d 显示设为 %d×%d、DPI %d、不显示导航栏（已写入 config.ini）", i, w, h, dpi)
-	}
-	if k == engine.Classic {
-		// ModAVD/ModAVD#286: a frame rate from before the three steps (36, 45 ...) is taken to its step now. A failure
-		// only means this boot runs at the old rate: said, not stopping the start.
-		if from, to, wrote, err := avd.ApplyFPS(m.Root, i); err != nil {
-			m.Log.Warnf("实例 %d 的帧率没能调整到 15 / 30 / 60 中的一档（config.ini 里是 %d），这次照原样开机: %v", i, from, err)
-		} else if wrote {
-			m.Log.Infof("实例 %d 的%s，已写入 config.ini", i, avd.FPSAdjusted(from, to))
-		}
-	}
-	if k == engine.Next {
-		// The emulator reads config.ini's hw.lcd.vsync as it is: an unusable saved rate (the settings page already asks for a
-		// repair) is written as 60 for this boot, nothing else is touched. A failure only leaves the old value behind.
-		if from, wrote, err := avd.ApplyNextFPS(m.Root, i); err != nil {
-			m.Log.Warnf("实例 %d 的帧率（config.ini 里是 %q）没能改成 60，这次照原样开机: %v", i, from, err)
-		} else if wrote {
-			m.Log.Warnf("实例 %d config.ini 里的帧率 %q 不可用，这次按 60 开机，已写入 config.ini", i, from)
-		}
-	}
-
-	headless := !window
-	// ModAVD/ModAVD#373: the sound mode and the way this boot runs decide whether it gets a sound card; config.ini's
-	// hw.audio* say the same. A failed write only leaves those keys behind (the arguments are the real switch).
-	soundMode := avd.SoundModeMeta(m.Root.InstanceMeta(i))
-	sound := soundMode.Card(headless)
-	if _, err := avd.ApplySound(m.Root, i, sound); err != nil {
-		m.Log.Warnf("实例 %d 的声音设置没能写进 config.ini，这次照样按开机参数开机: %v", i, err)
-	}
-	o := hostlaunch.ArgsOptions{Headless: headless, Sound: sound, SavePath: hostlaunch.ScreenshotSavePath(m.Log, picturesDir),
-		GPUMode: inst.Config.Value("hw.gpu.mode")}
+	o := presentation.ArgsOptions
 	o.NextRamdisk = ramdisk
 	o.NextServiceID = serviceID
 	span := bootTiming(ctx).Begin("balloon-launch-plan")
@@ -239,48 +201,7 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 		return nil, errs.Wrap(errs.Internal, err, "创建模拟器日志失败: "+err.Error())
 	}
 
-	mode := "带窗口"
-	if headless {
-		mode = "无头"
-	}
-	cpu := "?"
-	if n, ok := inst.CPU(); ok {
-		cpu = strconv.Itoa(n)
-	}
-	balloon := "气球开，"
-	if !root.CurrentPlatform().Windows() {
-		balloon = ""
-	}
-	card := "不带声卡"
-	if sound {
-		card = "带声卡"
-	} else if soundMode == avd.SoundWindow {
-		card = "不带声卡（声音只在带窗口时开启）"
-	}
-	// whpx_kernel_irqchip of modavd.toml (ModAVD/ModAVD#487, #491); ANDROID_EMU_WHPX_KERNEL_IRQCHIP set in modavd's own
-	// environment is inherited as it is and adds nothing here. It is a classic qemu setting.
-	var settingsEnv []string
-	if k != engine.Next {
-		settingsEnv = settings.EmulatorEnv(root.CurrentPlatform().Windows())
-	}
-	extra := ""
-	if added := append(slices.Clone(regionalEnv), settingsEnv...); len(added) > 0 {
-		extra = "，" + strings.Join(added, "，")
-	}
-	if k == engine.Next {
-		// The new engine gets none of the classic sound/display switches
-		// (it always runs without a window; the manager opens its own).
-		audio := "带声卡"
-		if !sound {
-			audio = "不带声卡（-no-audio）"
-		}
-		m.Log.Infof("启动 ModAVD 实例 %d（新引擎，无头（-no-window），%d MB / %s 核，%s，ANDROID_EMU_VK_HIDE_REBAR=%s）: emulator %s",
-			i, memoryMB, cpu, audio, hostlaunch.HideRebar, strings.Join(args, " "))
-	} else {
-		m.Log.Infof("启动 ModAVD 实例 %d（%s，%dp %d Hz，%d MB / %s 核，%s%s，ANDROID_EMU_VK_HIDE_REBAR=%s%s）: emulator %s",
-			i, mode, inst.Resolution(), inst.FPS(), memoryMB, cpu, balloon, card, hostlaunch.HideRebar, extra, strings.Join(args, " "))
-	}
-	env := append(regionalEnv, settingsEnv...)
+	env := presentation.LogAndEnvironment(inst, k, memoryMB, settings, regionalEnv, args, m.Log)
 	return &launchPlan{engine: k, args: args, env: env, logPath: logPath, memoryMB: memoryMB, nextServices: nextServices}, nil
 }
 
