@@ -10,19 +10,12 @@ import (
 	"modavd/internal/host"
 )
 
-// Thin facade forwarding single-APK install APIs to internal/emu/apkinstall.
-const apkInstallTimeout = apkinstall.APKInstallTimeout
-
 type InstallResult = apkinstall.Result
 
 var (
 	installGuestLockWait = 30 * time.Second
 	installGuestLockPoll = 200 * time.Millisecond
 )
-
-func checkAPKPath(apkPath string) (string, error) { return apkinstall.CheckAPKPath(apkPath) }
-
-func installResultLine(s string) string { return apkinstall.ResultLine(s) }
 
 func (m *Manager) apkInstallService() *apkinstall.Service {
 	return &apkinstall.Service{

@@ -19,8 +19,8 @@ import (
 )
 
 const (
-	// APKInstallTimeout bounds `adb install -r` for 1-3 GB game APKs.
-	APKInstallTimeout = 900 * time.Second
+	// apkInstallTimeout bounds `adb install -r` for 1-3 GB game APKs.
+	apkInstallTimeout = 900 * time.Second
 	statusAdbTimeout  = 10 * time.Second
 )
 
@@ -54,7 +54,7 @@ func (s *Service) log() *logx.Logger {
 
 // Install installs a single .apk file onto a booted instance under the guest lock.
 func (s *Service) Install(ctx context.Context, i int, apkPath string) (*Result, error) {
-	path, err := CheckAPKPath(apkPath)
+	path, err := checkAPKPath(apkPath)
 	if err != nil {
 		return nil, err
 	}
@@ -79,13 +79,13 @@ func (s *Service) Install(ctx context.Context, i int, apkPath string) (*Result, 
 	}
 
 	s.log().Infof("ModAVD 实例 %d 安装 APK: %s", i, path)
-	res := s.ADB.Run(ctx, adb.RunOptions{Serial: s.Root.Ports().Serial(i), Timeout: APKInstallTimeout, Reregister: true},
+	res := s.ADB.Run(ctx, adb.RunOptions{Serial: s.Root.Ports().Serial(i), Timeout: apkInstallTimeout, Reregister: true},
 		"install", "-r", path)
 	guestLock.Unlock()
 	if err := ctxErr(ctx); err != nil {
 		return nil, err
 	}
-	last := ResultLine(res.Out)
+	last := resultLine(res.Out)
 	if res.Code != 0 || !strings.HasPrefix(last, "Success") {
 		s.log().Warnf("ModAVD 实例 %d 安装 %s 失败: %s", i, name, res.Out)
 		why := last
@@ -141,8 +141,8 @@ func (s *Service) LockGuest(ctx context.Context, i int) (*host.FileLock, error) 
 	}
 }
 
-// CheckAPKPath validates a single .apk path and returns its absolute path.
-func CheckAPKPath(apkPath string) (string, error) {
+// checkAPKPath validates a single .apk path and returns its absolute path.
+func checkAPKPath(apkPath string) (string, error) {
 	text := strings.Trim(strings.TrimSpace(apkPath), `"`)
 	if text == "" {
 		return "", errs.New(errs.InvalidArgument, "请选择要安装的 APK 文件")
@@ -160,8 +160,8 @@ func CheckAPKPath(apkPath string) (string, error) {
 	return abs, nil
 }
 
-// ResultLine returns the last non-empty trimmed line of adb install output.
-func ResultLine(s string) string {
+// resultLine returns the last non-empty trimmed line of adb install output.
+func resultLine(s string) string {
 	lines := strings.Split(s, "\n")
 	for k := len(lines) - 1; k >= 0; k-- {
 		if t := strings.TrimSpace(lines[k]); t != "" {

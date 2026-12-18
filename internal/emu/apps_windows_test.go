@@ -20,7 +20,7 @@ import (
 )
 
 // Installing on an instance whose qemu does not run is Unsupported, decided by the Manager's own process scan before
-// any adb command (not even getprop). checkAPKPath / installResultLine are tested in status_test.go.
+// any adb command (not even getprop).
 func TestInstallAPKNotRunning(t *testing.T) {
 	m, i := opsTestInstance(t)
 	apk := filepath.Join(opsTestTempDir(t), "game.apk")

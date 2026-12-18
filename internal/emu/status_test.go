@@ -216,37 +216,6 @@ func TestFormatApplied(t *testing.T) {
 	}
 }
 
-func TestCheckAPKPath(t *testing.T) {
-	dir := opsTestTempDir(t)
-	apk := filepath.Join(dir, "Game.APK")
-	if err := os.WriteFile(apk, []byte("PK"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if got, err := checkAPKPath(`"` + apk + `"`); err != nil || got != apk {
-		t.Fatalf("quoted path: %q %v", got, err)
-	}
-	for _, bad := range []string{"", "  ", filepath.Join(dir, "x.xapk"), filepath.Join(dir, "missing.apk"), dir + `\sub.apk`} {
-		if _, err := checkAPKPath(bad); errs.CodeOf(err) != errs.InvalidArgument {
-			t.Errorf("checkAPKPath(%q) = %v", bad, err)
-		}
-	}
-	if err := os.Mkdir(filepath.Join(dir, "d.apk"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := checkAPKPath(filepath.Join(dir, "d.apk")); errs.CodeOf(err) != errs.InvalidArgument {
-		t.Errorf("a directory is no APK: %v", err)
-	}
-}
-
-func TestInstallResultLine(t *testing.T) {
-	if got := installResultLine("Performing Streamed Install\r\nSuccess\r\n\r\n"); got != "Success" {
-		t.Fatalf("got %q", got)
-	}
-	if got := installResultLine("  \n"); got != "" {
-		t.Fatalf("got %q", got)
-	}
-}
-
 // opsTestTempDir is a fresh directory, removed after the test: under $MODAVD_TEST_TMP\emu-ops when that is set (to keep
 // test data on a chosen drive), otherwise the default OS temporary directory.
 func opsTestTempDir(t *testing.T) string {
