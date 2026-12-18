@@ -900,7 +900,7 @@ func (f *nextBootFake) exec(_ context.Context, args []string, stdout, _ io.Write
 		if f.ime.Installed > 0 {
 			fmt.Fprintf(stdout, "package:%s versionCode:%d\n", hostImePackage, f.ime.Installed)
 		}
-		fmt.Fprintf(stdout, "pm_ok\ndef=%s\nmark=%s\nsha=%s\n", f.ime.Default, flag01(f.ime.Marked), f.ime.SHA)
+		fmt.Fprintf(stdout, "pm_ok\ndef=%s\nmark=%d\nsha=%s\n", f.ime.Default, boolInt(f.ime.Marked), f.ime.SHA)
 	case cmd == hostImeWaitScript:
 		fmt.Fprintln(stdout, "ok")
 	case strings.HasSuffix(cmd, hostImeReadDefault):
