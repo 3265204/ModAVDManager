@@ -4,6 +4,7 @@ package precheck
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -36,6 +37,9 @@ func TestCheckKeepsTheSystemImageRowOffWindows(t *testing.T) {
 	}
 	SetAccelCacheForTest(r.Dir, engine.Classic, AccelResult{OK: true, Detail: "ok"})
 	t.Cleanup(func() { ClearAccelCacheForTest(r.Dir, engine.Classic) })
+	t.Cleanup(SetVulkanProbeArgvForTest(func() ([]string, error) {
+		return nil, errors.New("test: no vulkan probe child")
+	}))
 	res, err := c.Check(context.Background(), CheckOptions{})
 	if err != nil {
 		t.Fatal(err)
