@@ -19,12 +19,14 @@ import (
 // accelHost is the fake computer with the emulator's acceleration probe, recording the programs run.
 type accelHost struct {
 	*fakeHost
-	ran []string
-	run *RunResult // what the acceleration probe returns; nil: the usable WHPX output
+	ran  []string
+	args [][]string
+	run  *RunResult // what the acceleration probe returns; nil: the usable WHPX output
 }
 
-func (h *accelHost) Run(_ context.Context, exe string, _ []string, _ time.Duration) (RunResult, error) {
+func (h *accelHost) Run(_ context.Context, exe string, args []string, _ time.Duration) (RunResult, error) {
 	h.ran = append(h.ran, exe)
+	h.args = append(h.args, args)
 	if h.run != nil {
 		return *h.run, nil
 	}
@@ -128,10 +130,27 @@ func TestReportConfigEngineSummary(t *testing.T) {
 		t.Errorf("next JSON %s", j)
 	}
 
-	nextAccel, nextAccelHost := run(t, "next-check", map[string]string{nextProps: "Pkg.BuildId=0.53.0\n", nextCheck: "MZ"})
-	if nextAccel.Acceleration != "WHPX(10.0.26200) 可用" || len(nextAccelHost.ran) != 1 ||
+	// The production parser recognizes the acceleration backend of the host.
+	nextProbe := "WHPX(10.0.26200) is installed and usable."
+	wantNextAccel := "WHPX(10.0.26200) 可用"
+	switch root.CurrentPlatform().MirrorOS {
+	case "linux":
+		nextProbe, wantNextAccel = "KVM is installed and usable.", "KVM 可用"
+	case "macos":
+		nextProbe, wantNextAccel = "Hypervisor.Framework OS X Version 15.0", "Hypervisor.Framework OS X Version 15.0"
+	}
+	nextAccel, nextAccelHost := run(t, "next-check", map[string]string{nextProps: "Pkg.BuildId=0.53.0\n", nextCheck: "MZ"}, func(h *accelHost) {
+		h.run = &RunResult{Stdout: []byte("accel:\n0\n" + nextProbe + "\naccel\n")}
+	})
+	if nextAccel.Acceleration != wantNextAccel || len(nextAccelHost.ran) != 1 ||
 		!samePath(nextAccelHost.ran[0], filepath.Join(base, "next-check", "sdk", "emulator", "engine-next", "emulator-check.exe")) {
-		t.Errorf("next check: acceleration %q, ran %q", nextAccel.Acceleration, nextAccelHost.ran)
+		t.Errorf("next check: acceleration %q, want %q; ran %q", nextAccel.Acceleration, wantNextAccel, nextAccelHost.ran)
+	}
+	nextFailed, _ := run(t, "next-check-failed", map[string]string{nextCheck: "MZ"}, func(h *accelHost) {
+		h.run = &RunResult{Stdout: []byte("accel:\n1\nWHPX is installed and usable.\naccel\n")}
+	})
+	if nextFailed.Acceleration != "硬件加速检查未通过" {
+		t.Errorf("next check accepted a nonzero probe frame: %q", nextFailed.Acceleration)
 	}
 
 	both, bothHost := run(t, "both", map[string]string{
@@ -169,9 +188,11 @@ func TestReportConfigEngineSummary(t *testing.T) {
 
 	// Classic only source.properties, its check tool missing: the new engine's tool is used.
 	propsOnly, propsOnlyHost := run(t, "classic-props-next-check", map[string]string{
-		classicProps: "Pkg.BuildId=mas-36\n", nextCheck: "MZ",
+		classicProps: "Pkg.BuildId=mas-36\n", nextCheck: "MZ", nextProps: "Pkg.BuildId=0.53.0\n",
 	})
-	if propsOnly.Emulator != classic.Emulator || propsOnly.Acceleration != "WHPX(10.0.26200) 可用" {
+	if propsOnly.Emulator != classic.Emulator || propsOnly.Acceleration != "WHPX(10.0.26200) 可用" ||
+		propsOnly.EmulatorBuild != "mas-36" || propsOnly.NextEngineBuild != "0.53.0" ||
+		!slices.Contains(propsOnly.Lines, "新引擎：0.53.0") || strings.Contains(propsOnly.Emulator, "（新引擎）") {
 		t.Errorf("classic props with the next check: emulator %q, acceleration %q", propsOnly.Emulator, propsOnly.Acceleration)
 	}
 	if len(propsOnlyHost.ran) != 1 || !samePath(propsOnlyHost.ran[0], filepath.Join(base, "classic-props-next-check", "sdk", "emulator", "engine-next", "emulator-check.exe")) {
@@ -224,7 +245,7 @@ func TestReportConfigNextEngineMarker(t *testing.T) {
 		`{"version":"0.54.0","base_commit":"deadbeef","sha256":{"emulator.exe":%q,"bin/qemu-system-x86_64.exe":%q}}`,
 		sum(launcher), sum(qemu)))
 	res := buildConfig(context.Background(), dir, configHost(t))
-	if res.NextEngineBuild != "0.54.0" {
+	if res.NextEngineBuild != "0.54.0" || !strings.Contains(res.Emulator, "base_commit=deadbeef") {
 		t.Errorf("next engine build %q, the marker says 0.54.0", res.NextEngineBuild)
 	}
 }
@@ -239,4 +260,37 @@ func samePath(a, b string) bool {
 		b = eb
 	}
 	return strings.EqualFold(filepath.Clean(a), filepath.Clean(b))
+}
+
+func TestNextOnlyCollectorAcceleration(t *testing.T) {
+	if !root.CurrentPlatform().Windows() {
+		t.Skip("Windows report")
+	}
+	for _, dual := range []bool{false, true} {
+		dir := t.TempDir()
+		writeConfigFile(t, dir, "sdk/emulator/engine-next/emulator.exe", "MZ")
+		writeConfigFile(t, dir, "sdk/emulator/engine-next/emulator-check.exe", "MZ")
+		if dual {
+			writeConfigFile(t, dir, "sdk/emulator/emulator.exe", "MZ")
+		}
+		h := configHost(t)
+		c := collector{ctx: t.Context(), root: dir, sdkDir: filepath.Join(dir, "sdk"), h: h}
+		if err := c.accelCheck(); err != nil {
+			t.Fatal(err)
+		}
+		if dual {
+			if len(h.ran) != 2 || filepath.Base(h.ran[0]) != "emulator.exe" || strings.Join(h.args[0], " ") != "-accel-check" || !slices.Contains(c.lines, "== emulator -accel-check ==") {
+				t.Fatalf("dual: %v %v %v", h.ran, h.args, c.lines)
+			}
+		} else {
+			if len(h.ran) != 1 || filepath.Base(h.ran[0]) != "emulator-check.exe" || strings.Join(h.args[0], " ") != "accel" || !slices.Contains(c.lines, "硬件加速可用") {
+				t.Fatalf("next: %v %v %v", h.ran, h.args, c.lines)
+			}
+			h.run = &RunResult{Stdout: []byte("accel:\n1\nWHPX is installed and usable.\naccel\n")}
+			c.lines = nil
+			if err := c.accelCheck(); err != nil || !slices.Contains(c.lines, "硬件加速检查未通过") {
+				t.Fatalf("framed failure: %v %v", c.lines, err)
+			}
+		}
+	}
 }

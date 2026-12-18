@@ -1,4 +1,7 @@
 {
+  "请从 ModAVD 发布页下载 %s 版整包 ZIP（https://github.com/ModAVD/ModAVD/releases/tag/%s）。关掉所有实例，从托盘菜单退出管理器，等半分钟，再删除原根目录中的 sdk\\emulator。把 ZIP 解压到原根目录并覆盖同名文件，重开管理器后再更新到最新版。": "Download the full %s ZIP from the ModAVD release page (https://github.com/ModAVD/ModAVD/releases/tag/%s). Shut down all instances, exit the manager from the system tray, and wait 30 seconds. Delete sdk\\emulator from the existing root folder, then extract the ZIP into that same folder, overwriting files with the same names. Reopen the manager and update to the latest version.",
+  "请从 ModAVD 发布页下载 %s 版整包 ZIP（https://github.com/ModAVD/ModAVD/releases/tag/%s）。关掉所有实例，从托盘菜单退出管理器，等半分钟。这个根目录里还有安卓 14 实例：要覆盖的这一版整包必须带经典引擎（发布说明会写明），只带新引擎的整包会让这些实例开不了机。然后删除原根目录中的 sdk\\emulator。把 ZIP 解压到原根目录并覆盖同名文件，重开管理器后再更新到最新版。": "Download the full %s ZIP from the ModAVD release page (https://github.com/ModAVD/ModAVD/releases/tag/%s). Shut down all instances, exit the manager from the system tray, and wait 30 seconds. This root still has Android 14 instances. The full ZIP you use must include the Classic engine (check the release notes). A ZIP with only the new engine will prevent these instances from starting. Then delete sdk\\emulator from the existing root folder, then extract the ZIP into that same folder, overwriting files with the same names. Reopen the manager and update to the latest version.",
+  "有新版本 %s，但须先升级到 %s": "Version %s is available, but first update to %s",
   " 等 %d 个": " and %d more",
   " 等 %d 项": " and %d more",
   "%s 删不干净（还有文件被占用）": "%s could not be fully deleted (some files are in use)",
@@ -306,7 +309,6 @@
   "通知 MCP 服务退出失败，什么都没动: %v": "Could not ask the MCP servers to exit. Nothing was changed: %v",
   "还没有准备好的新版，请先下载": "No prepared new version yet; download it first",
   "这一版要求先升级到 %s 版或更新版本": "This release requires ModAVD %s or later",
-  "请从 https://github.com/ModAVD/ModAVD/releases/tag/%s 下载 %s 版整包。若整包只带新引擎且仍有安卓 14 实例，请勿覆盖。关掉所有实例，退出管理器（包括托盘里的）和别的用到这个根目录的程序，等半分钟，先删掉根目录里的 sdk\\emulator 文件夹（里面没有实例和数据），然后把整包解压到原根目录并覆盖同名文件（整包里没有实例和 mas-avd.json，不会动它们），再打开管理器更新到最新版": "Go to https://github.com/ModAVD/ModAVD/releases/tag/%s and download the full package for %s. If it only includes the new engine and you still have Android 14 instances, do not install it. Shut down all instances, exit the manager (including the tray app) and any other program that uses this root folder, and wait 30 seconds. Delete the sdk\\emulator folder in the root folder (it holds no instances or data), then extract the full package into the existing root folder, overwriting files with the same names (it contains no instances or mas-avd.json, so those are not touched). Reopen the manager and update to the latest version",
   "发布说明里的 min_updater 不是有效版本号，已忽略": "Ignoring an invalid min_updater version in the release notes",
   "记不下最新发布说明里的最低版本要求: %v": "Could not save the minimum version requirement from the latest release notes: %v",
   "这个根目录在 mas-avd.json 里设了 sdkRoot（开发用的本地 SDK），不更新": "This root folder sets sdkRoot in mas-avd.json (a local SDK for development); not updating",
