@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"modavd/internal/emu/guesttune"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -177,7 +178,7 @@ func nextModuleScripts(rec linkerAliasRecord, libs []nextLibrary, bridge *nextBr
 	for _, lib := range libs {
 		script += lib.bindCommand()
 	}
-	script += strings.ReplaceAll(nextBalloon, "@ORDER@", fmt.Sprint(balloonReportingOrder))
+	script += strings.ReplaceAll(nextBalloon, "@ORDER@", fmt.Sprint(guesttune.BalloonReportingOrder))
 	if bridge != nil {
 		script += bridge.postFS()
 	}

@@ -1,6 +1,6 @@
 # 开机后客体设置
 
-**入口：** [service.go](service.go)。Service 连接设置能力；应用保活、联网检测、通知与图形模式分在 app_keepalive.go、captive_portal.go、quietnotifs.go、vkmode.go。
+**入口：** [service.go](service.go)。Service 连接设置能力；应用保活、联网检测、通知与图形模式分在 app_keepalive.go、captive_portal.go、quietnotifs.go、vkmode.go。客体回写、气球、网络和忙等预算见 runtime.go；方向和正在运行的画布见 orientation.go。用户在标题栏点过的方向由上层核对启动身份，在配置锁内传给本包。
 
 **边界：** 本包不决定重启顺序和就绪时机。
 

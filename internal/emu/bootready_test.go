@@ -735,8 +735,8 @@ func TestFailedOrientationOnlyWarns(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n := strings.Count(string(log), "wm user-rotation lock "); n != bootRotationAttempts {
-		t.Errorf("rotation tried %d times, want %d", n, bootRotationAttempts)
+	if n := strings.Count(string(log), "wm user-rotation lock "); n != 2 {
+		t.Errorf("rotation tried %d times, want 2", n)
 	}
 }
 

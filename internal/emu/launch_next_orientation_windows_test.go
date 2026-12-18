@@ -4,6 +4,7 @@ package emu
 
 import (
 	"context"
+	"modavd/internal/emu/guesttune"
 	"modavd/internal/emu/windowproc"
 	"os"
 	"path/filepath"
@@ -87,7 +88,7 @@ func TestWindowProgramRotationFinishes(t *testing.T) {
 	want := otherOrientation(inst.Orientation())
 	// The same parity as the launch setting's rotation, so the angle is accepted; the exact
 	// quarter-turn is then the angle's.
-	angle := (bootUserRotation(inst, want) + 2) % 4
+	angle := (guesttune.BootUserRotation(inst, want) + 2) % 4
 	t.Setenv("MODAVD_USER_ROTATION", strconv.Itoa(angle))
 	if err := m.writeSetupMarker(i, setupMarker{QemuPID: q.PID, QemuCreated: q.Created}); err != nil {
 		t.Fatal(err)

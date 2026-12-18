@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"modavd/internal/emu/guesttune"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -51,7 +52,7 @@ func checkNextLibraryArchive(t *testing.T, libs []nextLibrary) string {
 	for _, lib := range libs {
 		want += lib.bindCommand()
 	}
-	want += strings.ReplaceAll(nextBalloon, "@ORDER@", fmt.Sprint(balloonReportingOrder))
+	want += strings.ReplaceAll(nextBalloon, "@ORDER@", fmt.Sprint(guesttune.BalloonReportingOrder))
 	if !ok || afterLinker != want || !strings.Contains(afterLinker, "\nload_balloon\n") ||
 		strings.Contains(script, "@ORDER@") || strings.Contains(script, nextPrintkWrite) ||
 		string(read("boot-completed.sh")) != nextBootCompleted || !strings.Contains(string(read("module.prop")), fmt.Sprintf("versionCode=%d\n", nextModuleVersion)) {

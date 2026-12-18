@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"modavd/internal/emu/guesttune"
 	"modavd/internal/emu/windowproc"
 	"os"
 	"path/filepath"
@@ -125,7 +126,7 @@ func (m *Manager) finishUserOrientationLocked(ctx context.Context, i int, q host
 	if err != nil {
 		return err
 	}
-	rot := bootUserRotation(inst, orientation)
+	rot := guesttune.BootUserRotation(inst, orientation)
 	if angle != "" {
 		actual := int(angle[0] - '0')
 		if rot%2 != actual%2 {
@@ -148,6 +149,6 @@ func (m *Manager) finishUserOrientationLocked(ctx context.Context, i int, q host
 	}
 	// A click may have reached Android before boot setup, but its callback
 	// acquired the config lock afterwards. Restore the exact turn in that case.
-	_, err = m.applyUserRotation(ctx, i, orientation, rot, 3*time.Second)
+	_, err = m.guestTune().ApplyUserRotation(ctx, i, orientation, rot, 3*time.Second)
 	return err
 }

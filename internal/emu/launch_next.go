@@ -2,6 +2,7 @@ package emu
 
 import (
 	"fmt"
+	"modavd/internal/emu/guesttune"
 	"strconv"
 	"strings"
 
@@ -42,7 +43,7 @@ func nextLaunchArgs(avdName string, console, memoryMB int, o launchOptions, qemu
 		"-grpc-use-token",
 	}
 	if o.nextPlay {
-		args = append(args, "-append", fmt.Sprintf("sysctl.vm.dirty_expire_centisecs=%d sysctl.vm.dirty_writeback_centisecs=%d", guestDirtyExpireCs, guestDirtyWritebackCs))
+		args = append(args, "-append", fmt.Sprintf("sysctl.vm.dirty_expire_centisecs=%d sysctl.vm.dirty_writeback_centisecs=%d", guesttune.DirtyExpireCs, guesttune.DirtyWritebackCs))
 		if o.nextRamdisk != "" {
 			if isSHA256Hex(o.nextServiceID) {
 				args[len(args)-1] += " " + nextServiceArg + o.nextServiceID

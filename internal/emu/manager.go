@@ -60,9 +60,6 @@ const (
 	minFreeDiskGBToBoot    = precheck.MinFreeDiskGBToBoot
 	logKeepPerInstance     = contract.LogKeepPerInstance
 	logsDirMaxBytes        = contract.LogsDirMaxBytes
-	guestDirtyExpireCs     = 200
-	guestDirtyWritebackCs  = 100
-	balloonReportingOrder  = 9
 	guestTmpDir            = "/data/local/tmp"
 	sdcardMountWait        = 60 * time.Second
 	emulatorShmNamePrefix  = "SHM_videmulator"

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"modavd/internal/emu/guesttune"
 	"os"
 	"path/filepath"
 	"slices"
@@ -74,13 +75,13 @@ func TestNextModuleArchiveAndVersion(t *testing.T) {
 		"\nbind_linker\n", "\nload_balloon\n", `[ "$id" = "0x0005" ] || continue`,
 		"[ ! -d /sys/module/virtio_balloon ]", "insmod /system/lib/modules/virtio_balloon.ko",
 		"/sys/bus/virtio/drivers/virtio_balloon/", "?????1*)", "/sys/module/page_reporting/parameters/page_reporting_order",
-		fmt.Sprintf(`echo %d > "$order"`, balloonReportingOrder),
+		fmt.Sprintf(`echo %d > "$order"`, guesttune.BalloonReportingOrder),
 	} {
 		if !strings.Contains(script, s) {
 			t.Fatalf("boot script missing %q", s)
 		}
 	}
-	if !strings.HasPrefix(afterLinker, nextCPUInfo+strings.ReplaceAll(nextBalloon, "@ORDER@", fmt.Sprint(balloonReportingOrder))) ||
+	if !strings.HasPrefix(afterLinker, nextCPUInfo+strings.ReplaceAll(nextBalloon, "@ORDER@", fmt.Sprint(guesttune.BalloonReportingOrder))) ||
 		strings.Contains(script, "@ORDER@") || strings.Index(script, "0x0005") > strings.Index(script, "insmod ") {
 		t.Fatal("unexpanded order or unconditional module load")
 	}

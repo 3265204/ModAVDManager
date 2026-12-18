@@ -3,6 +3,7 @@ package emu
 import (
 	"context"
 	"fmt"
+	"modavd/internal/emu/guesttune"
 
 	"modavd/internal/emu/contract"
 	"modavd/internal/emu/hostsched"
@@ -341,9 +342,9 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 	//     file system (online); then record /data's free space for the next start's automatic growth (autogrow.go)
 	dataSpace := func() { m.checkDataSpace(ctx, i) }
 	// 4) shorter guest dirty writeback (less lost on a hard kill; not persistent, so every boot)
-	writeback := func() { m.setupGuestWriteback(ctx, i) }
+	writeback := func() { m.guestTune().SetupWriteback(ctx, i) }
 	// 5) free page reporting: binding the driver resets the order to pageblock_order, set it afterwards
-	balloon := func() { m.setupBalloon(ctx, i) }
+	balloon := func() { m.guestTune().SetupBalloon(ctx, i) }
 	cpuinfo := func() {
 		// 6) cpuinfo of the ARM translation layer: one entry per vCPU, or Unity picks the lowest quality
 		if !bridgeGuestSupported(inst.Config) {
@@ -371,10 +372,10 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 	httpsProbe := func() { m.setupCaptivePortalHTTPSURL(ctx, i, settings.CaptivePortalHTTPSURL) }
 	network := func() {
 		httpsProbe()
-		m.setupNetwork(ctx, i)
+		m.guestTune().SetupNetwork(ctx, i)
 	}
 	// 8b) no vCPU halts while the data disk is busy with small requests (see the script's header); after 1 (spare)
-	idlepoll := func() { m.setupIdlepoll(ctx, i, idlepollCap(cores, spare)) }
+	idlepoll := func() { m.guestTune().SetupIdlepoll(ctx, i, guesttune.IdlepollCap(cores, spare)) }
 	logs := func() {
 		// 9) guest logs follow the latest per-instance policy, including after a guest-only reboot.
 		if _, err := m.applyDiagnosticGuest(ctx, i); err != nil {

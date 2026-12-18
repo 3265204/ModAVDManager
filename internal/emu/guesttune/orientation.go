@@ -1,4 +1,4 @@
-package emu
+package guesttune
 
 import (
 	"context"
@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"modavd/internal/avd"
+	"modavd/internal/emu/contract"
 	"modavd/internal/errs"
 )
 
@@ -21,11 +22,11 @@ import (
 // (root's 10-second lock wait) still gets through.
 // The error is the first failure for a caller that records it (the new engine's first-boot setup); the classic
 // path ignores it, since a slow or dropped adb shell right after boot must not fail the start there either.
-func (m *Manager) setupOrientation(ctx context.Context, inst *avd.Instance, orientation string) error {
+func (m Service) SetupOrientation(ctx context.Context, inst *avd.Instance, orientation string, clicked func(int) (string, int, bool)) error {
 	i := inst.Index
 	var firstErr error
-	if res := m.shell(ctx, i, "wm set-letterbox-style --isEducationEnabled false", 0); res.Code != 0 {
-		why := "关信箱引导: " + tail(res.Out, 200)
+	if res := m.Shell(ctx, i, "wm set-letterbox-style --isEducationEnabled false", 0); res.Code != 0 {
+		why := "关信箱引导: " + contract.Tail(res.Out, 200)
 		m.Log.Warnf("实例 %d 方向没设好: %s", i, why)
 		firstErr = fmt.Errorf("实例 %d 方向没设好: %s", i, why)
 	}
@@ -41,7 +42,7 @@ func (m *Manager) setupOrientation(ctx context.Context, inst *avd.Instance, orie
 		if ctx.Err() != nil {
 			return firstErr
 		}
-		rot, fixed, err = m.applyBootRotation(ctx, inst, orientation)
+		rot, fixed, err = m.applyBootRotation(ctx, inst, orientation, clicked)
 		if err == nil {
 			break
 		}
@@ -50,7 +51,7 @@ func (m *Manager) setupOrientation(ctx context.Context, inst *avd.Instance, orie
 		m.Log.Warnf("%s", err.Error())
 		return err
 	}
-	rotation := m.shell(ctx, i, "dumpsys window displays | grep -m1 -oE mDisplayRotation=ROTATION_[0-9]+", 0)
+	rotation := m.Shell(ctx, i, "dumpsys window displays | grep -m1 -oE mDisplayRotation=ROTATION_[0-9]+", 0)
 	text := "横屏"
 	if fixed == "disabled" {
 		text = "竖屏"
@@ -66,39 +67,38 @@ const (
 
 // applyBootRotation is one attempt of setupOrientation under the config lock. A title-bar turn recorded in the
 // setup marker of this qemu wins over the launch setting.
-func (m *Manager) applyBootRotation(ctx context.Context, inst *avd.Instance, orientation string) (int, string, error) {
+func (m Service) applyBootRotation(ctx context.Context, inst *avd.Instance, orientation string, clicked func(int) (string, int, bool)) (int, string, error) {
 	i := inst.Index
 	lock, err := m.Root.LockInstanceConfig(i)
 	if err != nil {
 		return 0, "", err
 	}
 	defer lock.Unlock()
-	rot := bootUserRotation(inst, orientation)
-	if marker, ok := m.readSetupMarker(i); ok && marker.ClickedRotation != nil {
-		q, running, _ := startFindQemu(m, i)
-		if n := *marker.ClickedRotation; running && marker.Matches(q) && n >= 0 && n <= 3 {
-			orientation, rot = marker.Orientation, n
+	rot := BootUserRotation(inst, orientation)
+	if clicked != nil {
+		if o, n, ok := clicked(i); ok && n >= 0 && n <= 3 {
+			orientation, rot = o, n
 		}
 	}
-	fixed, err := m.applyUserRotation(ctx, i, orientation, rot, bootRotationTimeout)
+	fixed, err := m.ApplyUserRotation(ctx, i, orientation, rot, bootRotationTimeout)
 	return rot, fixed, err
 }
 
-func (m *Manager) applyUserRotation(ctx context.Context, i int, orientation string, rot int, timeout time.Duration) (string, error) {
+func (m Service) ApplyUserRotation(ctx context.Context, i int, orientation string, rot int, timeout time.Duration) (string, error) {
 	fixed := "enabled"
 	if orientation == avd.OrientationPortrait {
 		fixed = "disabled"
 	}
 	cmd := fmt.Sprintf("wm user-rotation lock %d && wm fixed-to-user-rotation %s", rot, fixed)
-	if res := m.shell(ctx, i, cmd, timeout); res.Code != 0 {
-		return "", errs.Newf(errs.NotReady, "实例 %d 方向没设好: %s", i, "设置方向: "+tail(res.Out, 200))
+	if res := m.Shell(ctx, i, cmd, timeout); res.Code != 0 {
+		return "", errs.Newf(errs.NotReady, "实例 %d 方向没设好: %s", i, "设置方向: "+contract.Tail(res.Out, 200))
 	}
 	return fixed, nil
 }
 
 // hardware-qemu.ini describes the running canvas. Its initial orientation is the
 // boot animation's orientation, so the target comes from the launch setting.
-func bootUserRotation(inst *avd.Instance, orientation string) int {
+func BootUserRotation(inst *avd.Instance, orientation string) int {
 	width, height, _ := inst.Display(0)
 	if hw, err := avd.ReadIni(filepath.Join(inst.Dir, "hardware-qemu.ini")); err == nil {
 		w, _ := strconv.Atoi(hw.Value("hw.lcd.width"))
@@ -123,7 +123,7 @@ func userRotationFor(orientation string, width, height int) int {
 
 // parseRotation takes the mDisplayRotation= line only: when grep -m1 exits early dumpsys adds a "Broken pipe" line.
 func parseRotation(out string) string {
-	for _, line := range outputLines(out) {
+	for _, line := range contract.OutputLines(out) {
 		line = strings.TrimSpace(line)
 		if strings.HasPrefix(line, "mDisplayRotation=") {
 			_, v, _ := strings.Cut(line, "=")
