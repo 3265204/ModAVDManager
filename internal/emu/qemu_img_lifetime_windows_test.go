@@ -18,8 +18,8 @@ import (
 	"time"
 
 	"modavd/internal/errs"
+	"modavd/internal/platform/win"
 	"modavd/internal/root"
-	"modavd/internal/win"
 )
 
 const lifetimeEnv = "MODAVD_TEST_QEMU_IMG_LIFETIME"

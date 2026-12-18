@@ -16,9 +16,9 @@ import (
 	"time"
 
 	"modavd/internal/jsonord"
+	"modavd/internal/platform/win"
 	"modavd/internal/root"
 	"modavd/internal/testutil"
-	"modavd/internal/win"
 )
 
 func updatePathAlias(t *testing.T, target, kind string) string {

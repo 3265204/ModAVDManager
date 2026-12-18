@@ -63,8 +63,8 @@ const manifest = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 `
 
 // target is one exe: the package folder (relative to the module root) its .syso goes into, and what its manifest and
-// version information say. A test target gets the manifest only: internal/win/wintest is imported by tests alone, so its
-// .syso goes into the test binaries of internal/win and internal/emu, which then run with the exes' manifest (the boot
+// version information say. A test target gets the manifest only: internal/platform/win/wintest is imported by tests alone, so its
+// .syso goes into the test binaries of internal/platform/win and internal/emu, which then run with the exes' manifest (the boot
 // cover is a layered child window, which Windows makes only for a program whose manifest names Windows 8 or later).
 type target struct {
 	dir, exe, assembly, description string
@@ -74,7 +74,7 @@ type target struct {
 var targets = []target{
 	{dir: "cmd/modavd-gui", exe: "ModAVD.exe", assembly: "ModAVD.Manager", description: "ModAVD manager"},
 	{dir: ".", exe: "modavd.exe", assembly: "ModAVD.CLI", description: "ModAVD command line and MCP server"},
-	{dir: "internal/win/wintest", assembly: "ModAVD.Test", test: true},
+	{dir: "internal/platform/win/wintest", assembly: "ModAVD.Test", test: true},
 }
 
 const (

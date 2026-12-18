@@ -15,8 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"modavd/internal/platform/win"
 	"modavd/internal/root"
-	"modavd/internal/win"
 )
 
 func TestHasDirPrefix(t *testing.T) {

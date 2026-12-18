@@ -22,7 +22,7 @@ import (
 	"modavd/internal/errs"
 	"modavd/internal/host"
 	"modavd/internal/logx"
-	"modavd/internal/win"
+	"modavd/internal/platform/win"
 )
 
 // stopFake records the steps runStop takes.

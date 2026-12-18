@@ -24,7 +24,7 @@ var showBox = func(msg string, isErr bool) {
 }
 
 func show(msg string, isErr bool) {
-	// the boxes translate the text themselves (internal/win); the stream gets the same translation
+	// the boxes translate the text themselves (internal/platform/win); the stream gets the same translation
 	if writeText(i18n.T(msg), isErr) {
 		return
 	}

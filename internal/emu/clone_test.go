@@ -23,8 +23,8 @@ import (
 	"modavd/internal/errs"
 	"modavd/internal/jsonord"
 	"modavd/internal/keymap"
+	"modavd/internal/platform/win"
 	"modavd/internal/root"
-	"modavd/internal/win"
 )
 
 // fakeCloneQemuImg stands in for qemu-img (nothing is started): info answers from backing (by file base name),

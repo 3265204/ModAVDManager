@@ -17,7 +17,7 @@ import (
 
 	"modavd/internal/avd"
 	"modavd/internal/errs"
-	"modavd/internal/win"
+	"modavd/internal/platform/win"
 )
 
 // The shared SDK executable is a copy of the test binary (nextDiskManager).

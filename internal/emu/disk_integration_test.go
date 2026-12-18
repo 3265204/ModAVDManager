@@ -13,8 +13,8 @@ import (
 	"strings"
 	"testing"
 
+	"modavd/internal/platform/win"
 	"modavd/internal/root"
-	"modavd/internal/win"
 )
 
 // TestDiskCompactIntegration runs compact end to end against a real qemu-img -- the path the fake-manager unit tests

@@ -2,7 +2,7 @@
 
 package host
 
-import "modavd/internal/macos"
+import "modavd/internal/platform/macos"
 
 type ManagerWindow = macos.ManagerWindow
 

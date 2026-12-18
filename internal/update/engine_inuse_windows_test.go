@@ -9,8 +9,8 @@ import (
 	"testing"
 
 	"modavd/internal/engine"
+	"modavd/internal/platform/win"
 	"modavd/internal/root"
-	"modavd/internal/win"
 )
 
 // TestProcessesUsingEngines: both engines' processes and the window program count as "in use" while they run, and a

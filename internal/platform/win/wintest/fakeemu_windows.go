@@ -1,6 +1,6 @@
 //go:build windows
 
-// Package wintest is a stand-in for the emulator's windows, for tests of the boot screen (internal/win and internal/emu):
+// Package wintest is a stand-in for the emulator's windows, for tests of the boot screen (internal/platform/win and internal/emu):
 // a child process (the test binary again, started with Env set) that makes a main window and a side toolbar with the
 // class names and titles of the emulator's, far off the screen (x = 20000), so nothing shows on the desktop and no
 // real window is touched. Not imported by any program.

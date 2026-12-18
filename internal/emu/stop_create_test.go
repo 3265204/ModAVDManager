@@ -13,7 +13,7 @@ import (
 	"modavd/internal/errs"
 	"modavd/internal/host"
 	"modavd/internal/logx"
-	"modavd/internal/win"
+	"modavd/internal/platform/win"
 )
 
 func TestStopCreationPolicy(t *testing.T) {

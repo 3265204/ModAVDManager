@@ -17,8 +17,8 @@ import (
 	"time"
 	"unsafe"
 
+	"modavd/internal/platform/win"
 	"modavd/internal/testutil"
-	"modavd/internal/win"
 )
 
 type foregroundProbeState struct {

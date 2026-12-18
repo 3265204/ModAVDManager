@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"modavd/internal/win"
+	"modavd/internal/platform/win"
 )
 
 // TestClosingItself: a running, not booted instance reads as going down by itself only when adb no longer reaches

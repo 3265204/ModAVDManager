@@ -10,7 +10,7 @@ import (
 	"fmt"
 	"time"
 
-	"modavd/internal/win"
+	"modavd/internal/platform/win"
 )
 
 func changeManagerWindows(rootDir string, toggle bool) (bool, error) {

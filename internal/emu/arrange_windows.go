@@ -7,7 +7,7 @@ import (
 	"slices"
 
 	"modavd/internal/engine"
-	"modavd/internal/win"
+	"modavd/internal/platform/win"
 )
 
 func (m *Manager) ArrangeWindows(ctx context.Context) (int, error) {

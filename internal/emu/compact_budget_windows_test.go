@@ -15,7 +15,7 @@ import (
 	"time"
 
 	"modavd/internal/errs"
-	"modavd/internal/win"
+	"modavd/internal/platform/win"
 )
 
 const compactFakeEnv = "MODAVD_TEST_COMPACT_BUDGET"

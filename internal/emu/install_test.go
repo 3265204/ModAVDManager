@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"modavd/internal/errs"
-	"modavd/internal/win"
+	"modavd/internal/platform/win"
 )
 
 // Installing on an instance whose qemu does not run is Unsupported, decided by the Manager's own process scan before

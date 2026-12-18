@@ -28,6 +28,7 @@ import (
 	"modavd/internal/errs"
 	"modavd/internal/host"
 	"modavd/internal/logx"
+	"modavd/internal/root"
 	"modavd/internal/update"
 )
 
@@ -62,25 +63,32 @@ type updateResult struct {
 	Message string `json:"message"`
 }
 
-func (s *server) updateCLI() string { return filepath.Join(s.root.Dir, "tools", "modavd.exe") }
+func (s *server) updateCLI() string {
+	return filepath.Join(s.root.Dir, "tools", root.CurrentPlatform().CLI())
+}
+
+func (s *server) updateCLIRel() string {
+	return filepath.Join("tools", root.CurrentPlatform().CLI())
+}
 
 // applyReady is what the 更新 refuses at once, before a job: no way to come back, no CLI of our version to hand to.
 func (s *server) applyReady() error {
-	cliAdvice := `关掉管理器后运行 tools\modavd.exe update install`
+	cliRel := s.updateCLIRel()
+	cliAdvice := "关掉管理器后运行 " + cliRel + " update install"
 	if !s.canInstall() {
 		return errs.New(errs.Unsupported, "这个管理器不能自己更新").WithAdvice(cliAdvice)
 	}
 	cli := s.updateCLI()
 	if fi, err := os.Stat(cli); err != nil || fi.IsDir() {
-		return errs.New(errs.NotReady, `根目录里没有 tools\modavd.exe，管理器没法交给它换上新版`).
+		return errs.New(errs.NotReady, "根目录里没有 "+cliRel+"，管理器没法交给它换上新版").
 			WithAdvice("从 ModAVD 的发布页下载新版整包，关掉所有实例和管理器后整个覆盖解压")
 	}
 	v, err := s.cliVersion(cli)
 	if err != nil {
-		return errs.Wrap(errs.NotReady, err, `运行不了 tools\modavd.exe：`+err.Error()).WithAdvice(cliAdvice)
+		return errs.Wrap(errs.NotReady, err, "运行不了 "+cliRel+"："+err.Error()).WithAdvice(cliAdvice)
 	}
 	if v != buildinfo.Version {
-		return errs.Newf(errs.NotReady, `tools\modavd.exe 的版本（%s）和管理器（%s）不一样，不能从管理器更新`, v, buildinfo.Version).
+		return errs.Newf(errs.NotReady, "%s 的版本（%s）和管理器（%s）不一样，不能从管理器更新", cliRel, v, buildinfo.Version).
 			WithAdvice(cliAdvice)
 	}
 	return nil
@@ -143,7 +151,8 @@ func (s *server) updateJob(ctx context.Context, j *job, b backend, confirmed *[]
 		return nil, err
 	}
 	s.setProgress(j, jobProgress{Step: "handoff", Message: "正在交给命令行换上 " + shown})
-	cliAdvice := shown + ` 已下载并核对好；关掉管理器后运行 tools\modavd.exe update install，不用重新下载`
+	cliRel := s.updateCLIRel()
+	cliAdvice := shown + ` 已下载并核对好；关掉管理器后运行 ` + cliRel + ` update install，不用重新下载`
 	id, alive, err := s.handOff(lg)
 	committed := false
 	defer func() {
@@ -154,7 +163,7 @@ func (s *server) updateJob(ctx context.Context, j *job, b backend, confirmed *[]
 		}
 	}()
 	if err != nil {
-		return nil, errs.Wrap(errs.LaunchFailed, err, `启动不了 tools\modavd.exe 来换上新版：`+errs.As(err).Message).
+		return nil, errs.Wrap(errs.LaunchFailed, err, "启动不了 "+cliRel+" 来换上新版："+errs.As(err).Message).
 			WithAdvice(cliAdvice)
 	}
 	// It waits for us from its first step: gone already means it failed (a crash, an antivirus), and nobody would
@@ -165,8 +174,8 @@ func (s *server) updateJob(ctx context.Context, j *job, b backend, confirmed *[]
 		return nil, errs.Wrap(errs.Canceled, ctx.Err(), "已取消")
 	}
 	if !alive() {
-		return nil, errs.New(errs.LaunchFailed, `tools\modavd.exe 启动后马上退出了，新版没有换上`).
-			WithAdvice(cliAdvice + `；原因看 logs\` + updateLogName)
+		return nil, errs.New(errs.LaunchFailed, cliRel+" 启动后马上退出了，新版没有换上").
+			WithAdvice(cliAdvice + `；原因看 logs` + string(os.PathSeparator) + updateLogName)
 	}
 	deadline := time.NewTimer(handoffReadyWait)
 	defer deadline.Stop()

@@ -16,8 +16,8 @@ import (
 	"modavd/internal/avd"
 	"modavd/internal/emu"
 	"modavd/internal/errs"
+	"modavd/internal/platform/win"
 	"modavd/internal/root"
-	"modavd/internal/win"
 )
 
 // A real Windows image occupying the SDK, without emulator, guest or port access.

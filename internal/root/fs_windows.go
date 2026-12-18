@@ -12,7 +12,7 @@ import (
 	"unsafe"
 )
 
-// Win32 bits the standard syscall package lacks. Kept here instead of internal/win so the low-level root package
+// Win32 bits the standard syscall package lacks. Kept here instead of internal/platform/win so the low-level root package
 // does not depend on the process / window code.
 var (
 	kernel32         = syscall.NewLazyDLL("kernel32.dll")

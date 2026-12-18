@@ -10,9 +10,9 @@ import (
 	"testing"
 
 	"modavd/internal/errs"
+	"modavd/internal/platform/win"
 	"modavd/internal/root"
 	"modavd/internal/update"
-	"modavd/internal/win"
 )
 
 func dpapiArg(t *testing.T, cdk string) string {

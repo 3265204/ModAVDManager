@@ -19,8 +19,8 @@ import (
 	"time"
 
 	"modavd/internal/diagnostics"
+	"modavd/internal/platform/win"
 	"modavd/internal/root"
-	"modavd/internal/win"
 )
 
 const crashTestLaunchArg = "__test_crash_archive_launch"

@@ -12,7 +12,7 @@ import (
 
 	"modavd/internal/errs"
 	"modavd/internal/logx"
-	"modavd/internal/win"
+	"modavd/internal/platform/win"
 )
 
 func TestDeleteDiagnosticHistoryBeforeRemovingPolicy(t *testing.T) {

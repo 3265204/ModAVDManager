@@ -20,7 +20,7 @@ import (
 	"time"
 
 	"modavd/internal/logx"
-	"modavd/internal/win"
+	"modavd/internal/platform/win"
 )
 
 func logcatTestDir(t *testing.T) string {

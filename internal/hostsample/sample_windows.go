@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"modavd/internal/win"
+	"modavd/internal/platform/win"
 )
 
 type Sampler struct {

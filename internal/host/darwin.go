@@ -8,7 +8,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"modavd/internal/macos"
+	"modavd/internal/platform/macos"
 )
 
 // Keep the existing host API for callers; macOS owns the implementation and

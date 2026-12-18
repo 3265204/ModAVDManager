@@ -5,7 +5,7 @@ package host
 import (
 	"os"
 
-	"modavd/internal/macos"
+	"modavd/internal/platform/macos"
 )
 
 func FileInUse(path string) (bool, bool) { return macos.FileInUse(path) }

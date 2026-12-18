@@ -4,8 +4,8 @@
 package main
 
 import (
+	"modavd/internal/platform/win"
 	"modavd/internal/update"
-	"modavd/internal/win"
 )
 
 // A message box in this process would keep ModAVD.exe mapped until the user

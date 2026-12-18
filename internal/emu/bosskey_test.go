@@ -10,7 +10,7 @@ import (
 
 	"modavd/internal/errs"
 	"modavd/internal/host"
-	"modavd/internal/win"
+	"modavd/internal/platform/win"
 )
 
 // fakeWindows stands for the emulator windows of the boss key tests: qemu processes by instance (pid 1000+i), which of

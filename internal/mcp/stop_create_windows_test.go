@@ -8,8 +8,8 @@ import (
 	"modavd/internal/avd"
 	"modavd/internal/emu"
 	"modavd/internal/logx"
+	"modavd/internal/platform/win"
 	"modavd/internal/root"
-	"modavd/internal/win"
 )
 
 func TestStopCreatingInstance(t *testing.T) {

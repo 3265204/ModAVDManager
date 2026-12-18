@@ -20,10 +20,10 @@ import (
 	"modavd/internal/errs"
 	"modavd/internal/keymap"
 	"modavd/internal/logx"
+	"modavd/internal/platform/win"
 	"modavd/internal/root"
 	"modavd/internal/testutil"
 	"modavd/internal/theme"
-	"modavd/internal/win"
 )
 
 // Reference lists printed by AUTO-MAS build_launch_args("mas_3", 20030, memory_mb=4096, headless=...), plus the three

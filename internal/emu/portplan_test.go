@@ -25,10 +25,10 @@ import (
 	"modavd/internal/instsettings"
 	"modavd/internal/jsonord"
 	"modavd/internal/logx"
+	"modavd/internal/platform/win"
+	"modavd/internal/platform/win/wintest"
 	"modavd/internal/root"
 	"modavd/internal/testutil"
-	"modavd/internal/win"
-	"modavd/internal/win/wintest"
 )
 
 // The fake adb and qemu of the port plan tests (ModAVD/ModAVD#75): this test binary copied as adb.exe or as

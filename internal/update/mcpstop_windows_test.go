@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"modavd/internal/errs"
-	"modavd/internal/win"
+	"modavd/internal/platform/win"
 )
 
 // A copy of this test binary as <root>\tools\modavd.exe, started as `modavd.exe mcp --root <root>`: the command line

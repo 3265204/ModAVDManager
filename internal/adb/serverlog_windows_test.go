@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"modavd/internal/platform/win"
 	"modavd/internal/root"
-	"modavd/internal/win"
 )
 
 func writeServerLog(t *testing.T, r *root.Root, text string) {

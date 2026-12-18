@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"modavd/internal/logx"
-	"modavd/internal/win"
+	"modavd/internal/platform/win"
 )
 
 // withBeforeShutdown is f's side effects plus a beforeShutdown that is recorded in f.calls (as "before_shutdown") and

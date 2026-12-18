@@ -18,8 +18,8 @@ import (
 	"time"
 
 	"modavd/internal/errs"
+	"modavd/internal/platform/win"
 	"modavd/internal/root"
-	"modavd/internal/win"
 )
 
 const combinedEnv = "MODAVD_TEST_DISK_COMBINED"

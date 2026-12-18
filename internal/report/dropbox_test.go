@@ -183,8 +183,8 @@ func TestDropboxCollectsForNextEngine(t *testing.T) {
 	needNextEngine(t)
 	stamp := "2026-01-10 08:00:00"
 	shell := map[string]scenarioShell{
-		"dumpsys dropbox":           {Out: stamp + " data_app_crash (text, 10 bytes)\n"},
-		"date '+%Y-%m-%d %H:%M:%S'": {Out: "2026-01-10 09:00:00\n"},
+		"dumpsys dropbox":                                      {Out: stamp + " data_app_crash (text, 10 bytes)\n"},
+		"date '+%Y-%m-%d %H:%M:%S'":                            {Out: "2026-01-10 09:00:00\n"},
 		"dumpsys dropbox --print " + stamp + " data_app_crash": dropboxPrint(stamp, "data_app_crash", "next engine crash"),
 	}
 	adb := dropboxAdb(t, shell)
@@ -280,8 +280,8 @@ func TestDropboxSizeTruncation(t *testing.T) {
 	stamp := "2026-01-10 08:00:00"
 	big := strings.Repeat("x", 5000)
 	shell := map[string]scenarioShell{
-		"dumpsys dropbox":           {Out: stamp + " data_app_crash (text, 5000 bytes)\n"},
-		"date '+%Y-%m-%d %H:%M:%S'": {Out: "2026-01-10 09:00:00\n"},
+		"dumpsys dropbox":                                      {Out: stamp + " data_app_crash (text, 5000 bytes)\n"},
+		"date '+%Y-%m-%d %H:%M:%S'":                            {Out: "2026-01-10 09:00:00\n"},
 		"dumpsys dropbox --print " + stamp + " data_app_crash": dropboxPrint(stamp, "data_app_crash", big),
 	}
 	c := runningCollector(t, dropboxAdb(t, shell))
@@ -327,8 +327,8 @@ func TestDropboxSameSecondSameTag(t *testing.T) {
 	print := "========================================\n" + stamp + " data_app_crash (text, 10 bytes)\nfirst body\n" +
 		"========================================\n" + stamp + " data_app_crash (text, 11 bytes)\nsecond body\n"
 	shell := map[string]scenarioShell{
-		"dumpsys dropbox":           {Out: stamp + " data_app_crash (text, 10 bytes)\n" + stamp + " data_app_crash (text, 11 bytes)\n"},
-		"date '+%Y-%m-%d %H:%M:%S'": {Out: "2026-01-10 09:00:00\n"},
+		"dumpsys dropbox":                                      {Out: stamp + " data_app_crash (text, 10 bytes)\n" + stamp + " data_app_crash (text, 11 bytes)\n"},
+		"date '+%Y-%m-%d %H:%M:%S'":                            {Out: "2026-01-10 09:00:00\n"},
 		"dumpsys dropbox --print " + stamp + " data_app_crash": {Out: print},
 	}
 	adb := dropboxAdb(t, shell)
@@ -366,8 +366,8 @@ func TestDropboxSameSecondCappedByEntries(t *testing.T) {
 	print := "========================================\n" + stamp + " data_app_crash (text, 10 bytes)\nfirst body\n" +
 		"========================================\n" + stamp + " data_app_crash (text, 11 bytes)\nsecond body\n"
 	shell := map[string]scenarioShell{
-		"dumpsys dropbox":           {Out: stamp + " data_app_crash (text, 10 bytes)\n" + stamp + " data_app_crash (text, 11 bytes)\n"},
-		"date '+%Y-%m-%d %H:%M:%S'": {Out: "2026-01-10 09:00:00\n"},
+		"dumpsys dropbox":                                      {Out: stamp + " data_app_crash (text, 10 bytes)\n" + stamp + " data_app_crash (text, 11 bytes)\n"},
+		"date '+%Y-%m-%d %H:%M:%S'":                            {Out: "2026-01-10 09:00:00\n"},
 		"dumpsys dropbox --print " + stamp + " data_app_crash": {Out: print},
 	}
 	c := runningCollector(t, dropboxAdb(t, shell))
@@ -403,8 +403,8 @@ func TestDropboxUnknownTagStaysPrivate(t *testing.T) {
 	print := "========================================\n" + stamp + " data_app_crash (text, 10 bytes)\ncrash body\n" +
 		"========================================\n" + stamp + " " + secret + " (text, 11 bytes)\nsecret body\n"
 	shell := map[string]scenarioShell{
-		"dumpsys dropbox":           {Out: stamp + " data_app_crash (text, 10 bytes)\n"},
-		"date '+%Y-%m-%d %H:%M:%S'": {Out: "2026-01-10 09:00:00\n"},
+		"dumpsys dropbox":                                      {Out: stamp + " data_app_crash (text, 10 bytes)\n"},
+		"date '+%Y-%m-%d %H:%M:%S'":                            {Out: "2026-01-10 09:00:00\n"},
 		"dumpsys dropbox --print " + stamp + " data_app_crash": {Out: print},
 	}
 	c := runningCollector(t, dropboxAdb(t, shell))
@@ -441,8 +441,8 @@ func TestDropboxFirstBodyUnreadable(t *testing.T) {
 	setDropboxLimits(t, dropboxMaxBytes, dropboxMaxEntries, 100*time.Millisecond)
 	stamp := "2026-01-10 08:00:00"
 	shell := map[string]scenarioShell{
-		"dumpsys dropbox":           {Out: stamp + " data_app_crash (text, 10 bytes)\n"},
-		"date '+%Y-%m-%d %H:%M:%S'": {Out: "2026-01-10 09:00:00\n"},
+		"dumpsys dropbox":                                      {Out: stamp + " data_app_crash (text, 10 bytes)\n"},
+		"date '+%Y-%m-%d %H:%M:%S'":                            {Out: "2026-01-10 09:00:00\n"},
 		"dumpsys dropbox --print " + stamp + " data_app_crash": {Hang: true},
 	}
 	c := runningCollector(t, dropboxAdb(t, shell))

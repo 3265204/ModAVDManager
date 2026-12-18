@@ -20,8 +20,8 @@ import (
 	"modavd/internal/host"
 	"modavd/internal/jsonord"
 	"modavd/internal/logx"
+	"modavd/internal/platform/win"
 	"modavd/internal/testutil"
-	"modavd/internal/win"
 )
 
 // createHooks replaces the setup's boot, check and shutdown (and the qemu scan of resume) for one test.

@@ -26,7 +26,7 @@ package emu
 // "done" left by an earlier boot of the same qemu (a guest that restarted by itself) never releases a later round.
 //
 // What keeps input out. A cover is a pop-up over the picture area of the main window and over the side toolbar, so mouse
-// input lands on the cover (internal/win cover_windows.go); it has no owner and follows the emulator window with
+// input lands on the cover (internal/platform/win cover_windows.go); it has no owner and follows the emulator window with
 // SetWindowPos on itself, so a hung emulator window cannot hang it. The keyboard cannot be covered, so the emulator's
 // windows without selective input support are also disabled (EnableWindow FALSE) like under a modal dialog.
 // Newer QEMU versions acknowledge the cover and disable guest actions while keeping window controls available.

@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"modavd/internal/errs"
-	"modavd/internal/win"
+	"modavd/internal/platform/win"
 )
 
 func managerImageUpdate(t *testing.T) *Updater {

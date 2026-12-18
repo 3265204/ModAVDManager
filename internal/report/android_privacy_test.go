@@ -47,10 +47,10 @@ func TestAndroidDiagnosticsStayOutOfPublishableFiles(t *testing.T) {
 		"cat '/data/local/tmp/br.zip'": {B64: base64.StdEncoding.EncodeToString(br)},
 	}
 	shell := map[string]scenarioShell{
-		"dumpsys dropbox":           {Out: stamp + " data_app_crash (text, 20 bytes)\n"},
-		"date '+%Y-%m-%d %H:%M:%S'": {Out: "2026-01-10 09:00:00\n"},
+		"dumpsys dropbox":                                      {Out: stamp + " data_app_crash (text, 20 bytes)\n"},
+		"date '+%Y-%m-%d %H:%M:%S'":                            {Out: "2026-01-10 09:00:00\n"},
 		"dumpsys dropbox --print " + stamp + " data_app_crash": dropboxPrint(stamp, "data_app_crash", "crash body "+marker),
-		"bugreportz -p": {Out: "BEGIN:/data/local/tmp/br.zip\nOK:/data/local/tmp/br.zip\n"},
+		"bugreportz -p":                                        {Out: "BEGIN:/data/local/tmp/br.zip\nOK:/data/local/tmp/br.zip\n"},
 	}
 	adb := adbWith(t, shell, exec)
 	c := runningCollector(t, adb)
@@ -102,10 +102,10 @@ func TestAndroidFailureErrorsStayOutOfPublishableFiles(t *testing.T) {
 	const marker = "SECRET-ANDROID-ERROR-MARKER"
 	stamp := "2026-01-10 08:00:00"
 	shell := map[string]scenarioShell{
-		"dumpsys dropbox":           {Out: stamp + " data_app_crash (text, 20 bytes)\n"},
-		"date '+%Y-%m-%d %H:%M:%S'": {Out: "2026-01-10 09:00:00\n"},
+		"dumpsys dropbox":                                      {Out: stamp + " data_app_crash (text, 20 bytes)\n"},
+		"date '+%Y-%m-%d %H:%M:%S'":                            {Out: "2026-01-10 09:00:00\n"},
 		"dumpsys dropbox --print " + stamp + " data_app_crash": {Err: "error " + marker, Exit: intp(1)},
-		"bugreportz -p": {Out: "FAIL:" + marker + "\n", Err: "error " + marker, Exit: intp(1)},
+		"bugreportz -p":                                        {Out: "FAIL:" + marker + "\n", Err: "error " + marker, Exit: intp(1)},
 	}
 	adb := adbWith(t, shell, nil)
 	c := runningCollector(t, adb)

@@ -18,7 +18,7 @@ import (
 	"modavd/internal/errs"
 	"modavd/internal/jsonord"
 	"modavd/internal/logx"
-	"modavd/internal/win"
+	"modavd/internal/platform/win"
 )
 
 func diagnosticTestManager(t *testing.T) *Manager {

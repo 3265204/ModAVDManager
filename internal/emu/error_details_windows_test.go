@@ -18,8 +18,8 @@ import (
 	"modavd/internal/errs"
 	"modavd/internal/instsettings"
 	"modavd/internal/jsonord"
+	"modavd/internal/platform/win"
 	"modavd/internal/root"
-	"modavd/internal/win"
 )
 
 func wantErrorDetails(t *testing.T, err error, want map[string]string) {

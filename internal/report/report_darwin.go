@@ -20,7 +20,7 @@ import (
 	"modavd/internal/buildinfo"
 	"modavd/internal/errs"
 	"modavd/internal/jsonord"
-	"modavd/internal/macos"
+	"modavd/internal/platform/macos"
 	"modavd/internal/root"
 )
 

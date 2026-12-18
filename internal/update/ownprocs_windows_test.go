@@ -5,7 +5,7 @@ package update
 import (
 	"os"
 
-	"modavd/internal/win"
+	"modavd/internal/platform/win"
 )
 
 // ownProcesses is win.ListProcesses narrowed to this test binary and the processes it started (and theirs). go test

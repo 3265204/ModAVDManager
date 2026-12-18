@@ -12,8 +12,8 @@ import (
 	"time"
 
 	"modavd/internal/errs"
+	"modavd/internal/platform/win"
 	"modavd/internal/testutil"
-	"modavd/internal/win"
 )
 
 // holdBridgeTask takes the task lock the way the start that owns a task does, and gives back that task.

@@ -14,7 +14,7 @@ import (
 
 	"modavd/internal/engine"
 	"modavd/internal/errs"
-	"modavd/internal/win"
+	"modavd/internal/platform/win"
 )
 
 const nextDiskFakeEnv = "MODAVD_TEST_NEXT_DISK"

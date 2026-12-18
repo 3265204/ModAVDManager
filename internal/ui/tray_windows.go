@@ -2,7 +2,7 @@ package ui
 
 import (
 	"modavd/internal/bosskey"
-	"modavd/internal/win"
+	"modavd/internal/platform/win"
 )
 
 // realNewTray is the manager's win.Tray.

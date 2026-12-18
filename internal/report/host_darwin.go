@@ -15,7 +15,7 @@ import (
 
 	"modavd/internal/errs"
 	"modavd/internal/host"
-	"modavd/internal/macos"
+	"modavd/internal/platform/macos"
 )
 
 // macHost adapts native host data to the existing public diagnostics contract.

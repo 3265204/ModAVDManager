@@ -26,9 +26,9 @@ import (
 	"modavd/internal/i18n"
 	"modavd/internal/logx"
 	"modavd/internal/mcp"
+	"modavd/internal/platform/win"
 	"modavd/internal/root"
 	"modavd/internal/update"
-	"modavd/internal/win"
 )
 
 // fakeManager records calls; each method uses its hook when set, else returns a plain result.

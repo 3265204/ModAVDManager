@@ -16,8 +16,8 @@ import (
 	"modavd/internal/instsettings"
 	"modavd/internal/logx"
 	"modavd/internal/ndkfix"
+	"modavd/internal/platform/win"
 	"modavd/internal/vkfix"
-	"modavd/internal/win"
 )
 
 func TestUnbakeStaleReportsEachTarget(t *testing.T) {

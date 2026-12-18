@@ -19,7 +19,7 @@ import (
 	"strings"
 	"time"
 
-	"modavd/internal/macos"
+	"modavd/internal/platform/macos"
 	"modavd/internal/root"
 )
 

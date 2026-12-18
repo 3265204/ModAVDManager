@@ -21,8 +21,8 @@ import (
 	"modavd/internal/jsonord"
 	"modavd/internal/lnkfix"
 	"modavd/internal/logx"
+	"modavd/internal/platform/win"
 	"modavd/internal/root"
-	"modavd/internal/win"
 )
 
 // Bluetooth setup is once per instance. The first setup of an instance leaves

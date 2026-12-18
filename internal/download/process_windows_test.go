@@ -15,8 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"modavd/internal/platform/win"
 	"modavd/internal/testutil"
-	"modavd/internal/win"
 )
 
 func TestDownloadProcessChild(t *testing.T) {

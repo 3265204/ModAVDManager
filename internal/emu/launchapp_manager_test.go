@@ -11,7 +11,7 @@ import (
 
 	"modavd/internal/adb"
 	"modavd/internal/errs"
-	"modavd/internal/win"
+	"modavd/internal/platform/win"
 )
 
 // launchTestManager is an instance whose qemu "runs" (the process scan finds one), with a fake guest for the app and

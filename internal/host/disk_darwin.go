@@ -6,7 +6,7 @@ import (
 	"context"
 	"os"
 
-	"modavd/internal/macos"
+	"modavd/internal/platform/macos"
 )
 
 func AllocatedFileBytes(path string) (uint64, error) { return macos.AllocatedFileBytes(path) }

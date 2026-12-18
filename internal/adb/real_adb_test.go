@@ -21,8 +21,8 @@ import (
 	"modavd/internal/errs"
 	"modavd/internal/host"
 	"modavd/internal/logx"
+	"modavd/internal/platform/win"
 	"modavd/internal/root"
-	"modavd/internal/win"
 )
 
 // tableListening: the system listener table has port (never a connection: an emulator's adb port is one of them).

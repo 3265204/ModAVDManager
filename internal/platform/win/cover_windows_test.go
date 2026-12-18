@@ -10,7 +10,7 @@ import (
 	"time"
 	"unsafe"
 
-	"modavd/internal/win/wintest"
+	"modavd/internal/platform/win/wintest"
 )
 
 // The windows of these tests belong to a child process (wintest): windows with the emulator's class names and titles,

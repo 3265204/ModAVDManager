@@ -22,9 +22,9 @@ import (
 	"modavd/internal/host"
 	"modavd/internal/jsonord"
 	"modavd/internal/logx"
+	"modavd/internal/platform/win"
 	"modavd/internal/regional"
 	"modavd/internal/root"
-	"modavd/internal/win"
 )
 
 // Run through scripts/test_regional_guest.py on a disposable copied SDK. The test owns the acceptance handle

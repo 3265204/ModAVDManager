@@ -15,8 +15,8 @@ import (
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/logx"
+	"modavd/internal/platform/win"
 	"modavd/internal/root"
-	"modavd/internal/win"
 )
 
 // opsTestManager is a Manager on a fresh root (opsTestTempDir). The process scan is replaced by one that finds

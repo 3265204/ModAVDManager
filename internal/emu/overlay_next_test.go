@@ -22,9 +22,9 @@ import (
 	"modavd/internal/instsettings"
 	"modavd/internal/jsonord"
 	"modavd/internal/logx"
+	"modavd/internal/platform/win"
+	"modavd/internal/platform/win/wintest"
 	"modavd/internal/root"
-	"modavd/internal/win"
-	"modavd/internal/win/wintest"
 )
 
 // nextOverlayFixture is the overlay fixture of a new-engine instance whose window program is a stand-in process of

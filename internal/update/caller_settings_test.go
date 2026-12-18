@@ -18,7 +18,7 @@ import (
 
 	"modavd/internal/errs"
 	"modavd/internal/logx"
-	"modavd/internal/win"
+	"modavd/internal/platform/win"
 )
 
 // protectedCDK is what AUTO-MAS passes as --cdk-dpapi: CryptProtectData of the UTF-8 CDK, no entropy, base64.

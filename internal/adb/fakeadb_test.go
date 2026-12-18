@@ -29,8 +29,8 @@ import (
 	"time"
 
 	"modavd/internal/logx"
+	"modavd/internal/platform/win"
 	"modavd/internal/root"
-	"modavd/internal/win"
 )
 
 const (

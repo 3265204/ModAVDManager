@@ -22,9 +22,9 @@ import (
 	"modavd/internal/host"
 	"modavd/internal/i18n"
 	"modavd/internal/logx"
+	"modavd/internal/platform/win"
 	"modavd/internal/root"
 	"modavd/internal/theme"
-	"modavd/internal/win"
 )
 
 func init() { overlayOS = winWindows{} }

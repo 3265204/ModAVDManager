@@ -20,9 +20,9 @@ import (
 	"modavd/internal/adb"
 	"modavd/internal/errs"
 	"modavd/internal/logx"
+	"modavd/internal/platform/win"
 	"modavd/internal/root"
 	"modavd/internal/testutil"
-	"modavd/internal/win"
 )
 
 // TestSetupMarkerMatches: only the exact qemu process of the boot the marker names (PID + creation time), or, while

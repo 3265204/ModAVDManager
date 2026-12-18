@@ -9,7 +9,7 @@ import (
 
 	"modavd/internal/errs"
 	"modavd/internal/host"
-	"modavd/internal/win"
+	"modavd/internal/platform/win"
 )
 
 // unauthFakes makes q the qemu of every boot wait, adb never answers the boot probe until authorized is set, and

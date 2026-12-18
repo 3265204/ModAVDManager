@@ -142,6 +142,7 @@ import (
 	"modavd/internal/appproxy"
 	"modavd/internal/components"
 	"modavd/internal/emu"
+	"modavd/internal/entry"
 	"modavd/internal/errs"
 	"modavd/internal/gamesource"
 	"modavd/internal/host"
@@ -272,27 +273,8 @@ func writerIsTerminal(w io.Writer) bool {
 
 // Main runs one command and returns the process exit code (errs.ExitCode, see the package comment).
 func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	if len(args) > 0 {
-		switch args[0] {
-		case emu.SaveUserOrientationArg:
-			return emu.RunSaveUserOrientation(args[1:], stderr)
-		case host.SpawnHelperArg:
-			f, ok := stdout.(*os.File)
-			if !ok {
-				f = os.Stdout
-			}
-			return host.SpawnHelperMain(args[1:], f)
-		case emu.VulkanProbeArg:
-			return emu.RunVulkanProbe(stdout)
-		case emu.BootWatchArg:
-			return emu.RunBootWatch(args[1:], stderr)
-		case emu.BootOverlayArg:
-			return emu.RunBootOverlay(args[1:], stderr)
-		case emu.LogcatCaptureArg:
-			return emu.RunLogcatCapture(args[1:], stderr)
-		case emu.DiagnosticArchiveArg:
-			return emu.RunDiagnosticArchive(args[1:], stderr)
-		}
+	if handled, code := entry.RouteHidden(args, stdout, stderr); handled {
+		return code
 	}
 	i18n.Init()
 	// StartOrphan re-runs this executable as the spawn helper.

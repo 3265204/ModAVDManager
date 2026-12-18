@@ -15,8 +15,8 @@ import (
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/jsonord"
+	"modavd/internal/platform/win"
 	"modavd/internal/testutil"
-	"modavd/internal/win"
 )
 
 func TestStatusRenderSettingOnlyForNext(t *testing.T) {

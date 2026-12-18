@@ -16,8 +16,8 @@ import (
 	"modavd/internal/errs"
 	"modavd/internal/host"
 	"modavd/internal/logx"
+	"modavd/internal/platform/win"
 	"modavd/internal/root"
-	"modavd/internal/win"
 )
 
 // managerTestRoot is a fresh root with the files avd.List needs for each of indexes (mas_<i>.ini and

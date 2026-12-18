@@ -138,9 +138,13 @@ func anyStringLit(ops []ast.Expr) bool {
 	return false
 }
 
-// groupOf: internal/<pkg>/… is <pkg>, cmd/<name>/… is <name>, the root package is cli.
+// groupOf: internal/<pkg>/… is <pkg>, internal/platform/<os>/… is <os>,
+// cmd/<name>/… is <name>, the root package is cli.
 func groupOf(rel string) string {
 	parts := strings.Split(rel, "/")
+	if len(parts) >= 4 && parts[0] == "internal" && parts[1] == "platform" {
+		return parts[2]
+	}
 	if len(parts) >= 3 && (parts[0] == "internal" || parts[0] == "cmd") {
 		return parts[1]
 	}

@@ -47,8 +47,8 @@ import (
 	"time"
 
 	"modavd/internal/buildinfo"
-	"modavd/internal/cli"
 	"modavd/internal/emu"
+	"modavd/internal/entry"
 	"modavd/internal/errs"
 	"modavd/internal/host"
 	"modavd/internal/i18n"
@@ -61,23 +61,16 @@ import (
 func main() {
 	// The editor uses this exact argument prefix for its keymap callback.
 	if len(os.Args) >= 4 && os.Args[1] == "--root" && os.Args[3] == "keymap" {
-		os.Exit(cli.Main(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
+		os.Exit(runKeymapCallback(os.Args[1:]))
 	}
-	// Hidden subcommands first, before any flag parsing or root lookup: emu and host re-run this executable as the
-	// spawn helper of host.StartOrphan, as the Vulkan probe child, as the boot watch and as the boot overlay (same routing as internal/cli
-	// Main).
+	// Hidden helper subcommands first, before any flag parsing or root lookup; the
+	// CLI routes the same arguments through internal/entry.
+	if handled, code := entry.RouteHidden(os.Args[1:], os.Stdout, os.Stderr); handled {
+		os.Exit(code)
+	}
+	// Manager-only hidden arguments.
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
-		case emu.SaveUserOrientationArg:
-			os.Exit(emu.RunSaveUserOrientation(os.Args[2:], os.Stderr))
-		case host.SpawnHelperArg:
-			os.Exit(host.SpawnHelperMain(os.Args[2:], os.Stdout))
-		case emu.VulkanProbeArg:
-			os.Exit(emu.RunVulkanProbe(os.Stdout))
-		case emu.BootWatchArg:
-			os.Exit(emu.RunBootWatch(os.Args[2:], os.Stderr))
-		case emu.BootOverlayArg:
-			os.Exit(emu.RunBootOverlay(os.Args[2:], os.Stderr))
 		case versionArg:
 			os.Exit(printVersion())
 		case "__ui-window":

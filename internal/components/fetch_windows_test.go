@@ -31,9 +31,9 @@ import (
 	"modavd/internal/buildinfo"
 	"modavd/internal/errs"
 	"modavd/internal/logx"
+	"modavd/internal/platform/win"
 	"modavd/internal/root"
 	"modavd/internal/testutil"
-	"modavd/internal/win"
 )
 
 // The whole fetch against local httptest mirrors and small synthetic zips; nothing goes online.

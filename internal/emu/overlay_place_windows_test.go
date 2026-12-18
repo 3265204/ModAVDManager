@@ -8,8 +8,8 @@ import (
 	"time"
 
 	"modavd/internal/host"
-	"modavd/internal/win"
-	"modavd/internal/win/wintest"
+	"modavd/internal/platform/win"
+	"modavd/internal/platform/win/wintest"
 )
 
 func rectAt(x, y, w, h int32) win.Rect { return win.Rect{Left: x, Top: y, Right: x + w, Bottom: y + h} }

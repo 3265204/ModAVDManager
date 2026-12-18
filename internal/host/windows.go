@@ -8,7 +8,7 @@ import (
 	"os/exec"
 	"time"
 
-	"modavd/internal/win"
+	"modavd/internal/platform/win"
 )
 
 // Windows owns its native types, process methods and child-handle state.

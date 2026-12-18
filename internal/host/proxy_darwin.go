@@ -4,7 +4,7 @@ package host
 
 import (
 	"context"
-	"modavd/internal/macos"
+	"modavd/internal/platform/macos"
 )
 
 func SystemProxy(ctx context.Context) (map[string]string, []string, error) {

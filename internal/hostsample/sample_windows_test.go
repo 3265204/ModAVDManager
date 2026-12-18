@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"modavd/internal/win"
+	"modavd/internal/platform/win"
 )
 
 func TestActivitySharesAndPIDReuse(t *testing.T) {

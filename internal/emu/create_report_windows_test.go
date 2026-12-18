@@ -14,8 +14,8 @@ import (
 	"modavd/internal/emu"
 	"modavd/internal/host"
 	"modavd/internal/i18n"
+	"modavd/internal/platform/win"
 	"modavd/internal/report"
-	"modavd/internal/win"
 )
 
 func TestCLICreateReport(t *testing.T) {

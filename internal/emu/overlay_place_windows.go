@@ -5,7 +5,7 @@ package emu
 import (
 	"time"
 
-	"modavd/internal/win"
+	"modavd/internal/platform/win"
 )
 
 // Putting the window of the qemu that replaces another inside the bridge's startup task (ModAVD/ModAVD#327) where the

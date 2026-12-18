@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"modavd/internal/win"
+	"modavd/internal/platform/win"
 )
 
 const detailsSlowEnv = "MODAVD_TEST_DISK_DETAILS_SLOW"

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"modavd/internal/win"
+	"modavd/internal/platform/win"
 )
 
 // TestBridgePrepLaunch: a start asked for a window launches headless only when the bridge is surely installed after

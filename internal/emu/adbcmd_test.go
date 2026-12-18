@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"modavd/internal/errs"
-	"modavd/internal/win"
+	"modavd/internal/platform/win"
 )
 
 // qemuScanRecorder makes the process scan find nothing and records the indexes it is asked for, so a test sees that

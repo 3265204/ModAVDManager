@@ -23,9 +23,9 @@ import (
 	"modavd/internal/host"
 	"modavd/internal/jsonord"
 	"modavd/internal/logx"
+	"modavd/internal/platform/win"
+	"modavd/internal/platform/win/wintest"
 	"modavd/internal/root"
-	"modavd/internal/win"
-	"modavd/internal/win/wintest"
 )
 
 const fakeClass = "Qt653QWindowIcon"

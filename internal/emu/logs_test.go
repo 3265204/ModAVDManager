@@ -12,8 +12,8 @@ import (
 	"time"
 
 	"modavd/internal/logx"
+	"modavd/internal/platform/win"
 	"modavd/internal/testutil"
-	"modavd/internal/win"
 )
 
 // Keep the fixtures inside diagnostic retention, with stable ordering throughout a test run.

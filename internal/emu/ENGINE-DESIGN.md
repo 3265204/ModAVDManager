@@ -36,7 +36,7 @@
 - 建实例：`internal/avd/avd.go:763-788`（`target`、`image.sysdir.1`、`abi.type`）。
 - 启动参数：`internal/emu/launch.go:62-111`。
 - 进程认领：`internal/emu/manager.go:173-177`、`internal/adb/identity.go:45-66`。
-- 窗口：`internal/emu/window.go:15-31`、`internal/win/window.go:61-102`。
+- 窗口：`internal/emu/window.go:15-31`、`internal/platform/win/window.go:61-102`。
 - 更新：`internal/update/pkg.go:615-658`。
 - 问题包：`internal/report/collect.go:637-638`。
 
@@ -440,7 +440,7 @@ boot ID，不随调优标记过期；对同一次启动重试仍检查，检查�
 | `internal/gamesource/manager.go:88-97` | 安装位置 | 按 kind 找控制程序 | ModAVD 按根/编号找 adb | B12 |
 | `internal/gamesource/manager.go:244` | `Ready` | 等源实例的 adb | ModAVD 用本根的私有端口 | B12 |
 
-### 3.6 `internal/adb/` 与 `internal/win/`
+### 3.6 `internal/adb/` 与 `internal/platform/win/`
 
 | 位置 | 函数 | 现在 | 改成 | 任务 |
 | --- | --- | --- | --- | --- |
@@ -451,10 +451,10 @@ boot ID，不随调优标记过期；对同一次启动重试仍检查，检查�
 | `internal/adb/identity.go:210-232` | `runningAvdDir` | 在发现目录读 `pid_<pid>.ini` | 按引擎的发现目录 | B5 |
 | `internal/adb/adb.go:345` | adb 文件名 | `Platform.ADB` | 不动（宿主的） | — |
 | `internal/adb/adb.go:1010-1049` | `processOnPort` / `isQemuProcessName` | 经典 qemu 名 | 两套引擎的 qemu 名 | B5 |
-| `internal/win/window.go:61-102` | `emulatorWindow(s)` | 按 Qt 窗口类和标题找 qemu 窗口 | 按引擎的窗口目标；新引擎找窗口程序的主窗口 | B6 |
-| `internal/win/window.go:126-143` | `EmulatorWindowsShown` | qemu PID | 引擎窗口目标 PID | B6 |
-| `internal/win/window.go:147-193` | `EmulatorWindowState` | 同上 | 同上 | B6 |
-| `internal/win/window.go:195-216` | `SetEmulatorWindowsVisible` | 同上 | 同上 | B6 |
+| `internal/platform/win/window.go:61-102` | `emulatorWindow(s)` | 按 Qt 窗口类和标题找 qemu 窗口 | 按引擎的窗口目标；新引擎找窗口程序的主窗口 | B6 |
+| `internal/platform/win/window.go:126-143` | `EmulatorWindowsShown` | qemu PID | 引擎窗口目标 PID | B6 |
+| `internal/platform/win/window.go:147-193` | `EmulatorWindowState` | 同上 | 同上 | B6 |
+| `internal/platform/win/window.go:195-216` | `SetEmulatorWindowsVisible` | 同上 | 同上 | B6 |
 
 ### 3.7 `internal/update/`
 
@@ -664,7 +664,7 @@ boot ID，不随调优标记过期；对同一次启动重试仍检查，检查�
 - 启动：`startEmulator` 的 `spawn` 参数（`internal/emu/launch.go:369-370`）。
 - 磁盘/克隆：`cloneRunQemuImg`、`cloneDiskFree`（`internal/emu/clone.go:68-72`）、`volumeFileSystem`（`internal/emu/disk.go:386`）、`hostDiskFree` / `hostAllocated`（`internal/emu/autogrow.go:52-55`）。
 - 假 adb：`MODAVD_EMU_FAKE_ADB`（`internal/emu/portplan_test.go:35` 的说明）。
-- Windows 窗口：`internal/win/wintest/fakeemu_windows.go`。
+- Windows 窗口：`internal/platform/win/wintest/fakeemu_windows.go`。
 - 临时根：`testutil.TempDir(t)` 或 `t.TempDir()`；需要固定路径格式时用 `t.Setenv("MODAVD_TEST_TMP", ...)`。
 
 新引擎的测试用同样的注入点，加一个 `engine.Spec` 表驱动测试。
@@ -704,7 +704,7 @@ boot ID，不随调优标记过期；对同一次启动重试仍检查，检查�
 | 3 | B3 组件和自编版判定 | 组件表、按需镜像、自编标记 | `internal/root/platform.go`、`internal/root/root.go`、`internal/root/components.go`、`internal/components/*.go`、`internal/emu/check.go`、`internal/update/pkg.go` | 2 |
 | 4 | B4 启动参数和环境 | 参数分派、环境、内存/lowram | `internal/emu/launch.go`、`internal/emu/launch_next.go`（新）、`internal/emu/syncio.go`、`internal/emu/launch_test.go` | 2 |
 | 5 | B5 进程认领、状态和关机 | 认领、状态、关机语义 | `internal/adb/identity.go`、`internal/adb/adb.go`、`internal/emu/manager.go`、`internal/emu/status.go`、`internal/emu/stop.go`、`internal/emu/start.go` | 4 |
-| 6 | B6 管理器起窗口程序 | `fishtank.exe`、PID 记录、窗口/遮罩/键映射 | `internal/emu/window.go`、`internal/emu/overlay_windows.go`、`internal/emu/launch.go`、`internal/emu/manager.go`、`internal/win/window.go`、`internal/ui/handlers.go` | 5 |
+| 6 | B6 管理器起窗口程序 | `fishtank.exe`、PID 记录、窗口/遮罩/键映射 | `internal/emu/window.go`、`internal/emu/overlay_windows.go`、`internal/emu/launch.go`、`internal/emu/manager.go`、`internal/platform/win/window.go`、`internal/ui/handlers.go` | 5 |
 | 7 | B7 更新时判断在用 | 进程扫描、更新包检查 | `internal/update/swap.go`、`internal/update/pkg.go`、`internal/update/updater.go` | 6 |
 | 8 | B10 磁盘工具按类型 | 全部磁盘入口先查能力 | `internal/emu/disk.go`、`internal/emu/datagrow.go`、`internal/emu/autogrow.go`、`internal/emu/autotrim.go`、`internal/emu/dldisk.go`、`internal/emu/prefetch.go`、`internal/emu/dataprefetch.go`、`internal/cli/commands.go` | 2 |
 | 9 | B11 客体补丁按镜像选 | 镜像身份 + 新补丁 | `internal/guestpatch/guestpatch.go`、`internal/emu/guestfix.go`、`internal/emu/guestbake.go`、`internal/vkfix/` 或新补丁包 | 4 |

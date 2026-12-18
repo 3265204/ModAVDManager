@@ -19,8 +19,8 @@ import (
 
 	"modavd/internal/host"
 	"modavd/internal/logx"
+	"modavd/internal/platform/win"
 	"modavd/internal/theme"
-	"modavd/internal/win"
 )
 
 // Window is the manager window that LaunchWindow opened.
@@ -84,7 +84,7 @@ func launchWindow(rootDir, pageURL string, log *logx.Logger) (*Window, error) {
 const (
 	uiWindowArg = "__ui-window"
 	// wailsWindowClass is Wails' default top-level window class (application.Options.Windows.WndClass);
-	// internal/uiwindow does not override it.
+	// internal/platform/win/uiwindow does not override it.
 	wailsWindowClass  = "WailsWebviewWindow"
 	webview2ProductID = "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
 	// Wails v3.1.0 uses Settings9 and CompositionController4 for the native

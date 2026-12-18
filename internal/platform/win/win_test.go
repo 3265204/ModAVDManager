@@ -21,8 +21,8 @@ import (
 	"unsafe"
 
 	"modavd/internal/errs"
+	"modavd/internal/platform/win/wintest"
 	"modavd/internal/testutil"
-	"modavd/internal/win/wintest"
 )
 
 // The test binary doubles as the processes the tests start: TestMain routes these first arguments before any test

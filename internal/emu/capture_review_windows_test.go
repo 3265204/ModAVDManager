@@ -18,8 +18,8 @@ import (
 	"modavd/internal/diagnostics"
 	"modavd/internal/jsonord"
 	"modavd/internal/logx"
+	"modavd/internal/platform/win"
 	"modavd/internal/root"
-	"modavd/internal/win"
 )
 
 func reviewCaptureFixture(t *testing.T) (*Manager, win.Process, string) {

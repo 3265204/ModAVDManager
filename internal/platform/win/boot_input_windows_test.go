@@ -6,7 +6,7 @@ import (
 	"testing"
 	"unsafe"
 
-	"modavd/internal/win/wintest"
+	"modavd/internal/platform/win/wintest"
 )
 
 // The cover is a child window of the emulator window: a move of the window takes it along at once, the title strip still

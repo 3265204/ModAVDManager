@@ -8,8 +8,8 @@ import (
 	"modavd/internal/adb"
 	"modavd/internal/engine"
 	"modavd/internal/host"
+	"modavd/internal/platform/win"
 	"modavd/internal/root"
-	"modavd/internal/win"
 	"modavd/internal/windowrec"
 )
 

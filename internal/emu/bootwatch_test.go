@@ -17,7 +17,7 @@ import (
 
 	"modavd/internal/engine"
 	"modavd/internal/errs"
-	"modavd/internal/win"
+	"modavd/internal/platform/win"
 )
 
 const (

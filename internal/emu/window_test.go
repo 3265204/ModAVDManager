@@ -11,7 +11,7 @@ import (
 
 	"modavd/internal/errs"
 	"modavd/internal/logx"
-	"modavd/internal/win"
+	"modavd/internal/platform/win"
 )
 
 // An instance whose qemu does not run has no window to show or hide: zero windows, no error, no warning (scripts call

@@ -12,8 +12,8 @@ import (
 	"time"
 
 	"modavd/internal/errs"
+	"modavd/internal/platform/win"
 	"modavd/internal/root"
-	"modavd/internal/win"
 )
 
 func imageUpdate(t *testing.T) (*Updater, []byte) {

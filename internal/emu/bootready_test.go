@@ -18,7 +18,7 @@ import (
 	"modavd/internal/host"
 	"modavd/internal/jsonord"
 	"modavd/internal/logx"
-	"modavd/internal/win"
+	"modavd/internal/platform/win"
 )
 
 func lockStart(t *testing.T, m *Manager, i int) (unlock func()) {

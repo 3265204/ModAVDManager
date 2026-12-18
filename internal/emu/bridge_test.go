@@ -14,8 +14,8 @@ import (
 	"testing"
 
 	"modavd/internal/errs"
+	"modavd/internal/platform/win"
 	"modavd/internal/testutil"
-	"modavd/internal/win"
 )
 
 func TestBridgeScriptRejectsRelativeSystemRoot(t *testing.T) {

@@ -2,7 +2,7 @@
 
 package update
 
-import "modavd/internal/macos"
+import "modavd/internal/platform/macos"
 
 func nativeXattrs(p string) (map[string]string, error) { return macos.SignatureXattrs(p) }
 func validateNativeXattrs(attrs map[string]string) error {

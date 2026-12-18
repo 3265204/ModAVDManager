@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"modavd/internal/win"
+	"modavd/internal/platform/win"
 )
 
 // TestCIMScriptForStdin: runCIM hands cim.ps1 to PowerShell on stdin, which reads it in the console code page, line by

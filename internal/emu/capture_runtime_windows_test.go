@@ -16,8 +16,8 @@ import (
 	"time"
 
 	"modavd/internal/jsonord"
+	"modavd/internal/platform/win"
 	"modavd/internal/root"
-	"modavd/internal/win"
 )
 
 func TestCaptureRuntimeRejectsInvalidTransport(t *testing.T) {

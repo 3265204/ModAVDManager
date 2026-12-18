@@ -14,9 +14,9 @@ import (
 	"time"
 
 	"modavd/internal/errs"
+	"modavd/internal/platform/win"
 	"modavd/internal/root"
 	"modavd/internal/testutil"
-	"modavd/internal/win"
 )
 
 // tempDir is a fresh directory for one test, removed afterwards: under $MODAVD_TEST_TMP\adb when that is set (to keep

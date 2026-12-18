@@ -18,8 +18,8 @@ import (
 
 	"modavd/internal/diagnostics"
 	"modavd/internal/logx"
+	"modavd/internal/platform/win"
 	"modavd/internal/root"
-	"modavd/internal/win"
 )
 
 // sdk\platform-tools (or the root folder) reached through a junction: the adb image path the process reports has the

@@ -13,7 +13,7 @@ import (
 	"modavd/internal/emu"
 	"modavd/internal/errs"
 	"modavd/internal/logx"
-	"modavd/internal/win"
+	"modavd/internal/platform/win"
 )
 
 // Use the real lock files and HTTP handlers with no QEMU. Even a second

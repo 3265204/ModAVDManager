@@ -19,8 +19,8 @@ import (
 	"modavd/internal/instsettings"
 	"modavd/internal/jsonord"
 	"modavd/internal/logx"
+	"modavd/internal/platform/win"
 	"modavd/internal/regional"
-	"modavd/internal/win"
 )
 
 func textPtr(s string) *string { return &s }

@@ -12,8 +12,8 @@ import (
 	"modavd/internal/avd"
 	"modavd/internal/errs"
 	"modavd/internal/host"
+	"modavd/internal/platform/win"
 	"modavd/internal/root"
-	"modavd/internal/win"
 )
 
 // bootAdbFakes makes instance 3's qemu q, the emulator report Android booted when booted says so, and counts the
