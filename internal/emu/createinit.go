@@ -1,5 +1,26 @@
 package emu
 
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"modavd/internal/adb"
+	"modavd/internal/avd"
+	"modavd/internal/emu/bootwait"
+	"modavd/internal/emu/provision"
+	"modavd/internal/engine"
+	"modavd/internal/errs"
+	"modavd/internal/host"
+	"modavd/internal/instsettings"
+	"modavd/internal/root"
+)
+
 // A new instance is set up before create returns (10-30): one headless boot that runs the per-boot setup, the host
 // IME, the first-boot setup (firstboot.go) and the bridge install with its cold boots (bridge.go; skipped with
 // --no-bridge), then a normal shutdown (sync first) and a wait until qemu is gone. Its first start afterwards is as
@@ -15,25 +36,6 @@ package emu
 // that was killed half way: it reads as failed. While it runs, the setup's percentage (createProgress, by the steps
 // done) is in .mas_<i>.create.progress, which status / list read as creation_progress.
 // An explicit stop cancellation uses .mas_<i>.create.cancel to notify the creator across processes (createcancel.go).
-
-import (
-	"context"
-	"errors"
-	"fmt"
-	"io/fs"
-	"os"
-	"path/filepath"
-	"strings"
-	"time"
-
-	"modavd/internal/avd"
-	"modavd/internal/emu/provision"
-	"modavd/internal/engine"
-	"modavd/internal/errs"
-	"modavd/internal/host"
-	"modavd/internal/instsettings"
-	"modavd/internal/root"
-)
 
 const (
 	creationCreating = provision.Creating
@@ -435,4 +437,40 @@ func (m *Manager) newestEmulatorLog(i int, since time.Time) string {
 		return ""
 	}
 	return filepath.Clean(best.Path)
+}
+
+// nextCreateNeedsADB limits the first-boot probe to fresh rooted Play
+// create launches, not normal starts, adoption or the post-install reboot.
+func nextCreateNeedsADB(opt StartOptions, mode bootSetup, inst *avd.Instance, kernelSU string) bool {
+	return opt.creating && !opt.nextRestarted && mode == setupLaunched && inst.NextPlay() && kernelSU != "off"
+}
+
+// Keep the instance boot lock and pinned QEMU in Manager during the readiness hint.
+func (m *Manager) waitNextCreateADB(parent context.Context, i int, q host.Process, remaining time.Duration, heartbeat func(host.Process)) error {
+	serial := m.Root.Ports().Serial(i)
+	return bootwait.WaitUSB(parent, bootwait.USBRequest{
+		Index: i, Serial: serial, Budget: bootwait.USBBudget(remaining, statusAdbTimeout, adbAfterBootWait), Poll: bootPollInterval, RegisterEvery: bootRegisterEvery,
+	}, bootwait.USBBackend{
+		CheckProcess: func() error {
+			if context.Cause(parent) == errBootStopped || m.bootStopped(i, q) {
+				return errBootStopped
+			}
+			if q.PID == 0 || q.Created == 0 || !q.Alive() {
+				return errs.Newf(errs.LaunchFailed, "实例 %d 的模拟器（pid %d）已不在运行", i, q.PID)
+			}
+			return nil
+		},
+		Heartbeat: func() {
+			if heartbeat != nil {
+				heartbeat(q)
+			}
+		},
+		Probe: func(ctx context.Context) adb.Result {
+			return m.ADB.Run(ctx, adb.RunOptions{Serial: serial, Timeout: statusAdbTimeout, TotalTimeout: true}, "shell", bootwait.USBProbe)
+		},
+		Register: func(ctx context.Context) bool { return registerBooted(ctx, m, i) },
+		OnTimeout: func() {
+			m.Log.Warnf("实例 %d 已开机，但等待初始化前的私有 adb 连接稳定超时；继续正常初始化", i)
+		},
+	})
 }

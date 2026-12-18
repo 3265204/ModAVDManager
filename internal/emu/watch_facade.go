@@ -126,7 +126,7 @@ func (m *Manager) watchService() *emuwatch.Service {
 
 func rotateLog(path string, max int64)         { contract.RotateLog(path, max) }
 func parseGuestBoot(out string) (bool, string) { return emuwatch.ParseGuestBoot(out) }
-func isUUID(s string) bool                     { return emuwatch.IsUUID(s) }
+func isUUID(s string) bool                     { return contract.IsBootID(s) }
 func shortBootID(id string) string             { return emuwatch.ShortBootID(id) }
 func resWatchReport(i int, started, status string) (bool, string) {
 	return emuwatch.ResWatchReport(i, started, status)

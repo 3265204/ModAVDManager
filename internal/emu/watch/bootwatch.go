@@ -66,31 +66,11 @@ func ParseGuestBoot(out string) (booted bool, bootID string) {
 		if k == 0 && line == "1" {
 			booted = true
 		}
-		if bootID == "" && IsUUID(line) {
+		if bootID == "" && contract.IsBootID(line) {
 			bootID = strings.ToLower(line)
 		}
 	}
 	return booted, bootID
-}
-
-// IsUUID checks whether s has 8-4-4-4-12 hex digit format.
-func IsUUID(s string) bool {
-	if len(s) != 36 {
-		return false
-	}
-	for k, r := range s {
-		switch k {
-		case 8, 13, 18, 23:
-			if r != '-' {
-				return false
-			}
-		default:
-			if !('0' <= r && r <= '9' || 'a' <= r && r <= 'f' || 'A' <= r && r <= 'F') {
-				return false
-			}
-		}
-	}
-	return true
 }
 
 // BootRecordPath is <avd>/.mas_<i>.boot.

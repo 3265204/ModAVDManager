@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"modavd/internal/emu/bootwait"
 	"os"
 	"slices"
 	"strconv"
@@ -17,6 +18,8 @@ import (
 	"modavd/internal/logx"
 )
 
+const createProbeBoot = "1\r\n12345678-1234-1234-1234-123456789abc\r\nusb="
+
 func TestNextCreatePrivateADB(t *testing.T) {
 	r, _ := portPlanRoot(t)
 	m := New(r, nil)
@@ -27,7 +30,7 @@ func TestNextCreatePrivateADB(t *testing.T) {
 	withVar(t, &bootPollInterval, time.Millisecond)
 	const i = 3
 	serial := r.Ports().Serial(i)
-	want := []string{"-P", strconv.Itoa(r.AdbServerPort()), "-s", serial, "shell", nextCreateADBProbe}
+	want := []string{"-P", strconv.Itoa(r.AdbServerPort()), "-s", serial, "shell", bootwait.USBProbe}
 	registers := 0
 	withVar(t, &registerBooted, func(_ context.Context, got *Manager, index int) bool {
 		if got != m || index != i {
