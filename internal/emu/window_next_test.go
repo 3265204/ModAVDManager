@@ -4,8 +4,6 @@ package emu
 
 import (
 	"context"
-	"modavd/internal/emu/hostlaunch"
-	"modavd/internal/emu/windowproc"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"modavd/internal/emu/hostlaunch"
+	"modavd/internal/emu/windowproc"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
@@ -1033,3 +1033,10 @@ func TestStopAlreadyOfflineTracesVerifiedWindowOnly(t *testing.T) {
 		t.Fatalf("offline trace claimed guest commands: %s", trace)
 	}
 }
+
+func (m *Manager) readWindowRecord(i int) (windowRecord, bool) { return m.windowProcess().Read(i) }
+func (m *Manager) writeWindowRecord(i int, r windowRecord) error {
+	return m.windowProcess().Write(i, r)
+}
+func (m *Manager) windowLogPath(i int) string               { return m.windowProcess().LogPath(i) }
+func (m *Manager) windowProgramEnv(i int) ([]string, error) { return m.windowProcess().Environment(i) }
