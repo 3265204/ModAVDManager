@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"modavd/internal/emu/bridgebackup"
 	"modavd/internal/emu/bridgejournal"
 	"modavd/internal/emu/bridgepayload"
 	emudisk "modavd/internal/emu/disk"
@@ -40,7 +41,7 @@ func bridgeUpdateFixture(t *testing.T, m *Manager, i int) *StartResult {
 			t.Fatal(err)
 		}
 	}
-	snap, err := backupBridgeFiles(context.Background(), dir, m.bridgePayloadID())
+	snap, err := bridgebackup.Capture(context.Background(), dir, m.bridgePayloadID(), hostDiskFree)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -261,7 +262,7 @@ func TestBridgeUpdateBackupCleanup(t *testing.T) {
 			time.Sleep(time.Millisecond)
 		}
 	}()
-	removeBackupFiles(backup)
+	bridgebackup.Discard(filepath.Dir(backup))
 	<-done
 	if entries, err := os.ReadDir(backup); !os.IsNotExist(err) {
 		t.Fatalf("cleanup after brief sharing violation: %v %v", entries, err)
@@ -291,7 +292,7 @@ func TestRestoreBridgeOldInstanceWithoutVendor(t *testing.T) {
 	if err := os.WriteFile(config, []byte(initial), 0600); err != nil {
 		t.Fatal(err)
 	}
-	snap, err := backupBridgeFiles(context.Background(), dir, res.bridgeSnapshot.Payload)
+	snap, err := bridgebackup.Capture(context.Background(), dir, res.bridgeSnapshot.Payload, hostDiskFree)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -637,7 +638,7 @@ func TestBridgeUpdateMissingBackup(t *testing.T) {
 	if err := s.Save(dir); err != nil {
 		t.Fatal(err)
 	}
-	removeBackupFiles(filepath.Join(dir, bridgejournal.BackupDir))
+	bridgebackup.Discard(dir)
 	if _, err := m.Bridge(ctx, i, "restore"); errs.CodeOf(err) != errs.NotReady || !strings.Contains(errs.As(err).Advice, "keep-current") {
 		t.Fatal(err)
 	}

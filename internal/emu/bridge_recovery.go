@@ -2,12 +2,7 @@ package emu
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
-	"errors"
-	"fmt"
-	"io"
-	"io/fs"
+	"modavd/internal/emu/bridgebackup"
 	"modavd/internal/emu/bridgejournal"
 	"os"
 	"path/filepath"
@@ -54,53 +49,6 @@ func (m *Manager) overlayPendingError(i int) error {
 	return m.bridgePendingError(i)
 }
 
-func bridgeFileHash(ctx context.Context, path string) (string, error) {
-	info, err := os.Lstat(path)
-	if err != nil {
-		return "", err
-	}
-	if !info.Mode().IsRegular() {
-		return "", fs.ErrInvalid
-	}
-	f, err := host.OpenStableRead(path)
-	if err != nil {
-		return "", err
-	}
-	defer f.Close()
-	h := sha256.New()
-	if _, err = io.Copy(h, cancelReader{ctx, f}); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(h.Sum(nil)), nil
-}
-
-func removeBackupFiles(dir string) {
-	// On Windows a just-closed file can still prevent directory removal.
-	// Retry only after a failed cleanup. Never recurse or remove unknown
-	// files. A persistent failure is retried on the next normal boot.
-	for _, delay := range [...]time.Duration{0, 10 * time.Millisecond, 30 * time.Millisecond, 80 * time.Millisecond} {
-		if delay > 0 {
-			time.Sleep(delay)
-		}
-		info, err := os.Lstat(dir)
-		if errors.Is(err, fs.ErrNotExist) || err == nil && !info.IsDir() {
-			return
-		}
-		if err != nil {
-			continue
-		}
-		os.Remove(filepath.Join(dir, "restore.tmp"))
-		os.Remove(filepath.Join(dir, "parked-marker"))
-		for _, name := range systemOverlayFiles {
-			os.Remove(filepath.Join(dir, name))
-		}
-		os.Remove(dir)
-		if _, err := os.Lstat(dir); errors.Is(err, fs.ErrNotExist) {
-			return
-		}
-	}
-}
-
 // The start lock excludes launches. Keep the bridge lock from the offline copy through the
 // update decision, so Play, GLES and the installer cannot change the system in between.
 func (b *bridgeBoot) prepareBackup(ctx context.Context) *bridgeSnapshot {
@@ -122,73 +70,13 @@ func (b *bridgeBoot) prepareBackup(ctx context.Context) *bridgeSnapshot {
 	if m.bridgeRecoveryPending(i) || m.installerXPending(i) {
 		return nil
 	}
-	snap, err := backupBridgeFiles(ctx, dir, payload)
+	snap, err := bridgebackup.Capture(ctx, dir, payload, hostDiskFree)
 	if err != nil {
-		removeBackupFiles(filepath.Join(dir, bridgejournal.BackupDir))
+		bridgebackup.Discard(dir)
 		m.Log.Warnf("实例 %d 无法备份执行桥，暂缓自动更新：%v", i, err)
 		return nil
 	}
 	return snap
-}
-
-func backupBridgeFiles(ctx context.Context, dir, payload string) (*bridgeSnapshot, error) {
-	backup := filepath.Join(dir, bridgejournal.BackupDir)
-	removeBackupFiles(backup)
-	if err := os.Mkdir(backup, 0700); err != nil {
-		return nil, err
-	}
-	config, err := avd.ReadIni(filepath.Join(dir, "config.ini"))
-	if err != nil {
-		return nil, err
-	}
-	_, configured := config.Get("hw.gltransport")
-	snap := &bridgeSnapshot{Payload: payload, Files: map[string]string{}, MissingTransport: !configured}
-	// Leave room for the next cold boot and the largest temporary restore copy.
-	var total, largest uint64
-	for _, name := range systemOverlayFiles {
-		src := filepath.Join(dir, name)
-		fi, err := os.Lstat(src)
-		if name == "vendor.img.qcow2" && errors.Is(err, fs.ErrNotExist) {
-			snap.Files[name] = "absent"
-			continue
-		}
-		if err != nil {
-			return nil, err
-		}
-		if !fi.Mode().IsRegular() || fi.Size() == 0 && name != bridgeMarkerName {
-			return nil, fs.ErrInvalid
-		}
-		total += uint64(fi.Size())
-		largest = max(largest, uint64(fi.Size()))
-		source, err := host.OpenStableRead(src)
-		if err != nil {
-			return nil, err
-		}
-		defer source.Close()
-	}
-	free, err := hostDiskFree(dir)
-	if err != nil {
-		return nil, err
-	}
-	if free < total+max(minFreeDiskGBToBoot<<30, largest)+compactSpaceSlack {
-		return nil, errs.New(errs.PrecheckFailed, "磁盘空间不足以备份和恢复执行桥")
-	}
-	buf := make([]byte, 1024*1024)
-	for _, name := range systemOverlayFiles {
-		if snap.Files[name] == "absent" {
-			continue
-		}
-		src, dst := filepath.Join(dir, name), filepath.Join(backup, name)
-		if err := emudisk.CopyFileSync(ctx, src, dst, buf, func(int64) {}); err != nil {
-			return nil, err
-		}
-		hash, err := bridgeFileHash(ctx, dst)
-		if err != nil {
-			return nil, err
-		}
-		snap.Files[name] = hash
-	}
-	return snap, nil
 }
 
 // Take over the preparation lock, or get one for an ordinary boot with no copy.
@@ -203,7 +91,7 @@ func (m *Manager) takeBridgeLock(i int, b *bridgeBoot) (*host.FileLock, bool, er
 
 func (m *Manager) discardUnusedBridgeBackup(i int) {
 	if !m.bridgeRecoveryPending(i) {
-		removeBackupFiles(filepath.Join(avd.Dir(m.Root, i), bridgejournal.BackupDir))
+		bridgebackup.Discard(avd.Dir(m.Root, i))
 	}
 }
 
@@ -363,7 +251,7 @@ func (m *Manager) recoverBridge(ctx context.Context, i int, keep bool) (*StartRe
 	if err := m.finishBridgeUpdate(i, "hold "+snap.Payload); err != nil {
 		return nil, errs.Wrap(errs.Internal, err, "未能保存执行桥恢复结果").WithAdvice(bridgejournal.UpdateAdvice(i, ""))
 	}
-	removeBackupFiles(filepath.Join(dir, bridgejournal.BackupDir))
+	bridgebackup.Discard(dir)
 	res.Instance.BridgeRecovery = false
 	res.Instance.Busy = ""
 	return res, nil
@@ -451,89 +339,9 @@ func (m *Manager) restoreBridgeFiles(ctx context.Context, i int, dir string, aut
 	if err := ctxErr(ctx); err != nil {
 		return nil, err
 	}
-	backup := filepath.Join(dir, bridgejournal.BackupDir)
-	invalid := errs.New(errs.NotReady, "执行桥备份缺失或校验失败，未能恢复").
-		WithAdvice(fmt.Sprintf("请先备份实例。若要保留当前系统覆盖层，关机后运行 modavd bridge %d keep-current。会带窗口开机，核对执行桥成功后才清除恢复记录和临时备份。", i))
-	if fi, err := os.Lstat(dir); err != nil || !fi.IsDir() {
-		return nil, invalid
-	}
-	snap := bridgejournal.Read(dir)
-	if snap == nil {
-		return nil, invalid
-	}
-	if automatic && !snap.Retry {
-		return nil, m.bridgePendingError(i)
-	}
-	// A process scan can miss a direct emulator launch. Pin the active data
-	// disk against writers before touching the marker, config or system files.
-	disk, err := host.OpenStableRead(filepath.Join(dir, "userdata-qemu.img.qcow2"))
-	if err == nil {
-		defer disk.Close()
-	} else if !errors.Is(err, fs.ErrNotExist) {
-		return nil, errs.Wrap(errs.Busy, err, fmt.Sprintf("请先正常关闭实例 %d，再恢复执行桥", i))
-	}
-	if fi, err := os.Lstat(backup); err != nil || !fi.IsDir() {
-		return nil, invalid
-	}
-	// Preflight every file before touching any active overlay. Only use fixed names.
-	for _, name := range systemOverlayFiles {
-		if name == "vendor.img.qcow2" && snap.Files[name] == "absent" {
-			if fi, err := os.Lstat(filepath.Join(dir, name)); !errors.Is(err, fs.ErrNotExist) && (err != nil || !fi.Mode().IsRegular()) {
-				return nil, invalid
-			}
-			continue
-		}
-		hash, err := bridgeFileHash(ctx, filepath.Join(backup, name))
-		if err != nil || hash != snap.Files[name] {
-			return nil, invalid
-		}
-	}
-	// Direct emulator launches do not take Manager locks. A missing marker keeps
-	// them off writable overlays until all files are restored, even after a crash.
-	if err := ctxErr(ctx); err != nil {
-		return nil, err
-	}
-	if snap.Retry || snap.RetryBoot || snap.PreviousQemu != 0 {
-		snap.Retry, snap.RetryBoot, snap.PreviousQemu = false, false, 0
-		if err := snap.Save(dir); err != nil {
-			return nil, err
-		}
-	}
-	if err := host.MoveFileReplaceThrough(bridgeMarker(m.Root, i), filepath.Join(backup, "parked-marker")); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return nil, err
-	}
-	if snap.MissingTransport {
-		if err := m.restoreBridgeTransport(i, dir); err != nil {
-			return nil, err
-		}
-	}
-	buf := make([]byte, 1024*1024)
-	tmp := filepath.Join(backup, "restore.tmp")
-	defer os.Remove(tmp)
-	for _, name := range []string{"system.img.qcow2", "vendor.img.qcow2", bridgeMarkerName} {
-		if name == "vendor.img.qcow2" && snap.Files[name] == "absent" {
-			// A writable boot can create a vendor overlay that did not exist on
-			// this old instance. Park it even on a retry after a failed restore boot.
-			if err := host.MoveFileReplaceThrough(filepath.Join(dir, name), filepath.Join(backup, name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-				return nil, err
-			}
-			continue
-		}
-		os.Remove(tmp)
-		if err := emudisk.CopyFileSync(ctx, filepath.Join(backup, name), tmp, buf, func(int64) {}); err != nil {
-			return nil, err
-		}
-		if hash, err := bridgeFileHash(ctx, tmp); err != nil || hash != snap.Files[name] {
-			return nil, invalid
-		}
-		if err := ctxErr(ctx); err != nil {
-			return nil, err
-		}
-		if err := host.MoveFileReplaceThrough(tmp, filepath.Join(dir, name)); err != nil {
-			return nil, errs.Wrap(errs.Internal, err, "无法还原执行桥的系统覆盖层").WithAdvice(bridgejournal.UpdateAdvice(i, ""))
-		}
-	}
-	return snap, nil
+	return bridgebackup.Restore(ctx, i, dir, automatic,
+		func() error { return m.bridgePendingError(i) },
+		func() error { return m.restoreBridgeTransport(i, dir) })
 }
 
 // bridgeGuestHashTimeout bounds the guest's sha256sum of the three installed files (a few MB).

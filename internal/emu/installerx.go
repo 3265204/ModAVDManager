@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"modavd/internal/emu/contract"
 	emudisk "modavd/internal/emu/disk"
 	"os"
 	"path/filepath"
@@ -53,7 +54,7 @@ const (
 	installerXScriptTimeout = 2 * time.Minute
 )
 
-var systemOverlayFiles = [...]string{bridgeMarkerName, "system.img.qcow2", "vendor.img.qcow2"}
+var systemOverlayFiles = contract.SystemOverlayFiles()
 
 // installerXPermissionsXML is the exact API 34 privileged-permission allowlist verified on Android 14 with
 // ro.control_privapp_permissions=enforce (READ_INSTALLED_SESSION_PATHS and MANAGE_APP_OPS_MODES are signature|installer

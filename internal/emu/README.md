@@ -48,6 +48,7 @@
 - [guestime/](guestime/README.md)：宿主输入法的客体安装与选择。
 - [bridgepayload/](bridgepayload/README.md)：执行桥文件清单和摘要比对，不执行安装。
 - [bridgejournal/](bridgejournal/README.md)：执行桥恢复记录和重试判定，不做回滚。
+- [bridgebackup/](bridgebackup/README.md)：执行桥离线覆盖层备份、校验与回滚文件。
 - [guesthome/](guesthome/README.md)：客体桌面安装、迁移和校验。
 - [apkinstall/](apkinstall/README.md)：APK 安装。
 - [launchapp/](launchapp/README.md)：启动客体应用。

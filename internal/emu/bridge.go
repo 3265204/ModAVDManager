@@ -25,7 +25,7 @@ import (
 
 const (
 	// bridgeMarkerName is the boot marker modavd-bridge.ps1 places (Set-WritableMarker) and removes on uninstall.
-	bridgeMarkerName = "modavd-writable-system"
+	bridgeMarkerName = contract.WritableSystemMarker
 	// bridgeProp is ro.dalvik.vm.native.bridge once the bridge is installed.
 	bridgeProp = "libmodavd_bridge.so"
 	// bridgeScriptName is the script in <root>\tools.
