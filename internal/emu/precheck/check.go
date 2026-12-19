@@ -98,9 +98,9 @@ func (c *Checker) engineOptions() []contract.EngineOption {
 func (c *Checker) Check(ctx context.Context, opt CheckOptions) (*CheckResult, error) {
 	// The check panel reflects requirements for new Next instances and any existing Classic instances.
 	// Keep the separate per-engine boot checks, especially when only one engine is ready.
-	showEngines := len(c.engineOptions()) > 0
+	showEngines := root.CurrentPlatform().Linux() || len(c.engineOptions()) > 0
 	needClassic, hasNext, knownMixed := false, false, false
-	if showEngines {
+	if showEngines && !root.CurrentPlatform().Linux() {
 		needClassic, hasNext, knownMixed = c.instanceEngines()
 	}
 	// A single-engine folder checks its own requirements (or Next for the
@@ -120,7 +120,9 @@ func (c *Checker) Check(ctx context.Context, opt CheckOptions) (*CheckResult, er
 	// for the other.
 	var accel, nextAccel, vulkan CheckItem
 	var wg sync.WaitGroup
-	wg.Go(func() { accel = c.accelerationCheckItem(ctx, !opt.Refresh, engine.Classic, mixed) })
+	if !root.CurrentPlatform().Linux() {
+		wg.Go(func() { accel = c.accelerationCheckItem(ctx, !opt.Refresh, engine.Classic, mixed) })
+	}
 	if showEngines {
 		wg.Go(func() { nextAccel = c.accelerationCheckItem(ctx, !opt.Refresh, engine.Next, mixed || classicOnly) })
 	}
@@ -329,6 +331,9 @@ func (c *Checker) EngineChecks(items []CheckItem, accel map[engine.Kind]CheckIte
 	}
 	var out []EngineCheck
 	for _, k := range []engine.Kind{engine.Classic, engine.Next} {
+		if k == engine.Classic && root.CurrentPlatform().Linux() {
+			continue
+		}
 		comps := ComponentsFor(c.Root, k)
 		own := make([]CheckItem, 0, len(common)+1)
 		own = append(own, common...)
@@ -608,7 +613,7 @@ type EmulatorFacts struct {
 // EmulatorFactsFor is EmulatorFacts for one engine: the classic engine reads
 // sdk\emulator exactly as before, the new engine its own directory and marker.
 func (c *Checker) EmulatorFactsFor(k engine.Kind) EmulatorFacts {
-	if k == engine.Next {
+	if k.BundledNext() {
 		f := EmulatorFacts{
 			Next:    true,
 			Present: c.Root.EmulatorPresentFor(root.NextEngineName),

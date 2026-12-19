@@ -96,7 +96,7 @@ func Scan(roots []*root.Root, indexes []int, list func() ([]host.Process, error)
 				if !known[k][i] {
 					continue // unknown engine: never claimed
 				}
-				if engines[k][i] == engine.Next {
+				if engines[k][i].BundledNext() {
 					if adb.QemuBelongsToNext(r, p, i) {
 						found[i] = p
 						break

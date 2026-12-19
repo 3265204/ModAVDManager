@@ -1101,7 +1101,7 @@ func QemuOnAdbPort(r *root.Root, console int) (host.Process, bool) {
 	}
 	// The new engine is matched by its runtime file, which also names its ports; its qemu
 	// command line is not something this version relies on (ENGINE-DESIGN §3.4, §7.5).
-	if kind, known := engine.Of(r.InstanceMeta(i)); known && kind == engine.Next {
+	if kind, known := engine.Of(r.InstanceMeta(i)); known && kind.BundledNext() {
 		rt, ok := NextRuntimeOf(r, p, i)
 		if !ok || (rt.Console != 0 && rt.Console != console) || (rt.Adb != 0 && rt.Adb != console+1) {
 			return host.Process{}, false

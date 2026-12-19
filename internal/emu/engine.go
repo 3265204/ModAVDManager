@@ -24,6 +24,9 @@ import (
 // overlay or state.
 func strictEngine(in *avd.Instance) (engine.Spec, error) {
 	spec, hostOK := engine.For(in.Engine)
+	if root.CurrentPlatform().Linux() && (in.Engine == "" || in.Engine == engine.Classic) {
+		return spec, errs.New(errs.Unsupported, avd.LinuxNextOnly)
+	}
 	if spec.Kind == "" {
 		return engine.Spec{}, unknownEngine(in)
 	}
@@ -103,6 +106,9 @@ func requireBootableEngine(in *avd.Instance) error {
 	spec, err := strictEngine(in)
 	if err != nil {
 		return err
+	}
+	if root.CurrentPlatform().Linux() && !in.LinuxImage() {
+		return errs.New(errs.Unsupported, avd.LinuxNextOnly)
 	}
 	if in.LegacyNext() {
 		return errs.Newf(errs.Unsupported, "实例 %d 是用 0.51 预览版新引擎创建的，当前版本不再支持这个 Android 17 Google APIs 镜像", in.Index).
@@ -217,9 +223,15 @@ func launcherExe(r *root.Root, k engine.Kind) string {
 // instance with an engine this version does not know is refused before it is
 // launched (engine.For), never run as classic.
 func opsFor(k engine.Kind) engineOps {
+	if root.CurrentPlatform().Linux() {
+		if k == engine.Next {
+			return sdkOps{k}
+		}
+		return nil
+	}
 	switch k {
 	case "", engine.Classic:
-		return classicOps{}
+		return sdkOps{engine.Classic}
 	case engine.Next:
 		return nextOps{}
 	}
@@ -249,26 +261,25 @@ func claimProcess(r *root.Root, i int, p host.Process) bool {
 // the user's shared directory for the classic engine (unchanged), the root's own for
 // the new one.
 func discoveryDirFor(r *root.Root, k engine.Kind) string {
-	if k == engine.Next {
+	if k.BundledNext() {
 		return adb.NextDiscoveryDir(r)
 	}
 	return adb.EmulatorDiscoveryDir()
 }
 
-// classicOps keeps the classic path on the existing functions: nothing moved,
-// the dispatcher only calls them.
-type classicOps struct{}
+// sdkOps launches the SDK emulator using its own QEMU window and run lock.
+type sdkOps struct{ kind engine.Kind }
 
-func (classicOps) Spec() engine.Spec {
-	s, _ := engine.For(engine.Classic)
+func (o sdkOps) Spec() engine.Spec {
+	s, _ := engine.For(o.kind)
 	return s
 }
 
-func (classicOps) LaunchArgs(avdName string, console, memoryMB int, o hostlaunch.ArgsOptions, qemuExtra ...string) ([]string, error) {
-	return hostlaunch.ClassicArgs(avdName, console, memoryMB, o, qemuExtra...), nil
+func (sdkOps) LaunchArgs(avdName string, console, memoryMB int, o hostlaunch.ArgsOptions, qemuExtra ...string) ([]string, error) {
+	return hostlaunch.SDKArgs(avdName, console, memoryMB, o, qemuExtra...), nil
 }
 
-func (classicOps) ClaimProcess(r *root.Root, p host.Process, i int) bool {
+func (sdkOps) ClaimProcess(r *root.Root, p host.Process, i int) bool {
 	return adb.QemuBelongsTo(r, p, i)
 }
 

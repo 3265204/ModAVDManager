@@ -66,7 +66,7 @@ func (m *Manager) SetWindowVisible(ctx context.Context, i int, visible bool) (*W
 	// The new engine's window is a separate program: a running headless instance can get
 	// one afterwards (the classic engine cannot switch without a restart).
 	attached := false
-	if in.Engine == engine.Next && visible && !windowed {
+	if in.Engine.BundledNext() && visible && !windowed {
 		if wp, started := m.attachWindow(ctx, in, p); started {
 			pid, windowed, attached = wp.PID, true, true
 		} else if problem := emuwindow.Problem(m.Root); problem != nil {
@@ -91,7 +91,7 @@ func (m *Manager) SetWindowVisible(ctx context.Context, i int, visible bool) (*W
 			time.Sleep(100 * time.Millisecond)
 		}
 	}
-	if pid == 0 || !windowed && in.Engine == engine.Next {
+	if pid == 0 || !windowed && in.Engine.BundledNext() {
 		return res, nil
 	}
 	verb := "隐藏"
@@ -110,9 +110,9 @@ func (m *Manager) SetWindowVisible(ctx context.Context, i int, visible bool) (*W
 	switch {
 	case n > 0:
 		m.Log.Infof("ModAVD 实例 %d 已%s窗口", i, verb)
-	case visible && in.Engine == engine.Next && attached:
+	case visible && in.Engine.BundledNext() && attached:
 		m.Log.Infof("ModAVD 实例 %d 的窗口程序已启动，窗口还没出现；稍后再 show 一次", i)
-	case visible && in.Engine == engine.Next:
+	case visible && in.Engine.BundledNext():
 		m.Log.Infof("ModAVD 实例 %d 的窗口程序没在运行，没有窗口可显示", i)
 	case visible:
 		m.Log.Infof("ModAVD 实例 %d 是无头开机的，没有窗口可显示；要窗口请关机后带窗口重新启动", i)
@@ -201,7 +201,7 @@ var (
 // bootWindowClosingFor: bootWindowClosing of the engine's window for instance i. The classic engine's
 // qemu window keeps its own event; the new engine's window belongs to the window program.
 func (m *Manager) bootWindowClosingFor(i int, q host.Process) bool {
-	if k, ok := instanceEngine(m.Root, i); ok && k == engine.Next {
+	if k, ok := instanceEngine(m.Root, i); ok && k.BundledNext() {
 		return m.windowProgramWindowClosing(i, q)
 	}
 	return emuwindow.BootWindowClosing(q)
@@ -211,7 +211,7 @@ func (m *Manager) bootWindowClosingFor(i int, q host.Process) bool {
 // already has one or the engine is not the new one). It returns the window program process when one
 // runs afterwards.
 func (m *Manager) attachWindow(ctx context.Context, in *avd.Instance, q host.Process) (host.Process, bool) {
-	if in.Engine != engine.Next {
+	if !in.Engine.BundledNext() {
 		return host.Process{}, false
 	}
 	return m.startWindowProgram(ctx, in, q)
@@ -221,7 +221,7 @@ func (m *Manager) attachWindow(ctx context.Context, in *avd.Instance, q host.Pro
 // the classic engine, the window program for the new one. windowed: it has a window now. known=false
 // when that cannot be told.
 func (m *Manager) windowTargetOf(i int, p host.Process) (pid uint32, windowed, known bool) {
-	if k, ok := instanceEngine(m.Root, i); ok && k == engine.Next {
+	if k, ok := instanceEngine(m.Root, i); ok && k.BundledNext() {
 		wp, ok := m.windowProgramOf(i, &p)
 		return wp.PID, ok, true
 	}
@@ -231,14 +231,14 @@ func (m *Manager) windowTargetOf(i int, p host.Process) (pid uint32, windowed, k
 
 // windowsShownOf / setWindowsVisibleOf: the window API of instance i's target process.
 func (m *Manager) windowsShownOf(i int, pid uint32) (bool, int, error) {
-	if k, ok := instanceEngine(m.Root, i); ok && k == engine.Next {
+	if k, ok := instanceEngine(m.Root, i); ok && k.BundledNext() {
 		return windowProgramWindowsShown(pid)
 	}
 	return emulatorWindowsShown(pid)
 }
 
 func (m *Manager) setWindowsVisibleOf(i int, pid uint32, visible bool) (int, error) {
-	if k, ok := instanceEngine(m.Root, i); ok && k == engine.Next {
+	if k, ok := instanceEngine(m.Root, i); ok && k.BundledNext() {
 		return setWindowProgramWindowsVisible(pid, visible)
 	}
 	return setEmulatorWindowsVisible(pid, visible)

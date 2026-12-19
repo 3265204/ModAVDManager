@@ -120,7 +120,7 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 	}
 	var ramdisk, serviceID string
 	var nextServices *nextServiceExpect
-	if inst.NextPlay() {
+	if k.BundledNext() && inst.NextPlay() {
 		profile, err := m.readNextServices(i)
 		if err != nil {
 			return nil, err
@@ -134,7 +134,7 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 			nextServices = &expect
 		}
 	}
-	if inst.NextPlay() && settings.NextKernelSU != "off" {
+	if k.BundledNext() && inst.NextPlay() && settings.NextKernelSU != "off" {
 		ramdisk, err = m.nextRamdisk()
 		if err != nil {
 			return nil, err
@@ -229,7 +229,7 @@ func (m *Manager) qemuPassthroughArgs(k engine.Kind, inst *avd.Instance, setting
 }
 
 // launchArgsFor is the per-engine dispatcher: the classic branch calls
-// hostlaunch.ClassicArgs unchanged, the new engine builds its list in launch_next.go.
+// hostlaunch.SDKArgs for SDK runtimes and hostlaunch.NextArgs for bundled Next.
 // k comes from strictEngine; opsFor still keeps its nil check for the day a
 // known engine has no ops yet.
 func launchArgsFor(k engine.Kind, inst *avd.Instance, console, memoryMB int, o hostlaunch.ArgsOptions, qemuExtra ...string) ([]string, error) {

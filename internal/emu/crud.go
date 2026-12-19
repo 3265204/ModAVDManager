@@ -40,6 +40,9 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest) (_ *InstanceInf
 	}
 	// no size given: 自动扩盘 (autogrow.go)
 	manualDisk := req.DataPartitionGB != nil
+	if req.Engine == "" && root.CurrentPlatform().Linux() {
+		req.Engine = engine.Next
+	}
 	spec, err := avd.EngineSpec(req.Engine)
 	if err != nil {
 		return nil, err

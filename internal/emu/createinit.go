@@ -78,7 +78,7 @@ func (m *Manager) setupNew(ctx context.Context, i int, cfg *avd.Ini, req CreateR
 		Plan: func() provision.SetupPlan {
 			runtime := provision.SetupPlan{Bridge: m.bridgeWanted(i, cfg), Initialized: m.initialized(i), Linux: root.CurrentPlatform().Linux()}
 			runtime.Engine, _ = instanceEngine(m.Root, i)
-			if runtime.Engine == engine.Next {
+			if runtime.Engine.BundledNext() {
 				runtime.NextPlay = (&avd.Instance{Config: cfg, Engine: runtime.Engine}).NextPlay()
 				if runtime.NextPlay {
 					settings, _ := instsettings.Load(avd.Dir(m.Root, i), os.Getenv)
@@ -276,7 +276,7 @@ func (m *Manager) createPercent(i int) (int, CreateETA)   { return m.createProgr
 // nextCreateNeedsADB limits the first-boot probe to fresh rooted Play
 // create launches, not normal starts, adoption or the post-install reboot.
 func nextCreateNeedsADB(opt StartOptions, mode bootSetup, inst *avd.Instance, kernelSU string) bool {
-	return opt.creating && !opt.nextRestarted && mode == setupLaunched && inst.NextPlay() && kernelSU != "off"
+	return opt.creating && !opt.nextRestarted && mode == setupLaunched && inst.Engine.BundledNext() && inst.NextPlay() && kernelSU != "off"
 }
 
 // Keep the instance boot lock and pinned QEMU in Manager during the readiness hint.

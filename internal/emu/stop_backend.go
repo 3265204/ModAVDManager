@@ -20,7 +20,7 @@ import (
 // stopOpsFor are the real side effects on qemu process p of instance i.
 func (m *Manager) stopOpsFor(ctx context.Context, i int, p host.Process) shutdown.Ops {
 	kind, _ := engine.Of(m.Root.InstanceMeta(i))
-	next := kind == engine.Next
+	next := kind.BundledNext()
 	ports := m.Root.Ports()
 	console, serial := ports.Console(i), ports.Serial(i)
 	homeScript := guestHomeScript

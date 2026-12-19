@@ -257,24 +257,53 @@ func RequireFeature(spec Spec, have bool, feature string) error {
 	return errs.Newf(errs.Unsupported, "%s第一版不支持%s", spec.Name, feature)
 }
 
-// For returns the description of kind on this host. ok=false means this host
-// cannot run it: the new engine is Windows-only in this version. The spec is
-// still returned then, so callers can name the engine in their message.
+// BundledNext identifies the packaged Windows runtime. Linux Next uses the
+// official SDK launcher with its own window, locks and QEMU command line.
+func (k Kind) BundledNext() bool {
+	return k == Next && !root.CurrentPlatform().Linux()
+}
+
+// For returns a description and whether this host can launch the engine.
+// Linux has a single runtime, the Android 17 SDK emulator.
 func For(k Kind) (Spec, bool) {
+	p := root.CurrentPlatform()
+	if p.Linux() {
+		if k != Next {
+			return Spec{}, false
+		}
+		return linuxNext(), true
+	}
 	switch k {
 	case "", Classic:
 		return classic(), true
 	case Next:
-		return next(), root.CurrentPlatform().Windows()
+		return next(), p.Windows()
 	}
 	return Spec{}, false
 }
 
 func classic() Spec {
+	s := sdkSpec()
+	s.Kind, s.Name = Classic, "经典引擎"
+	s.Disk = DiskOps{Info: true, Compact: true, Trim: true, DownloadDisk: true, Grow: true, Prefetch: true}
+	s.Features = Features{Bridge: true, PlayStore: true, KernelSU: true, Clone: true, GuestLibPatches: true,
+		AppProxy: true, AppKeepalive: true, Diagnostics: true, GLES32: true}
+	return s
+}
+
+func linuxNext() Spec {
+	s := sdkSpec()
+	s.Kind, s.Name = Next, "新引擎"
+	s.MemoryChoices = []int{NextMinMemoryMB, 1536, 2048, 3072, 4096, NextMaxMemoryMB}
+	// Only the stock system image is supported. No Windows trampoline,
+	// root modules, manager window program or offline disk tools.
+	s.ConfigKeys = map[string]string{"PlayStore.enabled": "yes", "tag.id": "google_apis_playstore", "tag.display": "Google Play"}
+	return s
+}
+
+func sdkSpec() Spec {
 	p := root.CurrentPlatform()
-	s := Spec{
-		Kind:         Classic,
-		Name:         "经典引擎",
+	return Spec{
 		Dir:          "",
 		Launcher:     p.Emulator,
 		Qemu:         p.QEMU,
@@ -298,17 +327,7 @@ func classic() Spec {
 		DefaultMemoryMB: 6144,
 		Window:          WindowEmulator,
 		Screenshot:      ScreenshotSharedMemory,
-		Disk:            DiskOps{Info: true, Compact: true, Trim: true, DownloadDisk: true, Grow: true, Prefetch: true},
-		Features: Features{Bridge: true, PlayStore: true, KernelSU: true, Clone: true, GuestLibPatches: true,
-			AppProxy: true, AppKeepalive: true, Diagnostics: true, GLES32: true},
 	}
-	if p.Linux() {
-		// The stock Linux emulator only has the core lifecycle. Do not offer
-		// unverified guest patches, the Windows bridge, or offline disk tools.
-		s.Features = Features{}
-		s.Disk = DiskOps{}
-	}
-	return s
 }
 
 // Next resource limits are inclusive. The x86 emulator clamps SMP at six

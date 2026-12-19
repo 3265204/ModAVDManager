@@ -73,7 +73,7 @@ func TestImageChoiceReadsDisk(t *testing.T) {
 			put(c)
 		}
 	}
-	if got := r.ImageChoice(true); got != (ImageChoice{Available: true, Classic: true, Next: true}) {
+	if got := r.ImageChoice(true); got != (ImageChoice{Available: true, Classic: !CurrentPlatform().Linux(), Next: true}) {
 		t.Fatalf("both: %+v", got)
 	}
 }

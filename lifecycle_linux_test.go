@@ -97,7 +97,7 @@ func listenUntil(dir string, port int, signal string) {
 	}
 }
 
-func TestLinuxClassicLifecycle(t *testing.T) {
+func TestLinuxNextLifecycle(t *testing.T) {
 	dir := t.TempDir()
 	if free, err := host.DiskFree(dir); err != nil || free < 8<<30 {
 		t.Skip("not enough free space for the manager preflight")
@@ -137,7 +137,7 @@ func TestLinuxClassicLifecycle(t *testing.T) {
 	}
 	write(filepath.Join(dir, "sdk/emulator/source.properties"), []byte("Pkg.Revision=37.3.10\n"))
 	for _, img := range []string{"system.img", "vendor.img", "kernel-ranchu", "ramdisk.img"} {
-		write(filepath.Join(dir, "sdk/system-images/android-34/google_apis/x86_64", img), nil)
+		write(filepath.Join(dir, "sdk/system-images/android-37.0/google_apis_playstore/x86_64", img), nil)
 	}
 	r, err := root.New(dir)
 	if err != nil {
@@ -169,6 +169,11 @@ func TestLinuxClassicLifecycle(t *testing.T) {
 	if check := run(true, "check"); check["ready"] != true {
 		t.Fatalf("not ready: %+v", check)
 	}
+	run(false, "components", "status", "--engine", "classic")
+	if data := run(true, "components", "status", "--engine", "next"); data["next"] != nil {
+		t.Fatal("unexpected Windows package checks")
+	}
+	run(false, "create", "--engine", "classic", "--index", "0")
 	run(true, "create", "--index", "0", "--timeout", "30")
 	updated := run(true, "set", "0", "--title", "Linux test")
 	if instance, ok := updated["instance"].(map[string]any); !ok || instance["title"] != "Linux test" {
@@ -178,6 +183,9 @@ func TestLinuxClassicLifecycle(t *testing.T) {
 		t.Fatalf("start: %+v", start)
 	}
 	status := run(true, "status", "0")
+	if info := run(true, "info", "0"); info["engine"] != "next" {
+		t.Fatalf("engine = %v", info["engine"])
+	}
 	q, ok := adb.QemuOnAdbPort(r, base)
 	if !ok || status["pid"] != float64(q.PID) || status["running"] != true || status["booted"] != true || status["window"] != false {
 		t.Fatalf("status: %+v, QEMU: %+v", status, q)

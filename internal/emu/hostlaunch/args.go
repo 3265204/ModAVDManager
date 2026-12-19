@@ -15,7 +15,7 @@ import (
 
 const balloonDevice = "virtio-balloon-pci,free-page-reporting=on"
 
-// ClassicArgs is the emulator.exe argument list: AUTO-MAS build_launch_args item for item, then no netsim (each
+// SDKArgs is the emulator.exe argument list: AUTO-MAS build_launch_args item for item, then no netsim (each
 // switch was verified on real instances; the long reasons for AUTO-MAS's switches are in its docstring):
 //   - cold boot (-no-snapshot), like MAS does with LDPlayer / MuMu every round;
 //   - no boot animation (-no-boot-anim) without a window, and on Windows with one too: there the manager's boot
@@ -47,7 +47,7 @@ const balloonDevice = "virtio-balloon-pci,free-page-reporting=on"
 // On Windows the guest kernel also gets tsc=nowatchdog (tscNoWatchdogArgs).
 //
 // The window is not an instance option: it is decided at boot by whoever starts it.
-func ClassicArgs(avdName string, console, memoryMB int, o ArgsOptions, qemuExtra ...string) []string {
+func SDKArgs(avdName string, console, memoryMB int, o ArgsOptions, qemuExtra ...string) []string {
 	args := []string{
 		"-avd", avdName,
 		"-no-snapshot",
@@ -100,7 +100,7 @@ func ClassicArgs(avdName string, console, memoryMB int, o ArgsOptions, qemuExtra
 // skipBootAnim: the boot animation is left out without a window, and with one where the boot cover hides it (Windows).
 func skipBootAnim(headless, bootCover bool) bool { return headless || bootCover }
 
-// ArgsOptions are the per-boot choices of ClassicArgs. The zero value is a windowed boot without sound or
+// ArgsOptions are the per-boot choices of SDKArgs. The zero value is a windowed boot without sound or
 // screenshot folder.
 type ArgsOptions struct {
 	NextPlay          bool

@@ -386,7 +386,7 @@ func (s *server) handleStart(w http.ResponseWriter, r *http.Request) {
 }
 
 // HeadlessHost reports whether the Linux manager has no display for either
-// the browser or the emulator. --no-window only suppresses opening the browser.
+// the browser or the emulator. --no-window only suppresses the manager window.
 func HeadlessHost() bool {
 	return root.CurrentPlatform().Linux() && os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == ""
 }
@@ -594,7 +594,7 @@ func (s *server) handleComponents(w http.ResponseWriter, r *http.Request) {
 	// With no explicit engine, only a deliberately Next-only package uses
 	// the new engine's list rather than the classic one.
 	name := r.URL.Query().Get("engine")
-	if name == "" && s.root != nil && s.root.NextOnlyPackage() {
+	if name == "" && s.root != nil && (root.CurrentPlatform().Linux() || s.root.NextOnlyPackage()) {
 		name = string(engine.Next)
 	}
 	if name != "" {
@@ -603,7 +603,7 @@ func (s *server) handleComponents(w http.ResponseWriter, r *http.Request) {
 			writeError(w, errs.Newf(errs.InvalidArgument, "未知引擎 %q（只能是 classic 或 next）", name))
 			return
 		}
-		if k == engine.Next {
+		if k == engine.Next || root.CurrentPlatform().Linux() {
 			if _, err := avd.EngineSpec(k); err != nil {
 				writeError(w, err)
 				return

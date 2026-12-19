@@ -93,12 +93,12 @@ func (m *Manager) startBooted(ctx context.Context, i int, opt StartOptions) (res
 		return nil, err
 	}
 	trace := bootTiming(ctx)
-	if trace != nil && (inst.Engine != engine.Next || trace.Instance() != i) {
+	if trace != nil && (!inst.Engine.BundledNext() || trace.Instance() != i) {
 		trace = nil
 		ctx = context.WithValue(ctx, bootTraceKey{}, trace)
 		opt.bootTraceReason = ""
 	}
-	if inst.Engine == engine.Next && trace == nil {
+	if inst.Engine.BundledNext() && trace == nil {
 		trace = newBootTrace(t0, newRound(), i)
 		ctx = context.WithValue(ctx, bootTraceKey{}, trace)
 		trace.Mark(0, t0, "request", "start")
@@ -356,7 +356,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 		// adopted as it runs
 		if running && opt.watchQemu == nil {
 			if windowed, known := m.qemuWindowedOf(i, p); known {
-				if inst.Engine == engine.Next && opt.Window && !windowed {
+				if inst.Engine.BundledNext() && opt.Window && !windowed {
 					// The new engine's window is a separate program: it can be added to a
 					// running headless instance, no restart needed.
 					m.attachWindow(ctx, inst, p)
@@ -467,7 +467,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 				NextServices: (*emuboot.ServiceExpectation)(nextIntent)}
 			bootRound.published = m.writeSetupMarker(i, *marker) == nil
 			bootRound.cover(launchWindow, host.Process{})
-			if launchWindow && inst.Engine == engine.Next {
+			if launchWindow && inst.Engine.BundledNext() {
 				// The engine is headless; the window is the manager's own program. Not waited
 				// for: the boot goes on whether it starts or not (a failure is only a warning).
 				m.startWindowProgram(ctx, inst, p)
@@ -584,7 +584,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	// boot is owed its setup like one whose start was interrupted, with a marker of its own.
 	bootIdentity := trace.Begin("guest-boot-identity")
 	_, bootID, _ := m.guestBoot(ctx, i, true)
-	if inst.NextPlay() && !isUUID(bootID) && ctx.Err() == nil {
+	if inst.Engine.BundledNext() && inst.NextPlay() && !isUUID(bootID) && ctx.Err() == nil {
 		// A transport switch can briefly lose the first read. Retry
 		// once, never substitute a saved ID for the live kernel.
 		_, bootID, _ = m.guestBoot(ctx, i, true)
@@ -592,7 +592,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	bootIdentity.End("returned")
 	previous, _ := m.readBootRecord(i)
 	// An edit to modavd.toml cannot change the ramdisk of a running QEMU.
-	if inst.NextPlay() && mode != setupLaunched && previous.Names(qemu) {
+	if inst.Engine.BundledNext() && inst.NextPlay() && mode != setupLaunched && previous.Names(qemu) {
 		if previous.NextRootOff {
 			settings.NextKernelSU = "off"
 		} else {
@@ -600,7 +600,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 		}
 	}
 	var trackedServices *nextServiceBootRecord
-	if inst.NextPlay() {
+	if inst.Engine.BundledNext() && inst.NextPlay() {
 		if err := ctxErr(ctx); err != nil {
 			if stopped := setupStopped(); stopped != nil {
 				return launchedResult(res), stopped
@@ -681,7 +681,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	if mode == setupOwed && previous.Names(qemu) && marker.Orientation == "" {
 		orientation = ""
 	}
-	if inst.Engine == engine.Next && mode == setupOwed && rebooted {
+	if inst.Engine.BundledNext() && mode == setupOwed && rebooted {
 		mode = setupNextRebooted
 	}
 	// A reclaim boot does its own trim after the setup, so the automatic one is left out (autotrim.go).
@@ -746,7 +746,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	// Revalidate this boot before any readiness is published.
 	err = emuboot.Complete(waitedQemu, emuboot.Completion{
 		Pending:            ab.SetupPending || ab.LanguagePending,
-		StorageNotRequired: inst.Engine == engine.Next, StorageChecked: ab.SDCardChecked, StorageReady: ab.SDCardReady,
+		StorageNotRequired: inst.Engine.BundledNext(), StorageChecked: ab.SDCardChecked, StorageReady: ab.SDCardReady,
 	}, emuboot.CompletionEffects{
 		Find: func() (host.Process, bool, error) {
 			now, found, failure := m.findQemu(i)
@@ -802,9 +802,9 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			res.SetupPending = ab.SetupPending
 			res.LanguagePending = ab.LanguagePending
 			if bootID != "" {
-				m.writeBootRecord(i, bootRecord{QemuPID: qemu.PID, QemuCreated: qemu.Created, BootID: bootID, NextRootOff: inst.NextPlay() && settings.NextKernelSU == "off"})
+				m.writeBootRecord(i, bootRecord{QemuPID: qemu.PID, QemuCreated: qemu.Created, BootID: bootID, NextRootOff: inst.Engine.BundledNext() && inst.NextPlay() && settings.NextKernelSU == "off"})
 			}
-			if opt.watchQemu == nil && (inst.Engine != engine.Next || (smartMemorySupported(inst) && smartMemoryEnabled(m.Root.InstanceMeta(i)))) {
+			if opt.watchQemu == nil && (!inst.Engine.BundledNext() || (smartMemorySupported(inst) && smartMemoryEnabled(m.Root.InstanceMeta(i)))) {
 				m.startBootWatch(i, qemu, inst.Engine)
 			}
 		},

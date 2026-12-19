@@ -104,7 +104,7 @@ func (setup Setup) Run(ctx context.Context, req SetupRequest, fx SetupEffects) e
 		what += "、arm64 执行桥"
 	}
 	k := planInput.Engine
-	if k == engine.Next {
+	if k.BundledNext() {
 		plan = NextPlan(boot, false)
 		what = "首次初始化（关蓝牙）"
 		if planInput.NextPlay {

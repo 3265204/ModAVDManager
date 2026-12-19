@@ -16,7 +16,6 @@ import (
 
 	"modavd/internal/adb"
 	"modavd/internal/avd"
-	"modavd/internal/engine"
 	"modavd/internal/guest"
 	"modavd/internal/host"
 	"modavd/internal/instsettings"
@@ -108,7 +107,7 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 	prog *progressor) (afterBootResult, error) {
 	var r afterBootResult
 	i := inst.Index
-	if inst.Engine == engine.Next {
+	if inst.Engine.BundledNext() {
 		// The new engine's setup is its own, much smaller one (afterboot_next.go).
 		trace := bootTiming(ctx)
 		rooted := !inst.NextPlay() || settings.NextKernelSU != "off"

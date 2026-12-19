@@ -1031,7 +1031,7 @@ func (m *Manager) overlayBaseService() *emuoverlay.Service {
 		WindowProgramOf: m.windowProgramOf,
 		IsNextEngine: func(i int) bool {
 			kind, ok := instanceEngine(m.Root, i)
-			return ok && kind == engine.Next
+			return ok && kind.BundledNext()
 		},
 		WindowTitle: func(i int) string {
 			if in, err := m.instance(i); err == nil {

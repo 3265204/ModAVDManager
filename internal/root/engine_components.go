@@ -136,6 +136,9 @@ func (r *Root) EngineComponents(kind string) []ComponentStatus {
 	case "", ClassicEngineName:
 		return r.Components()
 	case NextEngineName:
+		if CurrentPlatform().Linux() {
+			return r.Components()
+		}
 		return r.nextComponents()
 	}
 	return nil
@@ -228,6 +231,9 @@ const ClassicImageDownloadRetired = "安卓 14 镜像和商店组件已不再提
 // exactly MissingError(), except that a missing Android 14 image says the image
 // is no longer downloaded instead of offering a fetch.
 func (r *Root) MissingErrorFor(kind string, missing []string) *errs.Error {
+	if CurrentPlatform().Linux() {
+		return r.MissingError(missing)
+	}
 	if kind != NextEngineName {
 		if len(missing) == 0 {
 			missing = r.MissingFor(kind)

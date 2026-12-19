@@ -2,7 +2,6 @@ package root
 
 import (
 	"runtime"
-	"strings"
 )
 
 func platformKeyFiles() map[string][]string {
@@ -74,8 +73,8 @@ func CurrentPlatform() Platform {
 		return Platform{
 			Emulator: "emulator", ADB: "adb", QEMU: "qemu-system-x86_64", QEMUHeadless: "qemu-system-x86_64-headless", QemuDir: "linux-x86_64",
 			PackageSuffix: "linux-x64", MirrorOS: "linux", MirrorArch: "x64",
-			GuestABI: "x86_64", GuestArch: "x86_64", TargetAPI: "android-34",
-			SystemImageDir: strings.ReplaceAll(SystemImageDir, `\`, "/"), SystemImageName: SystemImageName,
+			GuestABI: "x86_64", GuestArch: "x86_64", TargetAPI: "android-37.0",
+			SystemImageDir: NextSystemImageTarget(), SystemImageName: NextSystemImageName,
 		}
 	case runtime.GOOS == "windows" && runtime.GOARCH == "amd64":
 		return Platform{
