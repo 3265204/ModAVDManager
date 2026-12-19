@@ -392,9 +392,6 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 				!opt.installerXStockRecovery && m.installerXPending(i) {
 				return emuboot.Attempt{}, installerXRecoveryError(i, "false", errInstallerXUnsafe)
 			}
-			// no qemu: a marker left here names a boot that is over
-			m.removeSetupMarker(i)
-			m.readiness().Remove(i)
 			if opt.bridgeMarker {
 				// the execution bridge (bridge.go): an instance about to be launched boots writable already, so the
 				// install after the setup needs one cold boot fewer
@@ -420,6 +417,9 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			if err != nil {
 				return emuboot.Attempt{}, err
 			}
+			// Retire the previous boot's markers only after disk and path checks.
+			m.removeSetupMarker(i)
+			m.readiness().Remove(i)
 			if err := plan.addNextBridgeBootArgs(inst, opt.nextBridgeWanted, &settings); err != nil {
 				return emuboot.Attempt{}, err
 			}
