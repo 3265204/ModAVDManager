@@ -1,6 +1,7 @@
 //go:build linux && amd64
 
-package host
+// Package linux implements the Linux x86-64 backend for host.
+package linux
 
 import (
 	"context"
