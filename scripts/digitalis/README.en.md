@@ -12,7 +12,8 @@ The patch [series](series) targets [Digitalis for Android 17](https://github.com
 - [0006-fma.patch](0006-fma.patch) keeps common scalar and vector single-precision fused multiply-adds in the Lite JIT on x86-64 CPUs without hardware FMA. It forms exact products in binary64 and handles rounding midpoints, tiny results and special inputs separately to preserve single rounding and floating-point exceptions.
 - [0007-fp-reuse.patch](0007-fp-reuse.patch) forwards committed results between adjacent floating-point instructions. The slow path reloads results on demand. Division and square root still handle default NaNs.
 - [0008-integer-branches.patch](0008-integer-branches.patch) improves unsigned bounds checks, integer conditional selects and short-lived spills. The optimizer retains the original paths for direct branch entries, uncertain operand signs and unrecognized memory operands.
-- [0009-fp-lanes.patch](0009-fp-lanes.patch) Preserve floating-point status when the interpreter executes indexed vector multiply-adds. For two-lane single-precision operations, both JIT tiers keep inactive lanes from raising spurious exceptions.
+- [0009-fp-lanes.patch](0009-fp-lanes.patch) preserves floating-point status when the interpreter executes indexed vector multiply-adds. For two-lane single-precision operations, both JIT tiers keep inactive lanes from raising spurious exceptions.
+- [0010-copy-width.patch](0010-copy-width.patch) preserves the zero extension of a 32-bit write when a subsequent copy can use the full 64-bit register. The copy may be classified as a 32-bit operation even when it emits a 64-bit move.
 
 ## Build the Android 17 Native Bridge
 
