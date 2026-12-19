@@ -18,6 +18,7 @@ import (
 	"modavd/internal/errs"
 	"modavd/internal/guest"
 	"modavd/internal/guestpatch"
+	"modavd/internal/root"
 	"slices"
 	"strings"
 	"testing"
@@ -52,7 +53,7 @@ func TestNextCreateADBScope(t *testing.T) {
 			if tc.play {
 				in.Config.Set("image.sysdir.1", "system-images/android-37.0/google_apis_playstore/x86_64")
 			}
-			if got := nextCreateNeedsADB(tc.opt, tc.mode, in, tc.ksu); got != tc.want {
+			if got := nextCreateNeedsADB(tc.opt, tc.mode, in, tc.ksu); got != (tc.want && !root.CurrentPlatform().Linux()) {
 				t.Fatalf("should probe = %t, want %t", got, tc.want)
 			}
 		})
@@ -228,7 +229,7 @@ func TestE25ABIAndLaunch(t *testing.T) {
 	}{
 		{"rd", profile.id(), true}, {"rd", "bad arg", false}, {"", profile.id(), false}, {"rd", "", false},
 	} {
-		args, err := launchArgsFor(engine.Next, inst, 20030, 6144, hostlaunch.ArgsOptions{GPUMode: "host", NextRamdisk: tc.ramdisk, NextServiceID: tc.id})
+		args, err := hostlaunch.NextArgs(inst.Name, 20030, 6144, hostlaunch.ArgsOptions{GPUMode: "host", NextPlay: true, NextRamdisk: tc.ramdisk, NextServiceID: tc.id})
 		cmd := strings.Join(args, " ")
 		if err != nil || slices.Index(args, "-append") < 0 || strings.Count(cmd, "-append") != 1 || strings.Contains(cmd, "sensitive") ||
 			strings.Contains(cmd, contract.NextServiceBootArg) != tc.want || (tc.want && !strings.Contains(cmd, contract.NextServiceBootArg+profile.id())) {

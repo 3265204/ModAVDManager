@@ -3,11 +3,11 @@ package emu
 import (
 	"context"
 	"fmt"
+	"modavd/internal/engine"
 	"os"
 	"time"
 
 	"modavd/internal/emu/shutdown"
-	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
 	"modavd/internal/logx"
@@ -153,7 +153,7 @@ func (m *Manager) Stop(ctx context.Context, i int, opt StopOptions) (*StopResult
 			return stopOpsOf(mm, ctx, i, p)
 		},
 	}
-	if in.Engine == engine.Next {
+	if in.Engine.Runtime().Window == engine.WindowManager {
 		fx.SettleWindow = func(p host.Process, wait time.Duration, verified func()) {
 			mm.settleWindowProgram(i, p, wait, verified)
 		}

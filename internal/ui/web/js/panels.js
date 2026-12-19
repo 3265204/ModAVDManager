@@ -216,7 +216,7 @@ function checkPanel() {
     // 补全组件 only where the 组件 item did not pass (the emulator comes with the package, not from a fetch)
     // Windows names its rows directly; a host without the new engine has no engine_checks and keeps its classic fetch.
     const canFetch = c.system_image?.choice === false || (c.engine_checks || []).some((e) => e.kind === 'next') || !(c.engine_checks || []).length;
-    const needsFetch = canFetch && cs.some((x) => !x.installed && ['platform-tools', 'system-image'].includes(x.id));
+    const needsFetch = !S.list?.manual_sdk_advice && canFetch && cs.some((x) => !x.installed && ['platform-tools', 'system-image'].includes(x.id));
     fetch.el.hidden = !needsFetch;
     if (needsFetch) fillFetchRow(fetch);
   };
@@ -639,7 +639,7 @@ function updateJob(r, j) {
   const engineMissing = e && e.code === 'not_ready' && inst?.engine === 'next' && previewEngines()
     ? String(e.details?.missing_components || '').split(',') : [];
   // the engine itself wins: it only comes with the package, so no download is offered when it is missing too
-  const canFetchEngine = engineMissing.includes('system-image') && !engineMissing.includes('emulator');
+  const canFetchEngine = !S.list?.manual_sdk_advice && engineMissing.includes('system-image') && !engineMissing.includes('emulator');
   const esig = e ? [e.message, e.advice, mem, canFetchEngine].join('\n') : '';
   if (r.esig !== esig) {
     r.esig = esig;

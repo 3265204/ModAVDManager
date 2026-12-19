@@ -954,17 +954,37 @@ const StockInstallerKey = "stockInstaller"
 // another Android 14 instance (create, clone) or download its image.
 const ClassicCreationRetired = "不再支持新建安卓 14 实例，已有的安卓 14 实例照常能用"
 
-// NewInstanceSpec checks an engine choice for a NEW instance. On Windows only
-// the new engine (Android 17) is accepted, and "" means it too: Android 14 is
-// retired for new instances there, while its existing instances keep working
-// through EngineSpec. Other hosts cannot run the new engine and keep the
-// classic one as before.
+// NewInstanceSpec applies the host default only to new instances.
 func NewInstanceSpec(k engine.Kind) (engine.Spec, error) {
 	if k == "" {
 		k = engine.DefaultForHost()
 	}
 	if k == engine.Classic && root.CurrentPlatform().Windows() {
 		return engine.Spec{}, errs.New(errs.Usage, ClassicCreationRetired)
+	}
+	return EngineSpec(k)
+}
+
+const LinuxNextOnly = "Linux 仅支持 Android 17（API 37）Google Play x86_64 实例"
+
+// VisibleOnHost applies the same image policy to the list, lookup and boot.
+// A Next-only host must not claim a foreign package or a legacy image.
+func (in *Instance) VisibleOnHost() bool {
+	if !engine.NextOnlyHost() {
+		return true
+	}
+	p := root.CurrentPlatform()
+	return in != nil && in.Engine == engine.Next && in.Config != nil &&
+		in.Config.Value("target") == p.TargetAPI &&
+		filepath.Clean(in.Config.Value("image.sysdir.1")) == p.SystemImageDir &&
+		in.Config.Value("trampoline.force_version") == ""
+}
+
+// CreateSpec resolves low-level SDK creation. CLI, GUI and MCP apply
+// NewInstanceSpec first, including the Windows policy for new instances.
+func CreateSpec(k engine.Kind) (engine.Spec, error) {
+	if k == "" {
+		k = engine.Kind(root.CurrentPlatform().SDKEngine())
 	}
 	return EngineSpec(k)
 }
@@ -982,6 +1002,9 @@ func EngineSpec(k engine.Kind) (engine.Spec, error) {
 	if !engine.Offered(spec) {
 		return spec, errs.New(errs.Unsupported, "这个引擎还是预览功能，还没有打开").
 			WithAdvice("设置环境变量 " + engine.PreviewEnv + "=1 后再试")
+	}
+	if !hostOK && engine.NextOnlyHost() {
+		return spec, errs.New(errs.Unsupported, LinuxNextOnly)
 	}
 	if !hostOK {
 		return spec, errs.Newf(errs.Unsupported, "这台电脑上跑不了%s（新引擎第一版只支持 Windows）", spec.Name)
@@ -1048,7 +1071,7 @@ func Create(r *root.Root, i int, opt CreateOptions) (*Instance, error) {
 	if !root.ValidIndex(i) {
 		return nil, errs.Newf(errs.InvalidArgument, "实例编号 %d 不可用（只能是 0–9，5 除外）", i)
 	}
-	spec, err := EngineSpec(opt.Engine)
+	spec, err := CreateSpec(opt.Engine)
 	if err != nil {
 		return nil, err
 	}
@@ -1087,7 +1110,7 @@ func Create(r *root.Root, i int, opt CreateOptions) (*Instance, error) {
 	if _, err := r.ReadMetadata(); err != nil {
 		return nil, err
 	}
-	if spec.Kind == engine.Next {
+	if spec.Launch == engine.LaunchPackage {
 		if err := requireNextParts(r, spec); err != nil {
 			return nil, err
 		}
@@ -1101,7 +1124,7 @@ func Create(r *root.Root, i int, opt CreateOptions) (*Instance, error) {
 	for _, kv := range ConfigTemplate {
 		cfg.Set(kv[0], kv[1])
 	}
-	if spec.Kind == engine.Next {
+	if spec.Launch == engine.LaunchPackage {
 		for _, kv := range nextConfigOverrides {
 			cfg.Set(kv[0], kv[1])
 		}
@@ -1122,7 +1145,7 @@ func Create(r *root.Root, i int, opt CreateOptions) (*Instance, error) {
 		}
 	}
 	ramSize := strconv.Itoa(memory)
-	if spec.Kind == engine.Classic {
+	if spec.Launch == engine.LaunchSDK {
 		ramSize += "M" // the new engine reads a plain number (ENGINE-DESIGN §2.1)
 	}
 	for _, kv := range [][2]string{
@@ -1187,7 +1210,7 @@ func Create(r *root.Root, i int, opt CreateOptions) (*Instance, error) {
 			opt.Regional.Set(meta)
 		}
 		mode := DataDiskAuto
-		if opt.DataDiskManual || spec.Kind == engine.Next && nextImageTag(cfg) != "google_apis_playstore" {
+		if opt.DataDiskManual || spec.Kind == engine.Next && (!spec.Disk.Grow || nextImageTag(cfg) != "google_apis_playstore") {
 			mode = DataDiskManual
 		}
 		meta.Set(DataDiskModeKey, jsonord.NewString(mode))

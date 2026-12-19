@@ -347,6 +347,31 @@ test('new engine itself missing or not ours: the form says to update the package
   assert.equal(dl.hidden, true, 'no download entry for the engine itself');
 });
 
+test('manual SDK hosts explain how to install missing files on create and boot', async () => {
+  const advice = 'Install the SDK manually';
+  for (const [report, id] of [[ENGINE_NO_ENGINE, 'emulator'], [ENGINE_NO_IMAGE, 'system-image']]) {
+    const form = await createForm({ preview: true, engines: [NEXT], report });
+    form.S.list.manual_sdk_advice = advice;
+    await form.submit();
+    await turns();
+    const note = all(form.dlg.form).find((x) => x.className === 'form-error');
+    assert.equal(note.hidden, false);
+    assert.ok(note.textContent.includes(advice));
+    assert.ok(all(note).find((x) => x.tagName === 'BUTTON').hidden);
+    assert.deepEqual(form.posts, []);
+
+    const check = CHECK({ nextReady: false, nextMissing: [id] });
+    const n = await card({ engine: 'next' }, { caps: BOOT_CAPS, check, manualAdvice: advice });
+    assert.equal(n.c.primary.dataset.mode, 'blocked');
+    assert.ok(n.c.primary.title.includes(advice));
+    n.c.primary.dispatch('click');
+    await turns();
+    assert.deepEqual(n.fetches, []);
+    assert.deepEqual(n.posts, []);
+    assert.equal(n.toasts[0].text, advice);
+  }
+});
+
 test('after the image download the same form creates, fields kept, no reopening', async () => {
   let report = ENGINE_NO_IMAGE;
   const c = await createForm({ preview: true, engines: [NEXT], get: (path) => path === '/api/components?engine=next' ? report : {} });
@@ -481,7 +506,7 @@ test('an edit after the answer drops the pending choice: the next 新建 reads t
 
 // ---- the card's engine marks (cards.js)
 
-async function card(inst, { preview = true, caps, check, get, migration = null, engines = migration ? [NEXT] : undefined } = {}) {
+async function card(inst, { preview = true, caps, check, manualAdvice, get, migration = null, engines = migration ? [NEXT] : undefined } = {}) {
   const posts = [];
   const opened = [];
   const fetches = [];
@@ -531,7 +556,7 @@ async function card(inst, { preview = true, caps, check, get, migration = null, 
     m.ns('actions.js').setOnStartQueued((inst) => hint.maybeShowClassicHint(inst, (i) => imports.push(i)));
   }
   const full = { index: 3, name: 'mas_3', title: 'mas_3', status: 'offline', running: false, initialized: true, config: {}, ports: {}, screencap: {}, ...inst, ...(caps ? { engine_caps: caps } : {}) };
-  m.S.list = { instances: [full], preview_engines: preview, engines };
+  m.S.list = { instances: [full], preview_engines: preview, engines, manual_sdk_advice: manualAdvice };
   if (check) m.S.check = check;
   m.mod.initGrid(h('div'));
   const c = m.mod.makeCard(3);

@@ -482,11 +482,25 @@ The ModAVD release package does not include adb (platform-tools 37.0.1) or Googl
 
 ## Linux x64 (experimental)
 
-Build from source on Linux x64 with `go build -o modavd .` and `go build -o modavd-gui ./cmd/modavd-gui`. Use a separate, writable root directory that already exists. Under its `sdk/`, install the official Linux Emulator 37.3.10, platform-tools and the Android 34 Google APIs x86_64 system image, or point `sdkRoot` in `mas-avd.json` at that SDK. You need readable `/proc`, KVM access and enough free disk space. Forced termination also requires `pidfd_open` and `pidfd_send_signal` (Linux 5.3 or later, permitted by system policy). Without them the manager refuses to force termination rather than signalling a numeric PID.
+Build on Linux x64 with Go 1.26.5 or later. The CLI and desktop manager are independent programs. You can build and run either one on its own.
 
-Run `./modavd --root <directory> check` first, then use `create`, `list`, `set`, `start 0 --headless`, `status 0` and `stop 0` to manage classic instances. The root uses private ADB by default and does not register with port 5037. Run `./modavd-gui --root <directory>` for the existing local browser UI. With no desktop or with `--no-window` it prints the local login file URI without opening it. With neither an X11 nor a Wayland display, starting an instance from the page also selects headless mode. The current user must own `${XDG_CACHE_HOME:-$HOME/.cache}/ModAVD` with mode 0700. Do not share the login file; it is removed on exit.
+```sh
+./build.sh cli      # out/linux-x64/modavd
+./build.sh gui      # out/linux-x64/modavd-gui
+./build.sh browser  # out/linux-x64/modavd-gui-browser
+```
 
-This is not a Linux distribution or hardware validation. The manager page does not display the emulator screen. A real KVM boot, emulator window and graphics performance still need testing. The new engine, execution bridge, guest library patches, cloning and offline disk tools are not supported yet.
+Run `./build.sh` to build both the CLI and desktop manager. Only the desktop build needs a C compiler, pkg-config and development files for GTK 3 and WebKitGTK 4.1 (`gtk+-3.0`, `webkit2gtk-4.1`). It uses Wails with system window decorations and the existing manager page. The CLI includes the MCP server and has no GUI dependencies. On machines without GTK, build the browser edition. The original `go build ./cmd/modavd-gui` command also keeps browser mode.
+
+Use a separate, writable root directory that already exists. Under its `sdk/`, install the official Linux Emulator 37.3.10, platform-tools and the Android 17 (API 37) Google Play x86_64 system image at `system-images/android-37.0/google_apis_playstore/x86_64/`, or point `sdkRoot` in `mas-avd.json` at that SDK. You need readable `/proc`, KVM access and enough free disk space. Forced termination also requires `pidfd_open` and `pidfd_send_signal` (Linux 5.3 or later, permitted by system policy). Without them the manager refuses to force termination rather than signalling a numeric PID.
+
+In `out/linux-x64/`, run `./modavd --root <directory> check` first, then use `create`, `list`, `set`, `start 0 --headless`, `status 0` and `stop 0` to manage instances. Linux supports only `next`, which is selected automatically. The root uses private ADB by default and does not register with port 5037.
+
+Run `./modavd-gui --root <directory>` to open the desktop manager. Running it again requests focus for the existing window. Use `--browser` to open the default browser. With no desktop or with `--no-window` the manager prints the local login file URI without opening it. With neither an X11 nor a Wayland display, starting an instance from the page also selects headless mode. The current user must own `${XDG_CACHE_HOME:-$HOME/.cache}/ModAVD` with mode 0700. Do not share the login file. The manager removes it on exit.
+
+With the instance off, set `hw.gpu.mode=host` (default) or `hw.gpu.mode=software` in its `config.ini`. Both windowed and headless launches use this setting. Run `info 0` after a cold boot to check the detected renderer. Linux allows resetting the device profile to the default but cannot apply a custom profile.
+
+Linux launches the official SDK `emulator` in its own window. There is no full Linux x64 distribution yet. The execution bridge, KernelSU, guest library patches, cloning and offline disk tools are unavailable.
 
 ## Building
 

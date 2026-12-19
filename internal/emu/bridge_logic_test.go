@@ -94,7 +94,6 @@ func TestStartBridgeUsesInstanceSnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := &Manager{Root: r}
 	if err := os.MkdirAll(avd.Dir(r, 3), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -121,7 +120,7 @@ func TestStartBridgeUsesInstanceSnapshot(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			write(r.MetadataPath(), tc.before)
-			inst, err := m.instance(3)
+			inst, err := avd.Get(r, 3)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -165,7 +164,7 @@ func TestNextBridgeLaunchArgs(t *testing.T) {
 		map[string]string{instsettings.NDKFastSigsegvEnv: longName})
 	play := &avd.Instance{Engine: engine.Next, Name: "mas_3", Config: avd.NewIni()}
 	play.Config.Set("image.sysdir.1", "system-images/android-37.0/google_apis_playstore/x86_64/")
-	base, err := launchArgsFor(engine.Next, play, 20030, 6144, hostlaunch.ArgsOptions{GPUMode: "host", NextRamdisk: "rd.img"})
+	base, err := hostlaunch.NextArgs(play.Name, 20030, 6144, hostlaunch.ArgsOptions{GPUMode: "host", NextPlay: true, NextRamdisk: "rd.img"})
 	if err != nil {
 		t.Fatal(err)
 	}

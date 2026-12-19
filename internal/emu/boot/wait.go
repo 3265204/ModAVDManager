@@ -18,7 +18,7 @@ type Request struct {
 	Timeout, Tick, Report, Poll, ReportPoll, RegisterEvery, AdbAfterBoot time.Duration
 	Emulator, Adopted                                                    *host.Process
 	LogsDir, LogPath                                                     string
-	Next                                                                 bool
+	PackagedLauncher                                                     bool
 }
 
 type Processes struct {
@@ -92,14 +92,14 @@ func Wait(ctx context.Context, in Request, p Processes, d Device, b Reporting, o
 			if done {
 				return q, nil
 			}
-			if in.Next && answered && d.Authorized != nil {
+			if in.PackagedLauncher && answered && d.Authorized != nil {
 				d.Authorized()
 			}
 			if answered && early != nil && early() {
 				early = nil
 				continue
 			}
-			if in.Next && !answered && d.Recover != nil {
+			if in.PackagedLauncher && !answered && d.Recover != nil {
 				again, err := d.Recover(ctx)
 				if err != nil {
 					return host.Process{}, err
@@ -116,7 +116,7 @@ func Wait(ctx context.Context, in Request, p Processes, d Device, b Reporting, o
 		// restarted) after the emulator's own registration, and stop waiting once that has not helped for a while.
 		if found {
 			// (adb answering, only not booted yet, is the moment between the guest's report and the emulator's file)
-			if booted.IsZero() && !answered && !in.Next && b.ClassicReported(q) {
+			if booted.IsZero() && !answered && !in.PackagedLauncher && b.ClassicReported(q) {
 				booted = time.Now()
 				b.OnClassicReported()
 			}
@@ -162,7 +162,7 @@ func Wait(ctx context.Context, in Request, p Processes, d Device, b Reporting, o
 		// the emulator writes bootcompleted.ini when the guest reports the boot done: asked again at once then, not up to
 		// a poll later (half a second of every boot on average)
 		// (once per boot: should getprop still say no, the polls go on at their pace)
-		watch := !in.Next && found && booted.IsZero() && !wokeOnReport
+		watch := !in.PackagedLauncher && found && booted.IsZero() && !wokeOnReport
 		if !SleepUntilReported(ctx, in.Poll, in.ReportPoll, func() bool {
 			if watch && b.ClassicReported(q) {
 				wokeOnReport = true

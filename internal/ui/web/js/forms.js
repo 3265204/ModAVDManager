@@ -325,6 +325,7 @@ export function openCreate(opts = {}) {
     const comps = report?.components || [];
     const emulator = comps.find((c) => c.id === 'emulator');
     const missing = comps.filter((c) => !c.optional && !c.installed);
+    if (S.list?.manual_sdk_advice && (!emulator || missing.length)) return { kind: 'manual', missing };
     if (!emulator || !emulator.installed) return { kind: 'engine', missing };
     if (comps.some((c) => c.id === 'kernelsu-next' && !c.installed)) return { kind: 'ksu', missing };
     if (missing.length) return { kind: 'fetch', missing };
@@ -332,6 +333,11 @@ export function openCreate(opts = {}) {
   };
   const showEngineNote = (v) => {
     engineNote.hidden = false;
+    if (v.kind === 'manual') {
+      engineNoteText.textContent = S.list.manual_sdk_advice;
+      engineDownload.hidden = true;
+      return;
+    }
     if (v.kind === 'ksu') {
       engineNoteText.textContent = t('新引擎的 KernelSU 文件缺失或校验失败，请重新完整解压 ModAVD 发布包。');
       engineDownload.hidden = true;

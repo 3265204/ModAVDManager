@@ -44,7 +44,7 @@ func Environment(r *root.Root, base []string, k engine.Kind, i int, shaderCache 
 	// AUTO-MAS through the CLI); it is read when the emulator starts (ModAVD/ModAVD#386).
 	env = append(env, "MODAVD_CLI="+exe,
 		root.EnvRoot+"="+r.Dir, "MODAVD_INSTANCE_INDEX="+strconv.Itoa(i), theme.Env())
-	if k != engine.Next {
+	if k.Runtime().Launch != engine.LaunchPackage {
 		// The classic engine's environment is unchanged.
 		return append(env, extra...), nil
 	}
@@ -79,5 +79,8 @@ const nextKeyLabel = "modavd"
 // new-engine instances of one root share them.
 func NextRuntimeDirs(r *root.Root) (localAppData, androidTmp string) {
 	spec, _ := engine.For(engine.Next)
+	if spec.LocalAppDataRel == "" || spec.AndroidTmpRel == "" {
+		return "", ""
+	}
 	return filepath.Join(r.Dir, spec.LocalAppDataRel), filepath.Join(r.Dir, spec.AndroidTmpRel)
 }

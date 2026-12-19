@@ -485,11 +485,25 @@ ModAVD 的发布包里没有 adb（平台工具 37.0.1）和 Google 系统镜像
 
 ## Linux x64（实验性）
 
-在 Linux x64 上从源码构建：`go build -o modavd .` 和 `go build -o modavd-gui ./cmd/modavd-gui`。给测试单独准备一个已存在、可写的根目录，在其 `sdk/` 下准备官方 Linux Emulator 37.3.10、platform-tools 和 Android 34 Google APIs x86_64 镜像，或在 `mas-avd.json` 里用 `sdkRoot` 指向该 SDK。需可读的 `/proc`、当前用户可用的 KVM 和足够的磁盘空间。强制终止进程还需要 `pidfd_open` 和 `pidfd_send_signal`（Linux 5.3 起，且系统策略允许）；不具备时拒绝强制终止，不会改用裸 PID。
+在 Linux x64 上用 Go 1.26.5 或更新版本构建。命令行和桌面管理器是两个独立程序，可以单独构建和运行。
 
-先运行 `./modavd --root <根目录> check`，再用 `create`、`list`、`set`、`start 0 --headless`、`status 0`、`stop 0` 管理经典引擎实例。默认使用根目录的私有 ADB，不主动注册到 5037。运行 `./modavd-gui --root <根目录>` 打开原有本机浏览器管理器；无桌面或加 `--no-window` 时只打印本地登录文件地址。没有 X11 或 Wayland 显示会话时，页面的开机操作也会以无头模式启动实例。状态目录 `${XDG_CACHE_HOME:-$HOME/.cache}/ModAVD` 应归当前用户所有、权限为 0700。请勿分享登录文件，退出后会自动清理。
+```sh
+./build.sh cli      # out/linux-x64/modavd
+./build.sh gui      # out/linux-x64/modavd-gui
+./build.sh browser  # out/linux-x64/modavd-gui-browser
+```
 
-这不是 Linux 整包或真机验收。管理器页面不是模拟器画面；模拟器窗口、KVM 真机启动和图形性能仍待上机验证。暂不支持新引擎、执行桥、客体库补丁、克隆和离线磁盘工具。
+直接运行 `./build.sh` 同时构建命令行和桌面版。只有桌面版需要 C 编译器、pkg-config、GTK 3 和 WebKitGTK 4.1 开发文件（`gtk+-3.0`、`webkit2gtk-4.1`）。桌面版使用 Wails 和系统窗口边框，复用管理器页面。命令行含 MCP 服务，不加载图形库。没有 GTK 的主机可以构建独立浏览器版，原来的 `go build ./cmd/modavd-gui` 也保留浏览器模式。
+
+给测试单独准备一个已存在、可写的根目录，在其 `sdk/` 下准备官方 Linux Emulator 37.3.10、platform-tools 和 Android 17（API 37）Google Play x86_64 镜像（路径为 `system-images/android-37.0/google_apis_playstore/x86_64/`），或在 `mas-avd.json` 里用 `sdkRoot` 指向该 SDK。需可读的 `/proc`、当前用户可用的 KVM 和足够的磁盘空间。强制终止进程还需要 `pidfd_open` 和 `pidfd_send_signal`（Linux 5.3 起，且系统策略允许）；不具备时拒绝强制终止，不会改用裸 PID。
+
+进入 `out/linux-x64/`，先运行 `./modavd --root <根目录> check`，再用 `create`、`list`、`set`、`start 0 --headless`、`status 0`、`stop 0` 管理实例。Linux 只支持新引擎（`next`），新建时无需指定引擎。默认使用根目录的私有 ADB，不主动注册到 5037。
+
+运行 `./modavd-gui --root <根目录>` 打开管理窗口，再次运行会请求唤回同一窗口。加 `--browser` 使用系统浏览器。没有显示会话或加 `--no-window` 时，只打印本地登录文件地址。没有 X11 或 Wayland 显示会话时，页面也会以无头模式启动实例。状态目录 `${XDG_CACHE_HOME:-$HOME/.cache}/ModAVD` 应归当前用户所有、权限为 0700。请勿分享登录文件，退出后会自动清理。
+
+关闭实例后可在实例目录的 `config.ini` 设置 `hw.gpu.mode=host`（默认）或 `hw.gpu.mode=software`。带窗口和无头启动都使用该配置。下次冷启动后可用 `info 0` 核对实际渲染器。Linux 不支持自定义机型预设，可恢复默认机型。
+
+Linux 直接调用官方 SDK 的 `emulator`，模拟器与管理器各用自己的窗口。Linux x64 暂无整包，尚不支持执行桥、KernelSU、客体库补丁、克隆和离线磁盘工具。
 
 ## 构建
 

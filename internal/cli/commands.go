@@ -250,6 +250,23 @@ func init() {
 		componentsArgs = strings.Replace(componentsArgs, "[status]", "[status [--engine classic|next]]", 1)
 		componentsArgs = strings.Replace(componentsArgs, "fetch [--kernelsu] [--accept-license] [--mirror ID] [--mirror-url URL] [--keep-downloads] [--play-store]", "fetch [--engine next] [--kernelsu] [--accept-license] [--mirror ID] [--mirror-url URL] [--keep-downloads]", 1)
 	}
+	nextOnly := engine.NextOnlyHost()
+	if nextOnly {
+		createEngineDetails = avd.LinuxNextOnly + "。"
+		createEngineFlag.help = avd.LinuxNextOnly
+		optMemory.help, optCPU.help, optFPS.help = createMemory.help, createCPU.help, createFPS.help
+	}
+	createFlags := []flagSpec{optIndex, optCount, optTitle, createMemory, createCPU, optDataGB, createFPS, optResolution, optDPI, optOrientation, optLanguage, optTimeZone}
+	if !nextOnly {
+		createFlags = append(createFlags, createNoBridge, optKeepStock)
+	}
+	createFlags = append(createFlags, createEngineFlag, optCreateTimeout, optResume)
+	componentFlags := append(slices.Clone(fetchFlags), optLegacyYes, flagSpec{name: "lkm-sha256", kind: kindString, arg: "SHA256", help: "显式信任自编 KernelSU 模块的 SHA-256"})
+	if advice := root.CurrentPlatform().ManualSDKAdvice(); advice != "" {
+		componentsArgs = "[status [--engine next]]"
+		componentDetails = advice
+		componentFlags = []flagSpec{createEngineFlag}
+	}
 	commands = []*command{
 		{
 			name: "list", summary: "列出全部实例和状态",
@@ -284,7 +301,7 @@ func init() {
 				"--count N 一次建 N 台：先取 N 个空闲编号（不够就一台不建），再按编号一台一台建，其余选项每台一样，" +
 				"给了 --title 时名称后面加序号（「T 1」「T 2」…）；每台开建前查实例所在盘的剩余空间，低于开机所需就停下，剩下的不建。" +
 				"一台失败不影响后面的；结果分 results 和 failed，有失败时退出码是第一个失败的退出码。",
-			flags: []flagSpec{optIndex, optCount, optTitle, createMemory, createCPU, optDataGB, createFPS, optResolution, optDPI, optOrientation, optLanguage, optTimeZone, createNoBridge, optKeepStock, createEngineFlag, optCreateTimeout, optResume},
+			flags: createFlags,
 			final: true,
 			run:   runCreate, human: humanCreate, exit: exitBatch,
 		},
@@ -408,7 +425,7 @@ func init() {
 			name: "components", args: componentsArgs,
 			summary:  "查看或补全 Google 组件（adb 和系统镜像，可选的 Google Play 商店和 KernelSU）",
 			details:  componentDetails,
-			flags:    append(slices.Clone(fetchFlags), optLegacyYes, flagSpec{name: "lkm-sha256", kind: kindString, arg: "SHA256", help: "显式信任自编 KernelSU 模块的 SHA-256"}),
+			flags:    componentFlags,
 			posNames: []string{"status、source、fetch、prune-legacy、import-playstore 或 import-ksu", "下载源或要导入的文件"}, maxPos: -1,
 			final: true,
 			run:   runComponents, human: formatComponents,
@@ -1637,6 +1654,10 @@ func runComponents(c *cmdCtx) (any, error) {
 		}
 		res := &ComponentsStatusResult{Root: r.Dir, Components: emu.ComponentStatuses(r.Components()),
 			KernelSU: components.KernelSUState(r)}
+		if root.CurrentPlatform().ManualSDKAdvice() != "" {
+			res.PlayStore = components.BuiltInPlayStore(r)
+			return res, nil
+		}
 		if kind != engine.Next {
 			// Where Android 17 may stand in for Android 14 and Android 14 is not installed: both images and which
 			// of them is there. A root that has Android 14 prints what it always did.
@@ -1716,20 +1737,17 @@ func componentsSourceResult(s components.SourceSettings) *ComponentsSourceResult
 	return &ComponentsSourceResult{Source: source, Mirror: s.Mirror, MirrorURLs: urls, Configured: s.Set}
 }
 
-// engineOption reads --engine for components status and fetch: the classic
-// default, or an engine this host can run (the same check as create).
+// engineOption reads --engine for components status and fetch.
 func engineOption(inv *invocation) (engine.Kind, error) {
 	if !inv.isSet("engine") {
-		return engine.Classic, nil
+		return engine.Kind(root.CurrentPlatform().SDKEngine()), nil
 	}
 	kind, ok := engine.Parse(inv.strOpt("engine"))
 	if !ok {
 		return "", errs.Newf(errs.InvalidArgument, "未知引擎 %q（只能是 classic 或 next）", inv.strOpt("engine"))
 	}
-	if kind != engine.Classic {
-		if _, err := avd.EngineSpec(kind); err != nil {
-			return "", err
-		}
+	if _, err := avd.EngineSpec(kind); err != nil {
+		return "", err
 	}
 	return kind, nil
 }

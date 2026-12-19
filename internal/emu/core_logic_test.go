@@ -179,6 +179,9 @@ func TestStrictEngine(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			spec, err := strictEngine(&avd.Instance{Index: 3, Engine: c.kind})
+			if root.CurrentPlatform().Linux() && c.want == "" {
+				c.want = avd.LinuxNextOnly
+			}
 			if c.want == "" {
 				if err != nil || spec.Kind != engine.Classic {
 					t.Fatalf("strictEngine(%q) = %+v, %v", c.kind, spec, err)
@@ -192,25 +195,25 @@ func TestStrictEngine(t *testing.T) {
 	}
 }
 
-// TestOpsForClassic: the dispatcher's classic row is the existing functions.
-func TestOpsForClassic(t *testing.T) {
-	ops := opsFor(engine.Classic)
-	if ops == nil {
-		t.Fatal("opsFor(Classic) = nil")
+func TestSDKOps(t *testing.T) {
+	k := engine.Classic
+	if root.CurrentPlatform().Linux() {
+		if opsFor(k) != nil || opsFor("") != nil {
+			t.Fatal("unexpected default launcher")
+		}
+		k = engine.Next
 	}
-	if _, ok := ops.(classicOps); !ok {
-		t.Errorf("opsFor(Classic) = %T, want classicOps", ops)
+	ops := opsFor(k)
+	if _, ok := ops.(sdkOps); !ok || ops.Spec().Kind != k {
+		t.Fatalf("SDK ops for %s: %T", k, ops)
 	}
-	if s := ops.Spec(); s.Kind != engine.Classic {
-		t.Errorf("Spec().Kind = %q, want %q", s.Kind, engine.Classic)
-	}
-	o := hostlaunch.ArgsOptions{Headless: true}
+	o := hostlaunch.ArgsOptions{Headless: true, GPUMode: "host"}
 	got, err := ops.LaunchArgs("mas_3", 20030, 4096, o)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := hostlaunch.ClassicArgs("mas_3", 20030, 4096, o); !reflect.DeepEqual(got, want) {
-		t.Errorf("LaunchArgs = %q, want hostlaunch.ClassicArgs %q", got, want)
+	if want := hostlaunch.SDKArgs("mas_3", 20030, 4096, o); !reflect.DeepEqual(got, want) {
+		t.Errorf("LaunchArgs = %q, want hostlaunch.SDKArgs %q", got, want)
 	}
 }
 
@@ -221,7 +224,7 @@ func TestOpsForNext(t *testing.T) {
 	if ops == nil {
 		t.Fatal("opsFor(Next) = nil")
 	}
-	if _, ok := ops.(nextOps); !ok {
+	if _, ok := ops.(nextOps); ok == root.CurrentPlatform().Linux() {
 		t.Errorf("opsFor(Next) = %T, want nextOps", ops)
 	}
 	if s := ops.Spec(); s.Kind != engine.Next {
@@ -244,6 +247,12 @@ func TestLauncherExe(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if root.CurrentPlatform().Linux() {
+		if got := launcherExe(r, engine.Next); got != r.EmulatorExe() {
+			t.Fatal(got)
+		}
+		return
+	}
 	if got, want := launcherExe(r, engine.Classic), r.EmulatorExe(); got != want {
 		t.Errorf("classic launcher = %q, want %q", got, want)
 	}
@@ -253,11 +262,14 @@ func TestLauncherExe(t *testing.T) {
 	}
 }
 
-// TestClassicSpecDataDisk: the spec names the data disk files the disk code uses.
-func TestClassicSpecDataDisk(t *testing.T) {
-	s, ok := engine.For(engine.Classic)
+func TestSDKSpecDataDisk(t *testing.T) {
+	k := engine.Classic
+	if root.CurrentPlatform().Linux() {
+		k = engine.Next
+	}
+	s, ok := engine.For(k)
 	if !ok {
-		t.Fatal("For(Classic) not ok")
+		t.Fatal(k)
 	}
 	if want := []string{userdataBacking, userdataOverlay}; !reflect.DeepEqual(s.DataDisk, want) {
 		t.Errorf("DataDisk = %v, want %v", s.DataDisk, want)
@@ -269,11 +281,15 @@ func TestClassicSpecDataDisk(t *testing.T) {
 // offline compaction, trim, the download disk and growth.
 func TestEngineCaps(t *testing.T) {
 	classic := engineCaps(engine.Classic)
+	next := engineCaps(engine.Next)
 	if root.CurrentPlatform().Linux() {
-		if !classic.Known || !classic.Boot || !classic.Resume || classic.Clone || classic.Bridge || classic.PlayStore ||
-			classic.KernelSU || classic.GuestLibPatches || classic.AppProxy || classic.AppKeepalive ||
-			classic.Diagnostics || classic.GLES32 || classic.Keymap || classic.Disk != (EngineDiskCaps{}) {
-			t.Errorf("stock Linux capabilities = %+v", classic)
+		if classic.Known || classic.Boot || classic.Resume {
+			t.Fatalf("unexpected classic capabilities: %+v", classic)
+		}
+		if !next.Known || !next.Boot || !next.Resume || next.Clone || next.Bridge || next.PlayStore ||
+			next.KernelSU || next.GuestLibPatches || next.AppProxy || next.AppKeepalive ||
+			next.Diagnostics || next.GLES32 || next.Keymap || next.Disk != (EngineDiskCaps{}) {
+			t.Errorf("stock Linux capabilities = %+v", next)
 		}
 	} else {
 		if !classic.Known || !classic.Clone || !classic.Boot || !classic.Resume || !classic.Bridge || !classic.PlayStore ||
@@ -284,22 +300,21 @@ func TestEngineCaps(t *testing.T) {
 		if !classic.Disk.Info || !classic.Disk.Compact || !classic.Disk.Trim || !classic.Disk.DownloadDisk || !classic.Disk.Grow {
 			t.Errorf("classic disk caps = %+v, want every tool", classic.Disk)
 		}
-	}
-	if !slices.Contains(classic.MemoryChoices, 8192) || classic.DefaultMemoryMB != 6144 {
-		t.Errorf("classic memory = %v, default %d", classic.MemoryChoices, classic.DefaultMemoryMB)
-	}
+		if !slices.Contains(classic.MemoryChoices, 8192) || classic.DefaultMemoryMB != 6144 {
+			t.Errorf("classic memory = %v, default %d", classic.MemoryChoices, classic.DefaultMemoryMB)
+		}
 
-	next := engineCaps(engine.Next)
-	if !next.Known {
-		t.Fatal("next caps are not known")
-	}
-	if !next.Clone {
-		t.Errorf("next caps = %+v, want clone (the key disk keeps its backing)", next)
-	}
-	if next.Bridge || !next.PlayStore || next.KernelSU || next.GuestLibPatches || !next.AppProxy || !next.ProxyNextBoot ||
-		!next.AppKeepalive || !next.Diagnostics || next.GLES32 || next.Keymap ||
-		!next.Disk.Info || !next.Disk.Compact || !next.Disk.Trim || !next.Disk.DownloadDisk || !next.Disk.Grow {
-		t.Errorf("next caps = %+v, want clone, Play Store, next services and disk info, compact, trim, download and growth", next)
+		if !next.Known {
+			t.Fatal("next caps are not known")
+		}
+		if !next.Clone {
+			t.Errorf("next caps = %+v, want clone (the key disk keeps its backing)", next)
+		}
+		if next.Bridge || !next.PlayStore || next.KernelSU || next.GuestLibPatches || !next.AppProxy || !next.ProxyNextBoot ||
+			!next.AppKeepalive || !next.Diagnostics || next.GLES32 || next.Keymap ||
+			!next.Disk.Info || !next.Disk.Compact || !next.Disk.Trim || !next.Disk.DownloadDisk || !next.Disk.Grow {
+			t.Errorf("next caps = %+v, want clone, Play Store, next services and disk info, compact, trim, download and growth", next)
+		}
 	}
 	if classic.MinCPU != 0 || classic.MinMemoryMB != 0 || classic.MinFPS != 0 || classic.CPUChoices != nil || classic.FPSChoices != nil {
 		t.Errorf("Classic must not advertise custom resource ranges: %+v", classic)
@@ -324,7 +339,10 @@ func TestEngineCaps(t *testing.T) {
 	// Boot is the back end's own judgment: exactly when the boot entry point
 	// accepts the instance does the page offer 开机 (never by engine name).
 	for _, k := range []engine.Kind{engine.Classic, engine.Next, engine.Unknown, "bogus"} {
-		bootable := requireBootableEngine(&avd.Instance{Index: 3, Engine: k}) == nil
+		cfg := avd.NewIni()
+		cfg.Set("target", "android-37.0")
+		cfg.Set("image.sysdir.1", "system-images/android-37.0/google_apis_playstore/x86_64/")
+		bootable := requireBootableEngine(&avd.Instance{Index: 3, Engine: k, Config: cfg}) == nil
 		if got := engineCaps(k).Boot; got != bootable {
 			t.Errorf("engineCaps(%q).Boot = %v, but requireBootableEngine accepts = %v", k, got, bootable)
 		}

@@ -40,6 +40,7 @@ function classicImageGone(gate) {
 export function bootGateHint(gate) {
   if (!gate) return '';
   const missing = gate.missing || [];
+  if (missing.length && S.list?.manual_sdk_advice) return S.list.manual_sdk_advice;
   if (classicImageGone(gate)) return t('安卓 14 镜像缺失，已不再提供下载');
   if (gate.kind !== 'next' || !missing.length) return t('这个目录现在还不能开机，先在顶栏「组件」里处理');
   return missing.includes('emulator')
@@ -54,7 +55,9 @@ export function openBootGate(inst) {
   const gate = bootGate(inst);
   if (!gate) return false;
   const missing = gate.missing || [];
-  if (classicImageGone(gate) || gate.kind !== 'next' || !missing.length) openers.openComponents?.();
+  if (missing.length && S.list?.manual_sdk_advice) {
+    openers.toast?.({ tone: 'err', title: t('新引擎不完整'), text: S.list.manual_sdk_advice });
+  } else if (classicImageGone(gate) || gate.kind !== 'next' || !missing.length) openers.openComponents?.();
   else if (missing.includes('emulator')) openers.toast?.({ tone: 'err', title: t('新引擎不完整'), text: t('新引擎不完整，或者不是这一版自带的：请重新安装或更新 ModAVD 整包，不能只下载组件。') });
   else openers.openComponentFetch?.({ engine: 'next' });
   return true;

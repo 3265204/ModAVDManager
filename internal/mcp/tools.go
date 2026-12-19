@@ -83,6 +83,9 @@ func indexProp(required bool) prop {
 }
 
 func memoryProp(desc string) prop {
+	if engine.NextOnlyHost() {
+		return prop{"memory_mb", false, map[string]any{"type": "integer", "minimum": engine.NextMinMemoryMB, "maximum": engine.NextMaxMemoryMB, "description": desc}}
+	}
 	if _, ok := engine.For(engine.Next); ok {
 		return prop{"memory_mb", false, map[string]any{"type": "integer", "minimum": engine.NextMinMemoryMB,
 			"maximum": slices.Max(avd.MemoryChoicesMB), "description": fmt.Sprintf("%s Next: %d-%d MB. Classic: %v MB.", desc, engine.NextMinMemoryMB, engine.NextMaxMemoryMB, avd.MemoryChoicesMB)}}
@@ -91,6 +94,9 @@ func memoryProp(desc string) prop {
 }
 
 func cpuProp(desc string) prop {
+	if engine.NextOnlyHost() {
+		return prop{"cpu", false, map[string]any{"type": "integer", "minimum": engine.NextMinCPU, "maximum": engine.NextMaxCPU, "description": desc}}
+	}
 	if _, ok := engine.For(engine.Next); ok {
 		return prop{"cpu", false, map[string]any{"type": "integer", "minimum": engine.NextMinCPU, "maximum": engine.NextMaxCPU, "description": desc + " Next: any whole number in range. Classic: 2, 4 or 6."}}
 	}
@@ -98,6 +104,9 @@ func cpuProp(desc string) prop {
 }
 
 func fpsProp(desc string) prop {
+	if engine.NextOnlyHost() {
+		return prop{"fps", false, map[string]any{"type": "integer", "enum": engine.NextFPSChoices, "description": desc}}
+	}
 	if _, ok := engine.For(engine.Next); ok {
 		desc = fmt.Sprintf("Next: target refresh rate in Hz (choose one of %v; default %d). Actual FPS depends on the app and device. Classic: %s", engine.NextFPSChoices, avd.DefaultFPS, desc)
 	}
@@ -162,6 +171,9 @@ func toolDefs() []*toolDef {
 			"maximum": engine.NextMaxCPU, "description": "CPU cores."}}
 		createFPS = prop{"fps", false, map[string]any{"type": "integer", "enum": engine.NextFPSChoices, "default": avd.DefaultFPS,
 			"description": "Target display refresh rate in Hz. Values are not rounded; actual FPS depends on the app and device."}}
+	}
+	if engine.NextOnlyHost() {
+		createEngine = "Only next (Android 17, API 37) is supported. This is the default."
 	}
 	return []*toolDef{
 		newTool("list_instances", "List instances",

@@ -413,6 +413,10 @@ export function fillStoreBox(b) {
 // store download included (opts.playStore ticks 「同时补全 Google Play 商店服务」 to start with, 电脑检查's 下载…).
 // opts.engine names the table ('next': the API 37 image). Called as a click handler too (opts is the event then).
 export function openComponentFetch(opts) {
+  if (S.list?.manual_sdk_advice) {
+    toast({ tone: 'info', title: t('必需组件'), text: S.list.manual_sdk_advice });
+    return;
+  }
   if (licenseCtl) return;
   const asked = opts && typeof opts === 'object' ? opts : {};
   const hasNext = nextHost();

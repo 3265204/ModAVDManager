@@ -117,7 +117,7 @@ type Spec struct {
 	Launcher     string // emulator.exe
 	Qemu         string // qemu-system-x86_64.exe
 	QemuDir      string // classic "windows-x86_64" (under qemu\); the new engine's "bin" (qemu is not beside the launcher)
-	QemuHeadless string // classic only: qemu-system-x86_64-headless.exe
+	QemuHeadless string // SDK launcher: qemu-system-x86_64-headless.exe
 
 	// AccelCheck is the hardware virtualization probe: the classic launcher's
 	// -accel-check, or the new engine's own emulator-check.exe accel.
@@ -132,7 +132,7 @@ type Spec struct {
 
 	// Instance files.
 	DataDisk   []string // backing image first, writable qcow2 overlay last
-	RunLockDir string   // classic: hardware-qemu.ini.lock
+	RunLockDir string   // SDK launcher: hardware-qemu.ini.lock
 	ConfigKeys map[string]string
 	// SharedOverlays are the instance's qcow2 overlays whose backing is the
 	// root's read-only system image under ImageSysdir. A copy keeps them whole,
@@ -150,7 +150,7 @@ type Spec struct {
 	LowRAMBelow     int // below this memory the boot gets -lowram; 0 = never
 
 	// Capabilities.
-	Window     WindowMode
+	Runtime
 	Screenshot ScreenshotMode
 	Disk       DiskOps
 	Features   Features
@@ -210,7 +210,7 @@ type AccelCheck struct {
 type WindowMode string
 
 const (
-	WindowEmulator WindowMode = "emulator" // classic: qemu brings its own window
+	WindowEmulator WindowMode = "emulator" // SDK launcher: qemu brings its own window
 	WindowManager  WindowMode = "manager"  // the manager starts its own window program
 )
 
@@ -228,7 +228,7 @@ type DiskOps struct{ Info, Compact, Trim, DownloadDisk, Grow, Prefetch bool }
 
 // Features are the optional integrations an engine supports.
 type Features struct {
-	Bridge, PlayStore, KernelSU bool
+	Bridge, PlayStore, KernelSU, Keymap bool
 	// ModuleBridge is NOT the classic writable-system feature. The manager
 	// exposes it per eligible instance, never as a default installation.
 	ModuleBridge bool
@@ -257,24 +257,113 @@ func RequireFeature(spec Spec, have bool, feature string) error {
 	return errs.Newf(errs.Unsupported, "%s第一版不支持%s", spec.Name, feature)
 }
 
-// For returns the description of kind on this host. ok=false means this host
-// cannot run it: the new engine is Windows-only in this version. The spec is
-// still returned then, so callers can name the engine in their message.
-func For(k Kind) (Spec, bool) {
-	switch k {
-	case "", Classic:
-		return classic(), true
-	case Next:
-		return next(), root.CurrentPlatform().Windows()
-	}
-	return Spec{}, false
+// Runtime is the part of a Spec used by hot paths such as process polling.
+// It has no maps or slices, so callers can read it without constructing a Spec.
+type Runtime struct {
+	Launch LaunchMode
+	Window WindowMode
+	Setup  SetupMode
 }
 
-func classic() Spec {
-	p := root.CurrentPlatform()
-	s := Spec{
-		Kind:         Classic,
-		Name:         "经典引擎",
+type LaunchMode uint8
+
+const (
+	NoLauncher    LaunchMode = iota
+	LaunchSDK                // SDK arguments, QEMU command line and run lock
+	LaunchPackage            // dedicated launcher, process directories and registration file
+)
+
+type SetupMode uint8
+
+const (
+	SetupClassic SetupMode = iota + 1
+	SetupStock             // official image, no privileged guest integration
+	SetupModules           // packaged Next Play guest with optional KernelSU services
+)
+
+type definition struct {
+	Runtime
+	describe  func(root.Platform) Spec
+	supported bool
+}
+
+// definitionFor is the single dispatch table shared by For and Runtime.
+// Keep the packaged Next description available to offline tools on macOS.
+func definitionFor(p root.Platform, k Kind) definition {
+	switch k {
+	case "", Classic:
+		if p.SDKEngine() == root.ClassicEngineName {
+			return definition{Runtime{LaunchSDK, WindowEmulator, SetupClassic}, classic, true}
+		}
+	case Next:
+		if p.SDKEngine() == root.NextEngineName {
+			return definition{Runtime{LaunchSDK, WindowEmulator, SetupStock}, sdkNext, true}
+		}
+		return definition{Runtime{LaunchPackage, WindowManager, SetupModules}, next, p.Windows()}
+	}
+	return definition{}
+}
+
+// All platform fields are build constants. Keep path construction out of the polling loop.
+var hostPlatform = root.CurrentPlatform()
+
+func (k Kind) Runtime() Runtime { return definitionFor(hostPlatform, k).Runtime }
+
+// InstanceLauncher returns no launcher for an unknown engine or one this
+// host cannot run. Neither case may fall through to SDK process matching.
+func InstanceLauncher(meta *jsonord.Obj) LaunchMode {
+	k, known := Of(meta)
+	if !known {
+		return NoLauncher
+	}
+	d := definitionFor(hostPlatform, k)
+	if !d.supported {
+		return NoLauncher
+	}
+	return d.Launch
+}
+
+// NextOnlyHost distinguishes host support from the content of an installed package.
+func NextOnlyHost() bool {
+	return definitionFor(hostPlatform, Next).supported && !definitionFor(hostPlatform, Classic).supported
+}
+
+// For returns the description and whether this host can launch the engine.
+func For(k Kind) (Spec, bool) {
+	return specFor(hostPlatform, k)
+}
+
+func specFor(p root.Platform, k Kind) (Spec, bool) {
+	d := definitionFor(p, k)
+	if d.describe == nil {
+		return Spec{}, false
+	}
+	s := d.describe(p)
+	s.Runtime = d.Runtime
+	return s, d.supported
+}
+
+func classic(p root.Platform) Spec {
+	s := sdkSpec(p)
+	s.Kind, s.Name = Classic, "经典引擎"
+	s.Disk = DiskOps{Info: true, Compact: true, Trim: true, DownloadDisk: true, Grow: true, Prefetch: true}
+	s.Features = Features{Keymap: true, Bridge: true, PlayStore: true, KernelSU: true, Clone: true, GuestLibPatches: true,
+		AppProxy: true, AppKeepalive: true, Diagnostics: true, GLES32: true}
+	return s
+}
+
+func sdkNext(p root.Platform) Spec {
+	s := sdkSpec(p)
+	s.Kind, s.Name = Next, "新引擎"
+	s.MemoryChoices = []int{NextMinMemoryMB, 1536, 2048, 3072, 4096, NextMaxMemoryMB}
+	// Only the stock system image is supported. No Windows trampoline,
+	// root modules, manager window program or offline disk tools.
+	s.ConfigKeys = map[string]string{"PlayStore.enabled": "yes", "tag.id": "google_apis_playstore", "tag.display": "Google Play"}
+	return s
+}
+
+func sdkSpec(p root.Platform) Spec {
+	return Spec{
 		Dir:          "",
 		Launcher:     p.Emulator,
 		Qemu:         p.QEMU,
@@ -296,19 +385,8 @@ func classic() Spec {
 			3072, 4096, 5120, 6144, 8192,
 		},
 		DefaultMemoryMB: 6144,
-		Window:          WindowEmulator,
 		Screenshot:      ScreenshotSharedMemory,
-		Disk:            DiskOps{Info: true, Compact: true, Trim: true, DownloadDisk: true, Grow: true, Prefetch: true},
-		Features: Features{Bridge: true, PlayStore: true, KernelSU: true, Clone: true, GuestLibPatches: true,
-			AppProxy: true, AppKeepalive: true, Diagnostics: true, GLES32: true},
 	}
-	if p.Linux() {
-		// The stock Linux emulator only has the core lifecycle. Do not offer
-		// unverified guest patches, the Windows bridge, or offline disk tools.
-		s.Features = Features{}
-		s.Disk = DiskOps{}
-	}
-	return s
 }
 
 // Next resource limits are inclusive. The x86 emulator clamps SMP at six
@@ -327,7 +405,7 @@ var NextFPSChoices = []int{15, 30, 60, 75, 90, 100, 120, 144, 165, 180, 200, 240
 // next is the new engine (ENGINE-DESIGN §2.4). Its entry points are open on
 // hosts that can run it (Windows). Only the optional Play module bridge
 // is supported, never the classic bridge or the classic KernelSU controls.
-func next() Spec {
+func next(p root.Platform) Spec {
 	return Spec{
 		Kind:     Next,
 		Name:     "新引擎",
@@ -363,10 +441,9 @@ func next() Spec {
 		},
 		DefaultMemoryMB: 6144,
 		LowRAMBelow:     4096,
-		Window:          WindowManager,
 		Screenshot:      ScreenshotSharedMemory,
 		// Next creates the sparse base. The manager grows the writable layer offline.
 		Disk:     DiskOps{Info: true, Compact: true, Trim: true, DownloadDisk: true, Grow: true, Prefetch: true},
-		Features: Features{Clone: true, PlayStore: true, AppProxy: true, AppKeepalive: true, Diagnostics: true, ModuleBridge: root.CurrentPlatform().Windows()},
+		Features: Features{Clone: true, PlayStore: true, AppProxy: true, AppKeepalive: true, Diagnostics: true, ModuleBridge: p.Windows()},
 	}
 }

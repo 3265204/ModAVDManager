@@ -11,7 +11,6 @@ import (
 	"sort"
 	"testing"
 
-	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/root"
 	"modavd/internal/testutil"
@@ -84,8 +83,7 @@ func TestNotUpdatableWithWindowsNextLauncherOnly(t *testing.T) {
 	}
 	dir := testutil.TempDir(t)
 	u := &Updater{Root: &root.Root{Dir: dir}, l: layout{root: dir}}
-	next, _ := engine.For(engine.Next)
-	launcher := filepath.Join(u.l.emulator(), next.Dir, next.Launcher)
+	launcher := filepath.Join(u.l.emulator(), root.NextEngineDir, root.NextEngineLauncher)
 	if err := os.MkdirAll(filepath.Dir(launcher), 0o755); err != nil {
 		t.Fatal(err)
 	}

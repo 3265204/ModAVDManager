@@ -2481,7 +2481,7 @@ func TestClassicFirstBootNoNextDebloatPackages(t *testing.T) {
 		commands = append(commands, strings.Join(args, " "))
 		return 0
 	}
-	m.firstBootInit(context.Background(), i)
+	m.firstBootInit(context.Background(), i, "")
 	joined := strings.Join(commands, "\n")
 	for _, pkg := range []string{"com.google.android.apps.bard", "com.google.android.apps.safetyhub"} {
 		if strings.Contains(joined, pkg) {
@@ -6517,14 +6517,14 @@ var (
 )
 
 func TestBuildLaunchArgs(t *testing.T) {
-	if got := hostlaunch.ClassicArgs("mas_3", 20030, 4096, hostlaunch.ArgsOptions{Headless: true}); !reflect.DeepEqual(got, masArgsHeadless) {
+	if got := hostlaunch.SDKArgs("mas_3", 20030, 4096, hostlaunch.ArgsOptions{Headless: true}); !reflect.DeepEqual(got, masArgsHeadless) {
 		t.Errorf("headless:\n got %q\nwant %q", got, masArgsHeadless)
 	}
-	if got := hostlaunch.ClassicArgs("mas_3", 20030, 4096, hostlaunch.ArgsOptions{}); !reflect.DeepEqual(got, masArgsWindow) {
+	if got := hostlaunch.SDKArgs("mas_3", 20030, 4096, hostlaunch.ArgsOptions{}); !reflect.DeepEqual(got, masArgsWindow) {
 		t.Errorf("window:\n got %q\nwant %q", got, masArgsWindow)
 	}
 	// another instance: only the name, ports and memory move
-	got := hostlaunch.ClassicArgs("mas_0", 20000, 6144, hostlaunch.ArgsOptions{Headless: true})
+	got := hostlaunch.SDKArgs("mas_0", 20000, 6144, hostlaunch.ArgsOptions{Headless: true})
 	if got[1] != "mas_0" || got[6] != "20000,20001" || got[8] != "20002" || got[13] != "6144" {
 		t.Errorf("mas_0: %q", got)
 	}
@@ -6556,7 +6556,7 @@ func TestBuildLaunchArgsSound(t *testing.T) {
 		{"headless", hostlaunch.ArgsOptions{Headless: true, Sound: true}, masArgsHeadless},
 		{"window", hostlaunch.ArgsOptions{Sound: true}, masArgsWindow},
 	} {
-		got := hostlaunch.ClassicArgs("mas_3", 20030, 4096, c.o)
+		got := hostlaunch.SDKArgs("mas_3", 20030, 4096, c.o)
 		if want := without(c.base, soundless...); !reflect.DeepEqual(got, want) {
 			t.Errorf("%s with sound:\n got %q\nwant %q", c.name, got, want)
 		}
@@ -6571,12 +6571,12 @@ func TestBuildLaunchArgsSound(t *testing.T) {
 // TestBuildLaunchArgsSavePath: -save-path <dir> right after -memory (ModAVD/ModAVD#231); nothing when "".
 func TestBuildLaunchArgsSavePath(t *testing.T) {
 	dir := `X:\Pictures\ModAVD`
-	got := hostlaunch.ClassicArgs("mas_3", 20030, 4096, hostlaunch.ArgsOptions{Headless: true, SavePath: dir})
+	got := hostlaunch.SDKArgs("mas_3", 20030, 4096, hostlaunch.ArgsOptions{Headless: true, SavePath: dir})
 	want := append(append(append([]string(nil), masArgsHeadless[:14]...), "-save-path", dir), masArgsHeadless[14:]...)
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("save path:\n got %q\nwant %q", got, want)
 	}
-	got = hostlaunch.ClassicArgs("mas_3", 20030, 4096, hostlaunch.ArgsOptions{Sound: true, SavePath: dir})
+	got = hostlaunch.SDKArgs("mas_3", 20030, 4096, hostlaunch.ArgsOptions{Sound: true, SavePath: dir})
 	if k := slices.Index(got, "-save-path"); k < 0 || got[k+1] != dir {
 		t.Errorf("save path with sound: %q", got)
 	}

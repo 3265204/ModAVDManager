@@ -96,14 +96,15 @@ func (presentation Presentation) LogAndEnvironment(inst *avd.Instance, k engine.
 	// whpx_kernel_irqchip of modavd.toml (ModAVD/ModAVD#487, #491); ANDROID_EMU_WHPX_KERNEL_IRQCHIP set in modavd's own
 	// environment is inherited as it is and adds nothing here. It is a classic qemu setting.
 	var settingsEnv []string
-	if k != engine.Next {
+	packaged := k.Runtime().Launch == engine.LaunchPackage
+	if !packaged {
 		settingsEnv = settings.EmulatorEnv(root.CurrentPlatform().Windows())
 	}
 	extra := ""
 	if added := append(slices.Clone(regionalEnv), settingsEnv...); len(added) > 0 {
 		extra = "，" + strings.Join(added, "，")
 	}
-	if k == engine.Next {
+	if packaged {
 		// The new engine gets none of the classic sound/display switches
 		// (it always runs without a window; the manager opens its own).
 		audio := "带声卡"

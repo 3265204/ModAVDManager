@@ -11,6 +11,7 @@ import (
 	emubridge "modavd/internal/emu/bridge"
 	emudiag "modavd/internal/emu/diag"
 	"modavd/internal/emu/guesttune"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -20,7 +21,6 @@ import (
 	"modavd/internal/engine"
 	"modavd/internal/host"
 	"modavd/internal/jsonord"
-	"modavd/internal/root"
 )
 
 // statusBooted is the getprop of instanceInfo; a test replaces it. answered: adb reached the guest at all (the
@@ -55,6 +55,7 @@ func (m *Manager) List(ctx context.Context) (*ListResult, error) {
 	if err != nil {
 		return nil, err
 	}
+	insts = slices.DeleteFunc(insts, func(in *avd.Instance) bool { return !in.VisibleOnHost() })
 	indexes := make([]int, len(insts))
 	for k, in := range insts {
 		indexes[k] = in.Index
@@ -138,14 +139,12 @@ func (m *Manager) instanceInfoSnapshot(ctx context.Context, in *avd.Instance, p 
 		Screencap:  Screencap{Shm: emudiag.ScreenshotShmName(ports.Console(i))},
 		Path:       in.Dir,
 	}
+	runtimeMode := in.Engine.Runtime()
+	// Classic omits these fields for wire compatibility.
 	if in.Engine != engine.Classic {
 		info.Engine = string(in.Engine)
-	}
-	// Existing hosts omit classic capabilities. Linux uses an unpatched
-	// SDK emulator and must not inherit the page's full-feature defaults.
-	if in.Engine != engine.Classic || root.CurrentPlatform().Linux() {
 		caps := engineCaps(in.Engine)
-		if in.Engine == engine.Next {
+		if runtimeMode.Setup == engine.SetupModules {
 			caps.PlayStore = false
 			caps.Disk.Grow = caps.Disk.Grow && in.NextPlay()
 			caps.SmartMemoryOptimization = smartMemorySupported(in)
@@ -174,14 +173,14 @@ func (m *Manager) instanceInfoSnapshot(ctx context.Context, in *avd.Instance, p 
 		m.RecoverOverlay(i) // layer 4 of overlay.go: windows left disabled by an overlay that is gone
 		pid, windowed, _ := m.windowTargetOf(i, *p)
 		info.Window = windowed
-		if in.Engine == engine.Next && windowed {
+		if runtimeMode.Window == engine.WindowManager && windowed {
 			// The new engine's window belongs to the window program, not to qemu.
 			info.WindowPID = int(pid)
 		}
 		info.PID = int(p.PID)
 		// The new engine's ports are the ones its runtime file names (it is the only
 		// ownership evidence there is; ENGINE-DESIGN §7.5). Without one the plan's stay.
-		if in.Engine == engine.Next {
+		if runtimeMode.Launch == engine.LaunchPackage {
 			if rt, ok := adb.NextRuntimeOf(m.Root, *p, i); ok {
 				if rt.Console > 0 {
 					info.Ports.Console = rt.Console
@@ -221,7 +220,7 @@ func (m *Manager) instanceInfoSnapshot(ctx context.Context, in *avd.Instance, p 
 		Ready: func() (bootSetupState, bool) {
 			guestBootID := sync.OnceValue(m.guestBootIDOf(ctx, i))
 			setup := m.readiness().State(i, *p, startHeld, time.Now(), guestBootID, "")
-			return setup, in.NextPlay() && m.nextBootProxyPending(i, *p, guestBootID)
+			return setup, runtimeMode.Setup == engine.SetupModules && in.NextPlay() && m.nextBootProxyPending(i, *p, guestBootID)
 		},
 		Locks:    func() (bool, bool) { return m.stopping(i), m.lockHeld(i, "bridge") },
 		Bridge:   func() (bridgeBootState, bool) { return m.readBridgeBoot(i) },
@@ -266,7 +265,9 @@ func (m *Manager) instanceInfoSnapshot(ctx context.Context, in *avd.Instance, p 
 		info.PlayStore, info.PlayStorePartial = true, false
 		// List and Info are polled every few seconds. Keep package queries
 		// on demand via app-root status, even for an enabled instance.
-		info.NextAppRoot = m.appRootStatus(ctx, in, p, false)
+		if runtimeMode.Setup == engine.SetupModules {
+			info.NextAppRoot = m.appRootStatus(ctx, in, p, false)
+		}
 	}
 	info.BossKey = m.bossKeyOf(i)
 	hostFree := int64(-1)

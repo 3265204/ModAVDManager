@@ -124,7 +124,11 @@ func (m *Manager) instance(i int) (*avd.Instance, error) {
 	if !root.ValidIndex(i) {
 		return nil, errs.Newf(errs.InvalidArgument, "实例编号 %d 不可用（只能是 0–9，5 除外）", i)
 	}
-	return avd.Get(m.Root, i)
+	in, err := avd.Get(m.Root, i)
+	if err == nil && !in.VisibleOnHost() {
+		return nil, errs.New(errs.Unsupported, avd.LinuxNextOnly)
+	}
+	return in, err
 }
 
 // engineOptions are the engines beyond the classic one that the create form may
@@ -158,8 +162,9 @@ func (m *Manager) RootInfo() RootInfo {
 		PortBase:                m.Root.Ports().Base,
 		Version:                 m.Root.VersionText(),
 	}
+	info.ManualSDKAdvice = root.CurrentPlatform().ManualSDKAdvice()
 	// The engines the create form may offer: the new engine is open, so this is
-	// every engine this host can run (none on macOS / Linux).
+	// every engine this host can run (none on macOS).
 	info.Engines = m.engineOptions()
 	info.PreviewEngines = len(info.Engines) > 0
 	b, _ := m.Root.EmulatorBuild()
