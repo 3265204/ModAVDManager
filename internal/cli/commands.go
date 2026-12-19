@@ -250,20 +250,21 @@ func init() {
 		componentsArgs = strings.Replace(componentsArgs, "[status]", "[status [--engine classic|next]]", 1)
 		componentsArgs = strings.Replace(componentsArgs, "fetch [--kernelsu] [--accept-license] [--mirror ID] [--mirror-url URL] [--keep-downloads] [--play-store]", "fetch [--engine next] [--kernelsu] [--accept-license] [--mirror ID] [--mirror-url URL] [--keep-downloads]", 1)
 	}
-	if root.CurrentPlatform().Linux() {
+	nextOnly := engine.NextOnlyHost()
+	if nextOnly {
 		createEngineDetails = avd.LinuxNextOnly + "。"
 		createEngineFlag.help = avd.LinuxNextOnly
 		optMemory.help, optCPU.help, optFPS.help = createMemory.help, createCPU.help, createFPS.help
-		componentsArgs = "[status [--engine next]]"
-		componentDetails = root.LinuxSDKAdvice
 	}
 	createFlags := []flagSpec{optIndex, optCount, optTitle, createMemory, createCPU, optDataGB, createFPS, optResolution, optDPI, optOrientation, optLanguage, optTimeZone}
-	if !root.CurrentPlatform().Linux() {
+	if !nextOnly {
 		createFlags = append(createFlags, createNoBridge, optKeepStock)
 	}
 	createFlags = append(createFlags, createEngineFlag, optCreateTimeout, optResume)
 	componentFlags := append(slices.Clone(fetchFlags), optLegacyYes, flagSpec{name: "lkm-sha256", kind: kindString, arg: "SHA256", help: "显式信任自编 KernelSU 模块的 SHA-256"})
-	if root.CurrentPlatform().Linux() {
+	if advice := root.CurrentPlatform().ManualSDKAdvice(); advice != "" {
+		componentsArgs = "[status [--engine next]]"
+		componentDetails = advice
 		componentFlags = []flagSpec{createEngineFlag}
 	}
 	commands = []*command{
@@ -1653,7 +1654,7 @@ func runComponents(c *cmdCtx) (any, error) {
 		}
 		res := &ComponentsStatusResult{Root: r.Dir, Components: emu.ComponentStatuses(r.Components()),
 			KernelSU: components.KernelSUState(r)}
-		if root.CurrentPlatform().Linux() {
+		if root.CurrentPlatform().ManualSDKAdvice() != "" {
 			res.PlayStore = components.BuiltInPlayStore(r)
 			return res, nil
 		}
@@ -1739,19 +1740,14 @@ func componentsSourceResult(s components.SourceSettings) *ComponentsSourceResult
 // engineOption reads --engine for components status and fetch.
 func engineOption(inv *invocation) (engine.Kind, error) {
 	if !inv.isSet("engine") {
-		if root.CurrentPlatform().Linux() {
-			return engine.Next, nil
-		}
-		return engine.Classic, nil
+		return engine.Kind(root.CurrentPlatform().SDKEngine()), nil
 	}
 	kind, ok := engine.Parse(inv.strOpt("engine"))
 	if !ok {
 		return "", errs.Newf(errs.InvalidArgument, "未知引擎 %q（只能是 classic 或 next）", inv.strOpt("engine"))
 	}
-	if kind != engine.Classic || root.CurrentPlatform().Linux() {
-		if _, err := avd.EngineSpec(kind); err != nil {
-			return "", err
-		}
+	if _, err := avd.EngineSpec(kind); err != nil {
+		return "", err
 	}
 	return kind, nil
 }

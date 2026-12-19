@@ -40,8 +40,8 @@ type SetupRequest struct {
 
 // SetupPlan describes the installed image and present instance state, not side effects.
 type SetupPlan struct {
-	Engine                                                  engine.Kind
-	Linux, Initialized, Bridge, NextPlay, ExtendedNextSetup bool
+	Engine                                           engine.Kind
+	Initialized, Bridge, NextPlay, ExtendedNextSetup bool
 }
 
 // SetupEffects are the few operations that require the current Manager or guest.
@@ -95,16 +95,17 @@ func (setup Setup) Run(ctx context.Context, req SetupRequest, fx SetupEffects) e
 	if req.Resume {
 		boot = StageColdBoot // the instance has booted before
 	}
-	plan := Plan(boot, !planInput.Initialized, bridge, planInput.Linux)
+	k := planInput.Engine
+	setupMode := k.Runtime().Setup
+	plan := Plan(boot, !planInput.Initialized, bridge, setupMode == engine.SetupStock)
 	what := "开机设置、宿主输入法、首次初始化"
-	if planInput.Linux {
+	if setupMode == engine.SetupStock {
 		what = "首次初始化"
 	}
 	if bridge {
 		what += "、arm64 执行桥"
 	}
-	k := planInput.Engine
-	if k.BundledNext() {
+	if setupMode == engine.SetupModules {
 		plan = NextPlan(boot, false)
 		what = "首次初始化（关蓝牙）"
 		if planInput.NextPlay {

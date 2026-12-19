@@ -133,7 +133,7 @@ type Service struct {
 	BootProbe        func(ctx context.Context, i int, timeout time.Duration, reregister bool) (bool, bool)
 	GuestBootID      func(ctx context.Context, i int) string
 	WindowProgramOf  func(i int, q *host.Process) (host.Process, bool)
-	IsNextEngine     func(i int) bool
+	ManagedWindow    func(i int) bool
 	WindowTitle      func(i int) string
 }
 

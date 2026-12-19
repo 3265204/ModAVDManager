@@ -35,7 +35,7 @@ func ServicesAvailable(inst *avd.Instance) bool {
 		return false
 	}
 	// Only the bundled launcher can apply the module at boot.
-	if _, supported := engine.For(inst.Engine); !supported || !inst.Engine.BundledNext() {
+	if spec, supported := engine.For(inst.Engine); !supported || spec.Setup != engine.SetupModules {
 		return false
 	}
 	settings, _ := instsettings.Load(inst.Dir, os.Getenv)

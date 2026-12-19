@@ -37,7 +37,7 @@ func (c ImageChoice) SatisfiedBy() []string {
 // the package, they are our own build (the marker) and new enough. It is the same condition that makes the new
 // engine's emulator component installed.
 func (r *Root) NextEngineAvailable() bool {
-	if CurrentPlatform().Linux() {
+	if CurrentPlatform().SDKEngine() == NextEngineName {
 		return r.EmulatorPresent()
 	}
 	if !CurrentPlatform().Windows() || !r.EmulatorPresentFor(NextEngineName) {
@@ -56,7 +56,7 @@ func (r *Root) ImageChoice(available bool) ImageChoice {
 	sdk := r.RuntimeSDK()
 	c := ImageChoice{Available: available}
 	for _, comp := range SDKComponents() {
-		if !CurrentPlatform().Linux() && comp.ID == "system-image" {
+		if CurrentPlatform().SDKEngine() == ClassicEngineName && comp.ID == "system-image" {
 			c.Classic = comp.Present(comp.Dir(sdk))
 		}
 	}

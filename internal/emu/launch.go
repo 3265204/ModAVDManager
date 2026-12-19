@@ -120,7 +120,8 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 	}
 	var ramdisk, serviceID string
 	var nextServices *nextServiceExpect
-	if k.BundledNext() && inst.NextPlay() {
+	modules := spec.Setup == engine.SetupModules && inst.NextPlay()
+	if modules {
 		profile, err := m.readNextServices(i)
 		if err != nil {
 			return nil, err
@@ -134,7 +135,7 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 			nextServices = &expect
 		}
 	}
-	if k.BundledNext() && inst.NextPlay() && settings.NextKernelSU != "off" {
+	if modules && settings.NextKernelSU != "off" {
 		ramdisk, err = m.nextRamdisk()
 		if err != nil {
 			return nil, err

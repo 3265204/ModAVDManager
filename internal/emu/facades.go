@@ -1029,10 +1029,7 @@ func (m *Manager) overlayBaseService() *emuoverlay.Service {
 			return id
 		},
 		WindowProgramOf: m.windowProgramOf,
-		IsNextEngine: func(i int) bool {
-			kind, ok := instanceEngine(m.Root, i)
-			return ok && kind.BundledNext()
-		},
+		ManagedWindow:   m.managedWindow,
 		WindowTitle: func(i int) string {
 			if in, err := m.instance(i); err == nil {
 				return orText(in.Title, in.Name)

@@ -967,13 +967,26 @@ func NewInstanceSpec(k engine.Kind) (engine.Spec, error) {
 
 const LinuxNextOnly = "Linux 仅支持 Android 17（API 37）Google Play x86_64 实例"
 
-// LinuxImage checks the SDK layout before exposing an instance or launching QEMU.
-func (in *Instance) LinuxImage() bool {
+// VisibleOnHost applies the same image policy to the list, lookup and boot.
+// A Next-only host must not claim a foreign package or a legacy image.
+func (in *Instance) VisibleOnHost() bool {
+	if !engine.NextOnlyHost() {
+		return true
+	}
 	p := root.CurrentPlatform()
 	return in != nil && in.Engine == engine.Next && in.Config != nil &&
 		in.Config.Value("target") == p.TargetAPI &&
 		filepath.Clean(in.Config.Value("image.sysdir.1")) == p.SystemImageDir &&
 		in.Config.Value("trampoline.force_version") == ""
+}
+
+// CreateSpec resolves low-level SDK creation. CLI, GUI and MCP apply
+// NewInstanceSpec first, including the Windows policy for new instances.
+func CreateSpec(k engine.Kind) (engine.Spec, error) {
+	if k == "" {
+		k = engine.Kind(root.CurrentPlatform().SDKEngine())
+	}
+	return EngineSpec(k)
 }
 
 // EngineSpec checks an engine choice for an existing instance: a known engine,
@@ -990,7 +1003,7 @@ func EngineSpec(k engine.Kind) (engine.Spec, error) {
 		return spec, errs.New(errs.Unsupported, "这个引擎还是预览功能，还没有打开").
 			WithAdvice("设置环境变量 " + engine.PreviewEnv + "=1 后再试")
 	}
-	if !hostOK && root.CurrentPlatform().Linux() {
+	if !hostOK && engine.NextOnlyHost() {
 		return spec, errs.New(errs.Unsupported, LinuxNextOnly)
 	}
 	if !hostOK {
@@ -1058,10 +1071,7 @@ func Create(r *root.Root, i int, opt CreateOptions) (*Instance, error) {
 	if !root.ValidIndex(i) {
 		return nil, errs.Newf(errs.InvalidArgument, "实例编号 %d 不可用（只能是 0–9，5 除外）", i)
 	}
-	if opt.Engine == "" && root.CurrentPlatform().Linux() {
-		opt.Engine = engine.Next
-	}
-	spec, err := EngineSpec(opt.Engine)
+	spec, err := CreateSpec(opt.Engine)
 	if err != nil {
 		return nil, err
 	}
@@ -1100,7 +1110,7 @@ func Create(r *root.Root, i int, opt CreateOptions) (*Instance, error) {
 	if _, err := r.ReadMetadata(); err != nil {
 		return nil, err
 	}
-	if spec.Kind.BundledNext() {
+	if spec.Launch == engine.LaunchPackage {
 		if err := requireNextParts(r, spec); err != nil {
 			return nil, err
 		}
@@ -1114,7 +1124,7 @@ func Create(r *root.Root, i int, opt CreateOptions) (*Instance, error) {
 	for _, kv := range ConfigTemplate {
 		cfg.Set(kv[0], kv[1])
 	}
-	if spec.Kind.BundledNext() {
+	if spec.Launch == engine.LaunchPackage {
 		for _, kv := range nextConfigOverrides {
 			cfg.Set(kv[0], kv[1])
 		}
@@ -1135,7 +1145,7 @@ func Create(r *root.Root, i int, opt CreateOptions) (*Instance, error) {
 		}
 	}
 	ramSize := strconv.Itoa(memory)
-	if !spec.Kind.BundledNext() {
+	if spec.Launch == engine.LaunchSDK {
 		ramSize += "M" // the new engine reads a plain number (ENGINE-DESIGN §2.1)
 	}
 	for _, kv := range [][2]string{

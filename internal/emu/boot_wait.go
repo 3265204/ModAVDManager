@@ -3,6 +3,7 @@ package emu
 import (
 	"context"
 	"fmt"
+	"modavd/internal/engine"
 	"os"
 	"path/filepath"
 	"strings"
@@ -55,7 +56,7 @@ func (m *Manager) waitBoot(ctx context.Context, i int, timeout time.Duration, em
 	}
 	input := emuboot.Request{Index: i, Timeout: timeout, Tick: tick, Report: bootReportInterval, Poll: bootPollInterval, ReportPoll: bootReportPoll,
 		RegisterEvery: bootRegisterEvery, AdbAfterBoot: adbAfterBootWait, Emulator: emulator, Adopted: adopted,
-		LogPath: logPath, LogsDir: m.Root.LogsDir(), Next: ok && k.BundledNext()}
+		LogPath: logPath, LogsDir: m.Root.LogsDir(), PackagedLauncher: ok && k.Runtime().Launch == engine.LaunchPackage}
 	processes := emuboot.Processes{
 		Find:     func() (host.Process, bool, error) { return waitBootFindQemu(m, i) },
 		Stopped:  func(p host.Process) bool { return m.bootStopped(i, p) },

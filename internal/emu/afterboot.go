@@ -108,7 +108,8 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 	prog *progressor) (afterBootResult, error) {
 	var r afterBootResult
 	i := inst.Index
-	if inst.Engine.BundledNext() {
+	setupMode := inst.Engine.Runtime().Setup
+	if setupMode == engine.SetupModules {
 		// The new engine's setup is its own, much smaller one (afterboot_next.go).
 		trace := bootTiming(ctx)
 		rooted := !inst.NextPlay() || settings.NextKernelSU != "off"
@@ -370,11 +371,12 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 		r.LogcatFile = m.ensureLogcat(ctx, i)
 	}
 	firstBoot := func() {
+		trackGPU := setupMode == engine.SetupStock && mode == setupLaunched
 		if !m.initialized(i) {
 			prog.needReady()
 			prog.emit("first_boot", fmt.Sprintf("实例 %d 首次开机初始化", i), progressFirstBoot)
 			gpuMode := ""
-			if inst.Engine == engine.Next && mode == setupLaunched {
+			if trackGPU {
 				gpuMode = inst.Config.Value("hw.gpu.mode")
 			}
 			m.firstBootInit(ctx, i, gpuMode)
@@ -382,7 +384,7 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 			prog.readyStep(readyStepTune)
 			return
 		}
-		if inst.Engine == engine.Next && mode == setupLaunched {
+		if trackGPU {
 			m.guestTune().RecheckRenderer(ctx, inst)
 		}
 		// 9a) a resumed setup may already have a game in front. Only migrate HOME on a fresh launch.
@@ -435,8 +437,8 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 		network, idlepoll, logs, firstBoot, keepalive, orient, trim, dlDisk, resWatch, vkMode, bake, clock}
 	// Only the ordinary first boot and orientation policy are available on
 	// the stock Linux emulator. Keep the same cancellation and progress path.
-	linux := root.CurrentPlatform().Linux()
-	if linux {
+	stock := setupMode == engine.SetupStock
+	if stock {
 		steps, tail = nil, []func(){firstBoot, orient}
 		if settings.CaptivePortalHTTPSURL != "" {
 			steps = []func(){httpsProbe}
@@ -452,7 +454,7 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 	if err := emuboot.RunSteps(steps, 0, total, checkSerial, prog.readyPercent); err != nil {
 		return r, err
 	}
-	if linux || !afterBootParallel || !m.initialized(i) {
+	if stock || !afterBootParallel || !m.initialized(i) {
 		if err := emuboot.RunSteps(tail, len(steps), total, checkSerial, prog.readyPercent); err != nil {
 			return r, err
 		}

@@ -18,6 +18,7 @@ import (
 	"modavd/internal/errs"
 	"modavd/internal/guest"
 	"modavd/internal/guestpatch"
+	"modavd/internal/root"
 	"slices"
 	"strings"
 	"testing"
@@ -52,7 +53,7 @@ func TestNextCreateADBScope(t *testing.T) {
 			if tc.play {
 				in.Config.Set("image.sysdir.1", "system-images/android-37.0/google_apis_playstore/x86_64")
 			}
-			if got := nextCreateNeedsADB(tc.opt, tc.mode, in, tc.ksu); got != (tc.want && engine.Next.BundledNext()) {
+			if got := nextCreateNeedsADB(tc.opt, tc.mode, in, tc.ksu); got != (tc.want && !root.CurrentPlatform().Linux()) {
 				t.Fatalf("should probe = %t, want %t", got, tc.want)
 			}
 		})

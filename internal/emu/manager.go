@@ -125,7 +125,7 @@ func (m *Manager) instance(i int) (*avd.Instance, error) {
 		return nil, errs.Newf(errs.InvalidArgument, "实例编号 %d 不可用（只能是 0–9，5 除外）", i)
 	}
 	in, err := avd.Get(m.Root, i)
-	if err == nil && root.CurrentPlatform().Linux() && !in.LinuxImage() {
+	if err == nil && !in.VisibleOnHost() {
 		return nil, errs.New(errs.Unsupported, avd.LinuxNextOnly)
 	}
 	return in, err
@@ -162,9 +162,7 @@ func (m *Manager) RootInfo() RootInfo {
 		PortBase:                m.Root.Ports().Base,
 		Version:                 m.Root.VersionText(),
 	}
-	if root.CurrentPlatform().Linux() {
-		info.ManualSDKAdvice = root.LinuxSDKAdvice
-	}
+	info.ManualSDKAdvice = root.CurrentPlatform().ManualSDKAdvice()
 	// The engines the create form may offer: the new engine is open, so this is
 	// every engine this host can run (none on macOS).
 	info.Engines = m.engineOptions()

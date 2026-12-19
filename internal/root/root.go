@@ -1004,8 +1004,8 @@ func (r *Root) MissingError(missing []string) *errs.Error {
 	if len(missing) == 0 {
 		return errs.New(errs.NotReady, "这个目录里的组件不全").WithAdvice(FetchAdvice())
 	}
-	if CurrentPlatform().Linux() {
-		return errs.New(errs.NotReady, "这个目录里缺少："+strings.Join(missing, "、")).WithAdvice(LinuxSDKAdvice)
+	if advice := CurrentPlatform().ManualSDKAdvice(); advice != "" {
+		return errs.New(errs.NotReady, "这个目录里缺少："+strings.Join(missing, "、")).WithAdvice(advice)
 	}
 	var advice []string
 	if slices.Contains(missing, EmulatorName) {

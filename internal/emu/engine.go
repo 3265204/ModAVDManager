@@ -24,7 +24,7 @@ import (
 // overlay or state.
 func strictEngine(in *avd.Instance) (engine.Spec, error) {
 	spec, hostOK := engine.For(in.Engine)
-	if root.CurrentPlatform().Linux() && (in.Engine == "" || in.Engine == engine.Classic) {
+	if !hostOK && engine.NextOnlyHost() && (in.Engine == "" || in.Engine == engine.Classic) {
 		return spec, errs.New(errs.Unsupported, avd.LinuxNextOnly)
 	}
 	if spec.Kind == "" {
@@ -107,7 +107,7 @@ func requireBootableEngine(in *avd.Instance) error {
 	if err != nil {
 		return err
 	}
-	if root.CurrentPlatform().Linux() && !in.LinuxImage() {
+	if !in.VisibleOnHost() {
 		return errs.New(errs.Unsupported, avd.LinuxNextOnly)
 	}
 	if in.LegacyNext() {
@@ -158,9 +158,7 @@ func engineCaps(k engine.Kind) EngineCaps {
 			DownloadDisk: spec.Disk.DownloadDisk,
 			Grow:         spec.Disk.Grow,
 		},
-		// The key mapping of this version targets the emulator's own window; an
-		// engine whose window the manager brings is not offered it yet.
-		Keymap:          spec.Window == engine.WindowEmulator && !root.CurrentPlatform().Linux(),
+		Keymap:          spec.Features.Keymap,
 		MemoryChoices:   spec.MemoryChoices,
 		DefaultMemoryMB: spec.DefaultMemoryMB,
 	}
@@ -222,14 +220,16 @@ func launcherExe(r *root.Root, k engine.Kind) string {
 // Resolve the engine once through the registry. Process ownership and launch
 // must agree on the runtime, including the SDK used by Linux Next.
 func opsFor(k engine.Kind) engineOps {
-	spec, _ := engine.For(k)
-	if spec.Kind == "" {
-		return nil
-	}
-	if spec.Kind.BundledNext() {
+	switch k.Runtime().Launch {
+	case engine.LaunchSDK:
+		if k == "" {
+			k = engine.Classic
+		}
+		return sdkOps{kind: k}
+	case engine.LaunchPackage:
 		return nextOps{}
 	}
-	return sdkOps{kind: spec.Kind}
+	return nil
 }
 
 // instanceEngine reads instance i's engine from root r's metadata. ok=false is an
@@ -251,11 +251,10 @@ func claimProcess(r *root.Root, i int, p host.Process) bool {
 	return ops != nil && ops.ClaimProcess(r, p, i)
 }
 
-// discoveryDirFor is where an engine's processes of root r write their runtime files:
-// the user's shared directory for the classic engine (unchanged), the root's own for
-// the new one.
+// SDK launchers use the shared discovery directory. Packaged launchers
+// keep registrations under their own root.
 func discoveryDirFor(r *root.Root, k engine.Kind) string {
-	if k.BundledNext() {
+	if k.Runtime().Launch == engine.LaunchPackage {
 		return adb.NextDiscoveryDir(r)
 	}
 	return adb.EmulatorDiscoveryDir()

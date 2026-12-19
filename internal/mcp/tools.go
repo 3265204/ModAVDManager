@@ -83,7 +83,7 @@ func indexProp(required bool) prop {
 }
 
 func memoryProp(desc string) prop {
-	if root.CurrentPlatform().Linux() {
+	if engine.NextOnlyHost() {
 		return prop{"memory_mb", false, map[string]any{"type": "integer", "minimum": engine.NextMinMemoryMB, "maximum": engine.NextMaxMemoryMB, "description": desc}}
 	}
 	if _, ok := engine.For(engine.Next); ok {
@@ -94,7 +94,7 @@ func memoryProp(desc string) prop {
 }
 
 func cpuProp(desc string) prop {
-	if root.CurrentPlatform().Linux() {
+	if engine.NextOnlyHost() {
 		return prop{"cpu", false, map[string]any{"type": "integer", "minimum": engine.NextMinCPU, "maximum": engine.NextMaxCPU, "description": desc}}
 	}
 	if _, ok := engine.For(engine.Next); ok {
@@ -104,7 +104,7 @@ func cpuProp(desc string) prop {
 }
 
 func fpsProp(desc string) prop {
-	if root.CurrentPlatform().Linux() {
+	if engine.NextOnlyHost() {
 		return prop{"fps", false, map[string]any{"type": "integer", "enum": engine.NextFPSChoices, "description": desc}}
 	}
 	if _, ok := engine.For(engine.Next); ok {
@@ -172,7 +172,7 @@ func toolDefs() []*toolDef {
 		createFPS = prop{"fps", false, map[string]any{"type": "integer", "enum": engine.NextFPSChoices, "default": avd.DefaultFPS,
 			"description": "Target display refresh rate in Hz. Values are not rounded; actual FPS depends on the app and device."}}
 	}
-	if root.CurrentPlatform().Linux() {
+	if engine.NextOnlyHost() {
 		createEngine = "Only next (Android 17, API 37) is supported. This is the default."
 	}
 	return []*toolDef{
