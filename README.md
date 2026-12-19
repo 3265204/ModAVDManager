@@ -497,6 +497,8 @@ ModAVD 的发布包里没有 adb（平台工具 37.0.1）和 Google 系统镜像
 
 给测试单独准备一个已存在、可写的根目录，在其 `sdk/` 下准备官方 Linux Emulator 37.3.10、platform-tools 和 Android 17（API 37）Google Play x86_64 镜像（路径为 `system-images/android-37.0/google_apis_playstore/x86_64/`），或在 `mas-avd.json` 里用 `sdkRoot` 指向该 SDK。需可读的 `/proc`、当前用户可用的 KVM 和足够的磁盘空间。强制终止进程还需要 `pidfd_open` 和 `pidfd_send_signal`（Linux 5.3 起，且系统策略允许）；不具备时拒绝强制终止，不会改用裸 PID。
 
+已有自行构建并签名的 Android 17 Digitalis 镜像时，可以在单独的 Linux SDK 下使用它。将整个镜像目录放在 `system-images/android-37.0/digitalis/x86_64/`。新建实例时，SDK 中已有的 `google_apis_playstore/` 目录优先。已有实例始终沿用自己的镜像。详见 [Digitalis 构建和实测](scripts/digitalis/README.md)。
+
 进入 `out/linux-x64/`，先运行 `./modavd --root <根目录> check`，再用 `create`、`list`、`set`、`start 0 --headless`、`status 0`、`stop 0` 管理实例。Linux 只支持新引擎（`next`），新建时无需指定引擎。默认使用根目录的私有 ADB，不主动注册到 5037。
 
 运行 `./modavd-gui --root <根目录>` 打开管理窗口，再次运行会请求唤回同一窗口。加 `--browser` 使用系统浏览器。没有显示会话或加 `--no-window` 时，只打印本地登录文件地址。没有 X11 或 Wayland 显示会话时，页面也会以无头模式启动实例。状态目录 `${XDG_CACHE_HOME:-$HOME/.cache}/ModAVD` 应归当前用户所有、权限为 0700。请勿分享登录文件，退出后会自动清理。
