@@ -1,0 +1,1093 @@
+diff --git a/cpu_emulation/backend/common/reg_alloc.cc b/cpu_emulation/backend/common/reg_alloc.cc
+--- a/cpu_emulation/backend/common/reg_alloc.cc
++++ b/cpu_emulation/backend/common/reg_alloc.cc
+@@ -68,6 +68,10 @@
+ #include "berberis/backend/common/lifetime.h"
+ #include "berberis/backend/common/lifetime_analysis.h"
+ #include "berberis/backend/common/machine_ir.h"
++#if defined(NATIVE_BRIDGE_GUEST_ARCH_ARM64) && defined(__x86_64__)
++#include "berberis/backend/x86_64/machine_ir.h"
++#include "berberis/base/config_globals.h"
++#endif
+ #include "berberis/base/arena_alloc.h"
+ #include "berberis/base/config.h"
+ #include "berberis/base/tracing.h"
+@@ -96,6 +100,79 @@
+   }
+ }
+
++#if defined(NATIVE_BRIDGE_GUEST_ARCH_ARM64) && defined(__x86_64__)
++// A split lifetime can leave a short store/reload pair even though the
++// original register still contains the value. Replace the reload with a
++// register copy, keeping the allocated destination and all consumer operands.
++void ForwardLocalSpills(MachineIR* ir) {
++  const uint32_t first = ir->SpillSlotOffset(0);
++  if (first == ir->FrameSize()) {
++    return;
++  }
++  const uint32_t stride = ir->SpillSlotOffset(1) - first;
++  ArenaVector<unsigned> refs((ir->FrameSize() - first) / stride, 0, ir->arena());
++  // Different lifetimes can share a slot. Count all references, including
++  // cold blocks, before deciding that the store has no other reader.
++  for (auto* bb : ir->bb_list()) {
++    for (auto* insn : bb->insn_list()) {
++      for (int i = 0; i < insn->NumRegOperands(); ++i) {
++        auto reg = insn->RegAt(i);
++        if (!reg.IsSpilledReg()) continue;
++        uint32_t offset = reg.GetSpilledRegIndex();
++        if (offset < first || offset >= ir->FrameSize() || (offset - first) % stride != 0) {
++          return;  // Only handle private allocator slots.
++        }
++        ++refs[(offset - first) / stride];
++      }
++    }
++  }
++
++  auto is_gp_copy = [](const MachineInsn* insn) {
++    return insn->opcode() == kMachineOpCopy && !insn->has_side_effects() &&
++           insn->RegKindAt(0).RegClass() == &x86_64::kGeneralReg64;
++  };
++  for (auto* bb : ir->bb_list()) {
++    auto& insns = bb->insn_list();
++    for (auto it = insns.begin(); it != insns.end();) {
++      auto store = it++;
++      if (!is_gp_copy(*store)) continue;
++      MachineReg slot = (*store)->RegAt(0);
++      MachineReg src = (*store)->RegAt(1);
++      if (!slot.IsSpilledReg() || !x86_64::IsGReg(src) ||
++          refs[(slot.GetSpilledRegIndex() - first) / stride] != 2) {
++        continue;
++      }
++
++      auto next = it;
++      for (int n = 0; n < 16 && next != insns.end(); ++n, ++next) {
++        auto* op = *next;
++        if (op->has_side_effects() || op->opcode() == kMachineOpCallImm ||
++            x86_64::MachineIR::IsControlTransfer(op)) {
++          break;
++        }
++        if (is_gp_copy(op) && op->RegAt(1) == slot && x86_64::IsGReg(op->RegAt(0))) {
++          op->SetRegAt(1, src);
++          insns.erase(store);
++          break;
++        }
++        // Keep recovery points and stack references intact. IsDef includes
++        // implicit operands, partial writes, use-def and early clobbers.
++        if (op->is_copy() && op->RegAt(0) == op->RegAt(1)) continue;
++        bool clobbered = false;
++        for (int i = 0; i < op->NumRegOperands(); ++i) {
++          MachineReg reg = op->RegAt(i);
++          if (reg == x86_64::kMachineRegRSP || (reg == src && op->RegKindAt(i).IsDef())) {
++            clobbered = true;
++            break;
++          }
++        }
++        if (clobbered) break;
++      }
++    }
++  }
++}
++#endif
++
+ }  // namespace
+
+ HardRegAllocation::HardRegAllocation(Arena* arena)
+@@ -354,6 +431,11 @@
+
+   VRegLifetimeAllocator allocator(machine_ir, &lifetimes);
+   allocator.Allocate();
++#if defined(NATIVE_BRIDGE_GUEST_ARCH_ARM64) && defined(__x86_64__)
++  if (!IsConfigFlagSet(kDisableHeavyOptimizations)) {
++    ForwardLocalSpills(machine_ir);
++  }
++#endif
+ }
+
+ }  // namespace berberis
+diff --git a/cpu_emulation/backend/common/reg_alloc_spill_test.cc b/cpu_emulation/backend/common/reg_alloc_spill_test.cc
+new file mode 100644
+--- /dev/null
++++ b/cpu_emulation/backend/common/reg_alloc_spill_test.cc
+@@ -0,0 +1,92 @@
++#include "gtest/gtest.h"
++
++#include "berberis/backend/common/reg_alloc.h"
++#include "berberis/backend/x86_64/machine_ir.h"
++#include "berberis/backend/x86_64/machine_ir_builder.h"
++#include "berberis/base/arena_alloc.h"
++
++namespace berberis::x86_64 {
++namespace {
++
++// Use preassigned registers to make the allocator's final spill cleanup
++// independent of its choices of spill victims and physical registers.
++class RegAllocSpillTest : public ::testing::Test {
++ protected:
++  Arena arena;
++  MachineIR ir{&arena};
++  MachineIRBuilder builder{&ir};
++  MachineBasicBlock* bb = ir.NewBasicBlock();
++
++  void SetUp() override {
++    ir.ReserveArgs(32);
++    builder.StartBasicBlock(bb);
++  }
++
++  MachineReg SpillSlot() {
++    return MachineReg::CreateSpilledRegFromIndex(ir.SpillSlotOffset(ir.AllocSpill()));
++  }
++
++  Copy* Move(MachineReg dst, MachineReg src) {
++    return builder.Gen<Copy>(dst, src, kMeta<&kGeneralReg64>);
++  }
++};
++
++TEST_F(RegAllocSpillTest, ForwardsTwoIndependentSpillsWithoutChangingConsumers) {
++  const auto a = SpillSlot(), b = SpillSlot();
++  Move(a, MachineRegs::kR8);
++  Move(b, MachineRegs::kR9);
++  builder.Gen<MovqRegImm>(MachineRegs::kRCX, 56);
++  auto* reload_a = Move(MachineRegs::kRAX, a);
++  auto* mask = builder.Gen<BzhiqRegRegReg>(
++      MachineRegs::kRCX, MachineRegs::kRAX, MachineRegs::kRCX, kMachineRegFLAGS);
++  auto* reload_b = Move(MachineRegs::kRAX, b);
++  builder.Gen<Jump>(kNullGuestAddr);
++  AllocRegs(&ir);
++  EXPECT_EQ(bb->insn_list().size(), 5u);
++  EXPECT_EQ(reload_a->RegAt(1), MachineRegs::kR8);
++  EXPECT_EQ(reload_b->RegAt(1), MachineRegs::kR9);
++  EXPECT_EQ(reload_a->RegAt(0), MachineRegs::kRAX);
++  EXPECT_EQ(reload_b->RegAt(0), MachineRegs::kRAX);
++  EXPECT_EQ(mask->RegAt(1), MachineRegs::kRAX);
++}
++
++TEST_F(RegAllocSpillTest, PreservesImplicitAndPartialClobbers) {
++  const auto a = SpillSlot(), b = SpillSlot();
++  Move(a, MachineRegs::kRDX);
++  builder.Gen<CqoRegReg>(MachineRegs::kRAX, MachineRegs::kRDX);
++  auto* reload_a = Move(MachineRegs::kRAX, a);
++  Move(b, MachineRegs::kRCX);
++  builder.Gen<MovlRegImm>(MachineRegs::kRCX, 1);
++  auto* reload_b = Move(MachineRegs::kRAX, b);
++  builder.Gen<Jump>(kNullGuestAddr);
++  AllocRegs(&ir);
++  EXPECT_EQ(reload_a->RegAt(1), a);
++  EXPECT_EQ(reload_b->RegAt(1), b);
++  EXPECT_EQ(bb->insn_list().size(), 7u);
++}
++
++TEST_F(RegAllocSpillTest, PreservesRecoveryPointsAndSharedSlots) {
++  const auto a = SpillSlot(), b = SpillSlot(), c = SpillSlot();
++  Move(a, MachineRegs::kR8);
++  auto* guarded = builder.Gen<MovqRegImm>(MachineRegs::kRCX, 7);
++  guarded->set_recovery_pc(0x1000);
++  auto* reload_a = Move(MachineRegs::kRAX, a);
++  Move(b, MachineRegs::kR9);
++  auto* reload_b = Move(MachineRegs::kRAX, b);
++  Move(c, MachineRegs::kR8);
++  auto* other = ir.NewBasicBlock();
++  builder.Gen<Branch>(other);
++  ir.AddEdge(bb, other);
++  builder.StartBasicBlock(other);
++  auto* reload_c = Move(MachineRegs::kRAX, c);
++  auto* second_b = Move(MachineRegs::kRCX, b);
++  builder.Gen<Jump>(kNullGuestAddr);
++  AllocRegs(&ir);
++  EXPECT_EQ(guarded->recovery_pc(), 0x1000u);
++  EXPECT_EQ(reload_a->RegAt(1), a);
++  EXPECT_EQ(reload_b->RegAt(1), b);
++  EXPECT_EQ(reload_c->RegAt(1), c);
++  EXPECT_EQ(second_b->RegAt(1), b);
++}
++}  // namespace
++}  // namespace berberis::x86_64
+diff --git a/cpu_emulation/backend/x86_64/machine_ir_opt.cc b/cpu_emulation/backend/x86_64/machine_ir_opt.cc
+--- a/cpu_emulation/backend/x86_64/machine_ir_opt.cc
++++ b/cpu_emulation/backend/x86_64/machine_ir_opt.cc
+@@ -95,6 +95,83 @@
+   }
+ }
+
++#if defined(NATIVE_BRIDGE_GUEST_ARCH_ARM64)
++// On the equality edge of an integer subtraction ZF is set and SF, CF
++// and OF are clear. With ARM's inverted borrow the saved NZCV is Z | C.
++// Trace the packed value back through the copies inserted by RenameVRegs.
++bool IsEqualSubtractionNZCV(const MachineBasicBlock* bb, MachineInsnList::iterator xor_it) {
++  if (bb->in_edges().size() != 1 || bb->is_recovery()) {
++    return false;
++  }
++  auto* edge = bb->in_edges().front();
++  auto* pred = edge->src();
++  if (pred == bb || pred->is_recovery() || !edge->insn_list().empty() ||
++      pred->out_edges().size() != 2 || pred->insn_list().size() < 3) {
++    return false;
++  }
++  auto it = pred->insn_list().rbegin();
++  if ((*it)->opcode() != kMachineOpCondBranch) {
++    return false;
++  }
++  const auto* branch = static_cast<const CondBranch*>(*it++);
++  using Cond = CodeEmitter::Condition;
++  if (branch->then_bb() == branch->else_bb() ||
++      !((branch->cond() == Cond::kZero && branch->then_bb() == bb) ||
++        (branch->cond() == Cond::kNotZero && branch->else_bb() == bb))) {
++    return false;
++  }
++  const auto* read = *it++;
++  const auto* sub = *it;
++  if (read->opcode() != kMachineOpReadFlagsWithOverflow || read->has_side_effects() ||
++      read->RegAt(1) != branch->RegAt(0)) {
++    return false;
++  }
++  switch (sub->opcode()) {
++    case kMachineOpCmplRegReg:
++    case kMachineOpCmpqRegReg:
++    case kMachineOpCmplRegImm:
++    case kMachineOpCmpqRegImm:
++    case kMachineOpSublRegReg:
++    case kMachineOpSubqRegReg:
++    case kMachineOpSublRegImm:
++    case kMachineOpSubqRegImm:
++      break;
++    default:
++      return false;
++  }
++  if (sub->has_side_effects() || sub->RegAt(sub->NumRegOperands() - 1) != read->RegAt(1)) {
++    return false;
++  }
++
++  auto value = (*xor_it)->RegAt(0);
++  auto prev = std::make_reverse_iterator(xor_it);
++  if (prev == bb->insn_list().rend() || (*prev)->opcode() != kMachineOpAndlRegImm ||
++      (*prev)->RegAt(0) != value || (*prev)->has_side_effects() ||
++      AsMachineInsnX86_64(*prev)->imm() != kFlagsNZCVMask) {
++    return false;
++  }
++  for (++prev; prev != bb->insn_list().rend(); ++prev) {
++    const auto* insn = *prev;
++    // Loop exits may flush other guest registers before packing NZCV.
++    if (insn->opcode() == kMachineOpMovqMemBaseDispReg && insn->RegAt(0) == kMachineRegRBP &&
++        !insn->recovery_bb() && !insn->recovery_pc()) {
++      continue;
++    }
++    if (insn->opcode() != kMachineOpCopy || insn->has_side_effects()) {
++      return false;
++    }
++    if (insn->RegAt(0) == value) {
++      const auto* reg_class = insn->RegKindAt(1).RegClass();
++      if (!IsGReg(reg_class) || reg_class->RegSize() < 2) {
++        return false;
++      }
++      value = insn->RegAt(1);
++    }
++  }
++  return value.IsVReg() && value == read->RegAt(0);
++}
++#endif
++
+ }  // namespace
+
+ // Remove COPY and MOVQ instructions which have identical source and destination operands.
+@@ -136,6 +213,18 @@
+         continue;
+       }
+
++#if defined(NATIVE_BRIDGE_GUEST_ARCH_ARM64)
++      // Replace only the final XOR when its own host flags are dead. The
++      // ordinary reverse walk retains any independently used AND or COPY.
++      if (insn->opcode() == kMachineOpXorlRegImm && !insn->has_side_effects() &&
++          AsMachineInsnX86_64(insn)->imm() == CPUState::kFlagCarry &&
++          !is_reg_used[insn->RegAt(1)] && insn->RegAt(0).IsVReg() &&
++          bb != machine_ir->bb_list().front() && IsEqualSubtractionNZCV(bb, insn_it.base())) {
++        insn = machine_ir->NewInsn<MovlRegImm>(insn->RegAt(0),
++                                              CPUState::kFlagZero | CPUState::kFlagCarry);
++        *insn_it.base() = insn;
++      }
++#endif
+       SetInsnResultsUnused(insn, is_reg_used);
+ #if defined(NATIVE_BRIDGE_GUEST_ARCH_ARM64)
+       SetInsnArgumentsUsed(insn, is_reg_used, &inputs);
+diff --git a/cpu_emulation/backend/x86_64/remove_nop_reg_moves.cc b/cpu_emulation/backend/x86_64/remove_nop_reg_moves.cc
+--- a/cpu_emulation/backend/x86_64/remove_nop_reg_moves.cc
++++ b/cpu_emulation/backend/x86_64/remove_nop_reg_moves.cc
+@@ -21,11 +21,56 @@
+   return insn->RegAt(0).IsHardReg() && insn->RegAt(0) == insn->RegAt(1);
+ }
+
++#if defined(NATIVE_BRIDGE_GUEST_ARCH_ARM64)
++// At the end of a block EOR/AND/ORR followed by CBZ/CBNZ can use the
++// logic instruction's ZF directly. After allocation the copies between
++// them are gone. Keep the test for mismatched widths or non-register inputs.
++void RemoveRedundantZeroTest(MachineInsnList& insns) {
++  if (insns.size() < 3 || insns.back()->opcode() != kMachineOpCondBranch) return;
++  auto test = std::prev(insns.end(), 2);
++  auto* op = *std::prev(test);
++  if ((*test)->opcode() != kMachineOpTestlRegReg && (*test)->opcode() != kMachineOpTestqRegReg) {
++    return;
++  }
++  switch (op->opcode()) {
++    case kMachineOpAndlRegReg:
++    case kMachineOpAndlRegImm:
++    case kMachineOpOrlRegReg:
++    case kMachineOpOrlRegImm:
++    case kMachineOpXorlRegReg:
++    case kMachineOpXorlRegImm:
++      if ((*test)->opcode() != kMachineOpTestlRegReg) return;
++      break;
++    case kMachineOpAndqRegReg:
++    case kMachineOpAndqRegImm:
++    case kMachineOpOrqRegReg:
++    case kMachineOpOrqRegImm:
++    case kMachineOpXorqRegReg:
++    case kMachineOpXorqRegImm:
++      if ((*test)->opcode() != kMachineOpTestqRegReg) return;
++      break;
++    default:
++      return;
++  }
++  // Logic and TEST have identical SF/ZF/PF and clear CF and OF.
++  auto reg = op->RegAt(0);
++  if (reg.IsHardReg() && (*test)->RegAt(0) == reg && (*test)->RegAt(1) == reg &&
++      !(*test)->has_side_effects() && (*test)->RegAt(2) == kMachineRegFLAGS &&
++      op->RegAt(op->NumRegOperands() - 1) == kMachineRegFLAGS &&
++      insns.back()->RegAt(0) == kMachineRegFLAGS) {
++    insns.erase(test);
++  }
++}
++#endif
++
+ }  // namespace
+
+ void RemoveNopRegMoves(MachineIR* machine_ir) {
+   for (auto* machine_bb : machine_ir->bb_list()) {
+     machine_bb->insn_list().remove_if(IsNopRegMove);
++#if defined(NATIVE_BRIDGE_GUEST_ARCH_ARM64)
++    RemoveRedundantZeroTest(machine_bb->insn_list());
++#endif
+   }
+ }
+
+diff --git a/cpu_emulation/backend/x86_64/remove_nop_reg_moves_test.cc b/cpu_emulation/backend/x86_64/remove_nop_reg_moves_test.cc
+--- a/cpu_emulation/backend/x86_64/remove_nop_reg_moves_test.cc
++++ b/cpu_emulation/backend/x86_64/remove_nop_reg_moves_test.cc
+@@ -18,6 +18,38 @@
+ constexpr auto kMachineRegXMM4 = MachineRegs::kXMM4;
+ constexpr auto kMachineRegXMM5 = MachineRegs::kXMM5;
+
++#if defined(NATIVE_BRIDGE_GUEST_ARCH_ARM64)
++TEST(MachineIRRemoveNopRegMovesTest, LogicMayFeedMatchingRegisterZeroBranch) {
++  for (int mode = 0; mode < 5; ++mode) {
++    Arena arena;
++    MachineIR ir(&arena);
++    auto* bb = ir.NewBasicBlock();
++    auto* taken = ir.NewBasicBlock();
++    auto* other = ir.NewBasicBlock();
++    MachineIRBuilder builder(&ir);
++    builder.StartBasicBlock(bb);
++    builder.Gen<XorlRegReg, kNoSSA>(kMachineRegRBX, kMachineRegRCX, kMachineRegFLAGS);
++    if (mode == 1) {
++      builder.Gen<TestqRegReg>(kMachineRegRBX, kMachineRegRBX, kMachineRegFLAGS);
++    } else {
++      if (mode == 2) builder.Gen<MovlRegImm>(kMachineRegRBX, 1);
++      builder.Gen<TestlRegReg>(mode == 3 ? kMachineRegRCX : kMachineRegRBX,
++                               mode == 4 ? kMachineRegRCX : kMachineRegRBX, kMachineRegFLAGS);
++    }
++    builder.Gen<CondBranch>(CodeEmitter::Condition::kZero, taken, other, kMachineRegFLAGS);
++    for (auto* succ : {taken, other}) {
++      ir.AddEdge(bb, succ);
++      builder.StartBasicBlock(succ);
++      builder.Gen<Jump>(kNullGuestAddr);
++    }
++    const auto size = bb->insn_list().size();
++    RemoveNopRegMoves(&ir);
++    EXPECT_EQ(bb->insn_list().size(), size - (mode == 0));
++    EXPECT_EQ(CheckMachineIR(ir), kMachineIRCheckSuccess);
++  }
++}
++#endif
++
+ TEST(MachineIRRemoveNopRegMovesTest, RemovesHostRegisterMovedToItself) {
+   Arena arena;
+   MachineIR machine_ir(&arena);
+diff --git a/cpu_emulation/backend/x86_64/rename_copy_uses.cc b/cpu_emulation/backend/x86_64/rename_copy_uses.cc
+--- a/cpu_emulation/backend/x86_64/rename_copy_uses.cc
++++ b/cpu_emulation/backend/x86_64/rename_copy_uses.cc
+@@ -24,6 +24,17 @@
+
+ namespace berberis::x86_64 {
+
++namespace {
++
++// CBZ/CBNZ test the same value twice. Treat the two operands as one
++// logical use, and always rewrite them together.
++bool IsSelfTest(const berberis::MachineInsn* insn) {
++  return (insn->opcode() == kMachineOpTestqRegReg || insn->opcode() == kMachineOpTestlRegReg) &&
++         insn->RegAt(0) == insn->RegAt(1);
++}
++
++}  // namespace
++
+ // ARM64 mixes two-address updates and SSA operations. Once LEA and VEX
+ // selection have made inputs read-only, fold local full-width copies into
+ // those inputs without globally renaming mutable registers.
+@@ -35,6 +46,7 @@
+     }
+     for (auto* insn : bb->insn_list()) {
+       for (int i = 0; i < insn->NumRegOperands(); ++i) {
++        if (i == 1 && IsSelfTest(insn)) continue;
+         MachineReg reg = insn->RegAt(i);
+         if (reg.IsVReg()) ++refs[reg.GetVRegIndex()];
+       }
+@@ -87,7 +99,12 @@
+         }
+         if (conflict) break;
+         if (input >= 0) {
+-          op->SetRegAt(input, src);
++          if (IsSelfTest(op)) {
++            op->SetRegAt(0, src);
++            op->SetRegAt(1, src);
++          } else {
++            op->SetRegAt(input, src);
++          }
+           folded = true;
+           break;
+         }
+diff --git a/cpu_emulation/backend/x86_64/rename_copy_uses_order_test.cc b/cpu_emulation/backend/x86_64/rename_copy_uses_order_test.cc
+--- a/cpu_emulation/backend/x86_64/rename_copy_uses_order_test.cc
++++ b/cpu_emulation/backend/x86_64/rename_copy_uses_order_test.cc
+@@ -99,6 +99,30 @@
+   EXPECT_EQ(bb->insn_list().size(), 4u);
+ }
+
++TEST(MachineIRForwardCopiesTest, ForwardBothZeroTestInputsTogether) {
++  Arena arena;
++  MachineIR ir(&arena);
++  MachineIRBuilder builder(&ir);
++  auto* bb = ir.NewBasicBlock();
++  builder.StartBasicBlock(bb);
++  auto src = ir.AllocVReg(), tmp = ir.AllocVReg(), wide = ir.AllocVReg(), live = ir.AllocVReg();
++  builder.Gen<Copy>(tmp, src, kMeta<&kGeneralReg64>);
++  auto* test = builder.Gen<TestlRegReg>(tmp, tmp, kMachineRegFLAGS);
++  builder.Gen<MovlRegReg>(wide, src);
++  auto* high = builder.Gen<TestqRegReg>(wide, wide, kMachineRegFLAGS);
++  builder.Gen<Copy>(live, src, kMeta<&kGeneralReg64>);
++  auto* keep = builder.Gen<TestqRegReg>(live, live, kMachineRegFLAGS);
++  bb->live_out().push_back(live);
++  builder.Gen<Jump>(kNullGuestAddr);
++  ForwardSingleUseCopies(&ir);
++  EXPECT_EQ(CountCopies(bb), 1);
++  for (int i = 0; i < 2; ++i) {
++    EXPECT_EQ(test->RegAt(i), src);
++    EXPECT_EQ(high->RegAt(i), wide);
++    EXPECT_EQ(keep->RegAt(i), live);
++  }
++}
++
+ TEST(MachineIRForwardCopiesTest, PreserveCopyWhenSourceChanges) {
+   Arena arena;
+   MachineIR ir(&arena);
+@@ -187,6 +211,85 @@
+ TEST(MachineIRForwardCopiesTest, KeepFlagCaptureWhenOneSuccessorReadsIt) {
+   CheckFlagCaptureAfterDCE(true);
+ }
++
++TEST(MachineIRForwardCopiesTest, FoldNZCVOnlyOnUniqueIntegerEqualityEdge) {
++  using Cond = CodeEmitter::Condition;
++  enum Case { kTaken, kFallthrough, kNotEqual, kAlsoUsed, kOtherEntry, kLiveFlags, kAdd, kFault };
++  for (auto test : {kTaken, kFallthrough, kNotEqual, kAlsoUsed, kOtherEntry, kLiveFlags, kAdd,
++                    kFault}) {
++    SCOPED_TRACE(test);
++    Arena arena;
++    MachineIR ir(&arena);
++    MachineIRBuilder builder(&ir);
++    auto* pred = ir.NewBasicBlock();
++    auto* save = ir.NewBasicBlock();
++    auto* other = ir.NewBasicBlock();
++    auto flags = ir.AllocVReg(), raw = ir.AllocVReg();
++    builder.StartBasicBlock(pred);
++    if (test == kAdd) {
++      builder.Gen<AddlRegImm, kNoSSA>(MachineRegs::kRBX, 1, flags);
++    } else if (test == kFallthrough) {
++      builder.Gen<SublRegImm, kNoSSA>(MachineRegs::kRBX, 1, flags);
++    } else {
++      builder.Gen<CmpqRegImm>(MachineRegs::kRBX, 1, flags);
++    }
++    auto* read = builder.Gen<ReadFlagsWithOverflow>(raw, flags);
++    if (test == kFallthrough) {
++      builder.Gen<CondBranch>(Cond::kNotZero, other, save, flags);
++    } else {
++      builder.Gen<CondBranch>(test == kNotEqual ? Cond::kNotZero : Cond::kZero, save, other, flags);
++    }
++    ir.AddEdge(pred, save);
++    ir.AddEdge(pred, other);
++    pred->live_out().push_back(raw);
++    builder.StartBasicBlock(other);
++    if (test == kAlsoUsed || test == kOtherEntry) {
++      other->live_in().push_back(raw);
++      builder.Gen<MovwOpReg>({.base = kMachineRegRBP}, raw);
++    }
++    if (test == kOtherEntry) {
++      other->live_out().push_back(raw);
++      ir.AddEdge(other, save);
++      builder.Gen<Branch>(save);
++    } else {
++      builder.Gen<Jump>(kNullGuestAddr);
++    }
++
++    builder.StartBasicBlock(save);
++    save->live_in().push_back(raw);
++    auto packed = ir.AllocVReg(), scratch = ir.AllocVReg();
++    builder.Gen<Copy>(packed, raw, kMeta<&kGeneralReg32>);
++    auto* flush = builder.Gen<MovqOpReg>({.base = kMachineRegRBP}, MachineRegs::kRBX);
++    if (test == kFault) {
++      flush->set_recovery_pc(4);
++    }
++    builder.Gen<AndlRegImm, kNoSSA>(packed, kFlagsNZCVMask, scratch);
++    builder.Gen<XorlRegImm, kNoSSA>(packed, CPUState::kFlagCarry, scratch);
++    builder.Gen<MovwOpReg>({.base = kMachineRegRBP}, packed);
++    if (test == kLiveFlags) {
++      auto extra = ir.AllocVReg();
++      builder.Gen<ReadFlagsWithOverflow>(extra, scratch);
++      builder.Gen<MovwOpReg>({.base = kMachineRegRBP}, extra);
++    }
++    builder.Gen<Jump>(kNullGuestAddr);
++    ASSERT_EQ(CheckMachineIR(ir), kMachineIRCheckSuccess);
++    RemoveDeadCode(&ir);
++    ASSERT_EQ(CheckMachineIR(ir), kMachineIRCheckSuccess);
++    bool folded = test == kTaken || test == kFallthrough || test == kAlsoUsed;
++    bool needs_raw = !folded || test == kAlsoUsed;
++    EXPECT_EQ(pred->live_out().size(), needs_raw ? 1u : 0u);
++    EXPECT_EQ(*std::next(pred->insn_list().begin()) == read, needs_raw);
++    EXPECT_EQ(CountCopies(save), folded ? 0 : 1);
++    if (folded) {
++      ASSERT_EQ(save->insn_list().size(), 4u);
++      EXPECT_EQ(save->insn_list().front(), flush);
++      auto* mov = *std::next(save->insn_list().begin());
++      ASSERT_EQ(mov->opcode(), kMachineOpMovlRegImm);
++      EXPECT_EQ(mov->RegAt(0), packed);
++      EXPECT_EQ(AsMachineInsnX86_64(mov)->imm(), CPUState::kFlagZero | CPUState::kFlagCarry);
++    }
++  }
++}
+ #endif
+
+ TEST(MachineIRRenameCopyUsesOrderTest, UseOfRegisterTheSameInsnRedefines) {
+diff --git a/cpu_emulation/decoder/include/berberis/decoder/arm64/semantics_player.h b/cpu_emulation/decoder/include/berberis/decoder/arm64/semantics_player.h
+--- a/cpu_emulation/decoder/include/berberis/decoder/arm64/semantics_player.h
++++ b/cpu_emulation/decoder/include/berberis/decoder/arm64/semantics_player.h
+@@ -37,8 +37,11 @@
+     // Rn=31 means SP for ADD/SUB (immediate).
+     Register src = GetRegOrSp(args.src);
+     if constexpr (requires { listener_->CompareImm(args.is_64bit, src, args.imm); }) {
+-      if (args.is_sub && args.set_flags && args.dst == 31) {
+-        listener_->CompareImm(args.is_64bit, src, args.imm);
++      // CMN #k has the same NZCV as CMP #-k for nonzero ARM immediates.
++      // The negated imm12 (optionally shifted by 12) fits a signed imm32.
++      // CMN #0 clears carry, whereas CMP #0 always sets it.
++      if (args.set_flags && args.dst == 31 && (args.is_sub || args.imm != 0)) {
++        listener_->CompareImm(args.is_64bit, src, args.is_sub ? args.imm : 0u - args.imm);
+         return;
+       }
+     }
+diff --git a/cpu_emulation/heavy_optimizer/arm64/frontend.cc b/cpu_emulation/heavy_optimizer/arm64/frontend.cc
+--- a/cpu_emulation/heavy_optimizer/arm64/frontend.cc
++++ b/cpu_emulation/heavy_optimizer/arm64/frontend.cc
+@@ -2818,6 +2818,168 @@
+   branch_targets_[GetInsnAddr()] = builder_.GetMachineInsnPosition();
+ }
+
++namespace {
++
++// An integer memory access ending a recovery split. Require the exact
++// ApplyTbi sequence so the saved address is a fresh, full-width vreg.
++struct MaskedAccess {
++  MachineInsnList::iterator limit;
++  MachineReg base;
++  MachineInsn* access;
++  int base_operand;
++};
++
++std::optional<MaskedAccess> MatchMaskedAccess(MachineBasicBlock* bb) {
++  auto& insns = bb->insn_list();
++  if (bb->is_recovery() || insns.size() < 4 || insns.back()->opcode() != kMachineOpBranch) {
++    return std::nullopt;
++  }
++  auto it = std::prev(insns.end(), 2);
++  auto* access = *it;
++  const auto* recovery = access->recovery_bb();
++  if (!recovery || !recovery->is_recovery() || bb->out_edges().size() != 2) return std::nullopt;
++  const auto* next = static_cast<const Branch*>(insns.back())->then_bb();
++  const auto* a = bb->out_edges()[0]->dst();
++  const auto* b = bb->out_edges()[1]->dst();
++  if (next == recovery || !((a == next && b == recovery) || (b == next && a == recovery))) {
++    return std::nullopt;
++  }
++  int operand;
++  switch (access->opcode()) {
++    case kMachineOpMovqRegMemBaseDisp:
++    case kMachineOpMovlRegMemBaseDisp:
++    case kMachineOpMovsxlqRegMemBaseDisp:
++      operand = 1;
++      break;
++    case kMachineOpMovqMemBaseDispReg:
++    case kMachineOpMovlMemBaseDispReg:
++      operand = 0;
++      break;
++    default:
++      return std::nullopt;
++  }
++  const auto* mask = *--it;
++  const auto* limit = *--it;
++  if (mask->opcode() != kMachineOpBzhiqRegRegReg || mask->RegAt(0) != access->RegAt(operand) ||
++      limit->opcode() != kMachineOpMovqRegImm || limit->RegAt(0) != mask->RegAt(2) ||
++      x86_64::AsMachineInsnX86_64(limit)->imm() != 56) {
++    return std::nullopt;
++  }
++  return MaskedAccess{it, mask->RegAt(1), access, operand};
++}
++
++// A pair uses the very same base vreg twice. For separate accesses,
++// recognize a load followed by another access via the same guest register
++// or a full-width copy made immediately before that load. Only the load's
++// result may be committed between them, and not to the second base.
++bool SamePointer(const MaskedAccess& first,
++                 MachineInsnList::iterator first_begin,
++                 const MaskedAccess& second,
++                 MachineInsnList::iterator second_begin) {
++  if (second_begin == second.limit) return first.base == second.base;
++  if (first.base_operand != 1 || first_begin == first.limit) return false;
++  auto get = [](const MachineInsn* insn) {
++    return insn->opcode() == kMachineOpMovqRegMemBaseDisp &&
++           insn->RegAt(1) == x86_64::kMachineRegRBP;
++  };
++  auto put = [](const MachineInsn* insn) {
++    return insn->opcode() == kMachineOpMovqMemBaseDispReg &&
++           insn->RegAt(0) == x86_64::kMachineRegRBP;
++  };
++  auto slot = [](const MachineInsn* insn) { return x86_64::AsMachineInsnX86_64(insn)->disp(); };
++  auto a = std::prev(first.limit);
++  if (!get(*a) || (*a)->RegAt(0) != first.base) return false;
++  auto b = second_begin;
++  if (put(*b)) {
++    if ((*b)->RegAt(1) != first.access->RegAt(0) || ++b == second.limit) return false;
++  }
++  if (!get(*b) || (*b)->RegAt(0) != second.base) return false;
++  if (b != second_begin && slot(*second_begin) == slot(*b)) return false;
++  // A store may read its data from a register or XZR after reading its base.
++  auto data = std::next(b);
++  if (data != second.limit &&
++      (second.base_operand != 0 || std::next(data) != second.limit ||
++       (!get(*data) && (*data)->opcode() != kMachineOpMovqRegImm) ||
++       (*data)->RegAt(0) != second.access->RegAt(1))) {
++    return false;
++  }
++  if (slot(*a) == slot(*b)) return true;
++  // MOV Xsaved, Xbase is GET + PUT. A W-register move also has MOVL
++  // between them and cannot establish that the full pointers are equal.
++  if (a == first_begin) return false;
++  auto save = std::prev(a);
++  if (!put(*save) || slot(*save) != slot(*b) || save == first_begin) return false;
++  auto src = std::prev(save);
++  return get(*src) && slot(*src) == slot(*a) && (*src)->RegAt(0) == (*save)->RegAt(1);
++}
++
++void ReuseMaskedAddresses(x86_64::MachineIR* ir) {
++  if (!host_platform::kHasBMI2) return;
++  for (auto* bb : ir->bb_list()) {
++    if (bb == ir->bb_list().front() || bb->in_edges().size() != 1) continue;
++    auto second = MatchMaskedAccess(bb);
++    if (!second) continue;
++    auto* pred = bb->in_edges().front()->src();
++    if (pred == bb) continue;
++    auto first = MatchMaskedAccess(pred);
++    if (!first || static_cast<const Branch*>(pred->insn_list().back())->then_bb() != bb ||
++        !SamePointer(*first, pred->insn_list().begin(), *second, bb->insn_list().begin())) {
++      continue;
++    }
++    // Preserve both faulting instructions and their recovery edges. The
++    // backend removes the second mask and its inputs only if now unused.
++    second->access->SetRegAt(second->base_operand, first->access->RegAt(first->base_operand));
++  }
++}
++
++}  // namespace
++
++// Only ordinary integer operations and guest GPR transfers are safe between a
++// delayed compare and its original position. In particular, do not cross a
++// guest memory access, a FLAGS consumer or a write to either captured input.
++static bool CanDelayCompareAcross(const MachineInsn* op, const MachineInsn* cmp, MachineReg raw) {
++  if (op->recovery_bb() || op->recovery_pc()) return false;
++  switch (op->opcode() & ~(1 << kSSAOpcodeBit)) {
++    case kMachineOpMovqRegMemBaseDisp:
++    case kMachineOpMovqMemBaseDispReg: {
++      const int base = op->opcode() == kMachineOpMovqRegMemBaseDisp ? 1 : 0;
++      const auto disp = x86_64::AsMachineInsnX86_64(op)->disp();
++      if (op->RegAt(base) != x86_64::kMachineRegRBP ||
++          disp - offsetof(ThreadState, cpu.x) > sizeof(CPUState::x) - sizeof(uint64_t)) {
++        return false;
++      }
++      break;
++    }
++    case kMachineOpCopy:
++    case kMachineOpMovlRegReg:
++    case kMachineOpMovqRegImm:
++    case kMachineOpAddlRegImm:
++    case kMachineOpAddqRegImm:
++    case kMachineOpAddlRegReg:
++    case kMachineOpAddqRegReg:
++    case kMachineOpImullRegReg:
++    case kMachineOpImulqRegReg:
++    case kMachineOpShrlRegImm:
++    case kMachineOpShrqRegImm:
++    case kMachineOpAndlRegImm:
++    case kMachineOpAndqRegReg:
++      break;
++    default:
++      return false;
++  }
++  for (int i = 0; i < op->NumRegOperands(); ++i) {
++    if (op->RegAt(i) == raw) return false;
++    if (op->RegKindAt(i).IsInput() &&
++        (op->RegAt(i) == x86_64::kMachineRegFLAGS ||
++         op->RegKindAt(i).RegClass()->IsSubsetOf(&x86_64::kFLAGS))) return false;
++    if (!op->RegKindAt(i).IsDef()) continue;
++    for (int j = 0; j < cmp->NumRegOperands(); ++j) {
++      if (cmp->RegKindAt(j).IsInput() && op->RegAt(i) == cmp->RegAt(j)) return false;
++    }
++  }
++  return true;
++}
++
+ void HeavyOptimizerFrontend::Finalize(GuestAddr stop_pc) {
+   // Make sure the last basic block isn't empty before fixing iterators in
+   // branch_targets.
+@@ -2851,6 +3013,61 @@
+
+   ResolveJumps();
+   FuseCondSelects();
++  // A B.EQ/B.NE separated from CMP/TST by integer arithmetic could not use
++  // the host flags at decode time. Direct entries have now split the blocks,
++  // so a matching setter in this same block dominates the entire gap.
++  using HostCond = x86_64::Assembler::Condition;
++  for (auto* bb : builder_.ir()->bb_list()) {
++    auto& list = bb->insn_list();
++    if (list.size() < 8 || list.back()->opcode() != kMachineOpCondBranch ||
++        bb->out_edges().size() != 2) continue;
++    auto* branch = static_cast<CondBranch*>(list.back());
++    auto test = std::prev(list.end(), 2);
++    auto load = std::prev(test);
++    if ((*test)->opcode() != kMachineOpTestwRegImm ||
++        x86_64::AsMachineInsnX86_64(*test)->imm() != CPUState::kFlagZero ||
++        (*load)->opcode() != kMachineOpMovwRegMemBaseDisp ||
++        (*load)->RegAt(1) != x86_64::kMachineRegRBP ||
++        x86_64::AsMachineInsnX86_64(*load)->disp() != offsetof(ThreadState, cpu.flags) ||
++        (*load)->RegAt(0) != (*test)->RegAt(0) || (*test)->RegAt(1) != branch->RegAt(0) ||
++        (branch->cond() != HostCond::kZero && branch->cond() != HostCond::kNotZero)) continue;
++    auto store = std::prev(load);
++    size_t gap = 0;
++    while (store != list.begin() && !IsNZCVStore(*store) && gap < kMaxNZCVGapInsns) {
++      --store;
++      ++gap;
++    }
++    if (!gap || store == list.begin() || !IsNZCVStore(*store)) continue;
++    auto read = store;
++    auto cond = branch->cond() == HostCond::kZero ? Decoder::Condition::kNe : Decoder::Condition::kEq;
++    auto tail = MatchNZCVStoreTail(cond, list.begin(), read);
++    if (!tail || read == list.begin() || tail->host_flags != branch->RegAt(0)) continue;
++    auto cmp = std::prev(read);
++    const auto opcode = (*cmp)->opcode();
++    if (opcode != kMachineOpCmpqRegReg && opcode != kMachineOpCmplRegReg &&
++        opcode != kMachineOpCmpqRegImm && opcode != kMachineOpCmplRegImm &&
++        opcode != kMachineOpTestqRegReg && opcode != kMachineOpTestlRegReg) continue;
++    if ((*cmp)->RegAt((*cmp)->NumRegOperands() - 1) != tail->host_flags ||
++        !std::all_of(std::next(store), load, [&](const MachineInsn* op) {
++          return CanDelayCompareAcross(op, *cmp, tail->raw);
++        })) continue;
++    auto* left = bb->out_edges()[0]->dst();
++    auto* right = bb->out_edges()[1]->dst();
++    if (left == bb || right == bb || left == builder_.ir()->bb_list().front() ||
++        right == builder_.ir()->bb_list().front() || left->in_edges().size() != 1 ||
++        right->in_edges().size() != 1) continue;
++    // Keep the exact NZCV packing on both exits. The compare's inputs remain
++    // live in vregs from their original reads, even if a guest slot changes.
++    for (auto it = store; it != read; --it) {
++      left->insn_list().push_front(builder_.ir()->CloneInsn(*it));
++    }
++    right->insn_list().splice(right->insn_list().begin(), list, std::next(read), std::next(store));
++    list.splice(load, list, cmp, std::next(read));
++    list.erase(load, std::next(test));
++    branch->set_cond(tail->host_cond);
++  }
++  // ResolveJumps has exposed all direct entries that could bypass the mask or MOV.
++  ReuseMaskedAddresses(builder_.ir());
+ }
+
+ // ---------------------------------------------------------------------------
+diff --git a/cpu_emulation/heavy_optimizer/arm64/frontend_tests.cc b/cpu_emulation/heavy_optimizer/arm64/frontend_tests.cc
+--- a/cpu_emulation/heavy_optimizer/arm64/frontend_tests.cc
++++ b/cpu_emulation/heavy_optimizer/arm64/frontend_tests.cc
+@@ -19,8 +19,10 @@
+ #include <cstddef>
+ #include <cstdint>
+ #include <cstring>
++#include <initializer_list>
+ #include <iterator>
+ #include <limits>
++#include <utility>
+
+ #include <sys/mman.h>
+ #include <unistd.h>
+@@ -866,6 +868,30 @@
+   EXPECT_FALSE(state_.cpu.flags & CPUState::kFlagOverflow);
+ }
+
++TEST_F(Arm64HeavyOptimizerFrontendTest, CmnImmPreservesNZCVAtWrapAndOverflow) {
++  for (bool wide : {false, true}) {
++    const uint64_t mask = wide ? UINT64_MAX : UINT32_MAX;
++    const uint64_t sign = (mask >> 1) + 1;
++    for (uint32_t k : {0u, 11u, 0xfffu << 12}) {
++      uint32_t imm = k > 4095 ? k >> 12 : k;
++      uint32_t code[] = {(wide ? AddsImmX(31, 1, imm) : AddsImmW(31, 1, imm)) |
++                         (k > 4095 ? 1u << 22 : 0u)};
++      for (uint64_t x : {mask - k, mask - k + 1, mask - k + 2, sign - 1, sign, uint64_t{0}}) {
++        x &= mask;
++        state_.cpu.x[1] = x | ~mask;
++        state_.cpu.insn_addr = ToGuestAddr(code);
++        ASSERT_TRUE(RunOneInstruction(&state_, ToGuestAddr(code) + sizeof(code)));
++        const auto result = (x + k) & mask;
++        EXPECT_EQ(state_.cpu.x[1], x | ~mask);
++        EXPECT_EQ(bool(state_.cpu.flags & CPUState::kFlagNegative), bool(result & sign));
++        EXPECT_EQ(bool(state_.cpu.flags & CPUState::kFlagZero), result == 0);
++        EXPECT_EQ(bool(state_.cpu.flags & CPUState::kFlagCarry), result < x);
++        EXPECT_EQ(bool(state_.cpu.flags & CPUState::kFlagOverflow), x < sign && result >= sign);
++      }
++    }
++  }
++}
++
+ // CMP (SUBS to XZR): flags set, result discarded, x[0] untouched.
+ TEST_F(Arm64HeavyOptimizerFrontendTest, CmpImmDiscardsResult) {
+   // X0 holds a sentinel; CMP X1, #5 (== SUBS XZR, X1, #5) with X1 == 5.
+@@ -2465,6 +2491,64 @@
+   }
+ }
+
++// The guest compare's operands have already been read when the integer
++// arithmetic runs. A later write to X0 must not change the branch or NZCV.
++TEST_F(Arm64HeavyOptimizerFrontendTest, BranchCondAfterIndependentArithmetic) {
++  static const uint32_t code[] = {
++      SubsRegX(31, 0, 1), AddImmX(0, 0, 1), MaddX(3, 4, 5, 3),
++      Bcond(kCondNE, 8), MovzX(6, 1), MovzX(7, 2),
++  };
++  const GuestAddr end = ToGuestAddr(code) + sizeof(code);
++  for (uint64_t b : {0u, 1u}) {
++    state_.cpu.x[0] = 0;
++    state_.cpu.x[1] = b;
++    state_.cpu.x[3] = 10;
++    state_.cpu.x[4] = 3;
++    state_.cpu.x[5] = 7;
++    state_.cpu.x[6] = 0;
++    ASSERT_EQ(RunRegion(&state_, code, end), end);
++    EXPECT_EQ(state_.cpu.x[0], 1u);
++    EXPECT_EQ(state_.cpu.x[3], 31u);
++    EXPECT_EQ(state_.cpu.x[6], b == 0 ? 1u : 0u);
++    EXPECT_EQ(state_.cpu.flags, b == 0 ? CPUState::kFlagZero | CPUState::kFlagCarry
++                                       : CPUState::kFlagNegative);
++  }
++}
++
++TEST_F(Arm64HeavyOptimizerFrontendTest, BranchCondDelayRequiresSameBlockAndNoFlagUse) {
++  auto check = [](std::initializer_list<uint32_t> code, int expected_loads) {
++    Arena arena;
++    x86_64::MachineIR ir(&arena);
++    HeavyOptimizerFrontend frontend(&ir, ToGuestAddr(code.begin()));
++    SemanticsPlayer player(&frontend);
++    Decoder decoder(&player);
++    while (frontend.GetInsnAddr() < ToGuestAddr(code.end())) {
++      frontend.StartInsn();
++      auto size = decoder.Decode(ToHostAddr<const uint16_t>(frontend.GetInsnAddr()));
++      ASSERT_TRUE(frontend.success());
++      frontend.IncrementInsnAddr(size);
++    }
++    frontend.Finalize(frontend.GetInsnAddr());
++    int loads = 0;
++    for (auto* bb : ir.bb_list()) {
++      for (auto* insn : bb->insn_list()) {
++        loads += insn->opcode() == kMachineOpMovwRegMemBaseDisp;
++      }
++    }
++    EXPECT_EQ(loads, expected_loads);
++  };
++  constexpr uint32_t cmp = SubsRegX(31, 0, 1);
++  constexpr uint32_t add = AddImmX(2, 2, 1);
++  constexpr uint32_t madd = MaddX(3, 4, 5, 3) & 0x7fffffffu;
++  constexpr uint32_t bne = Bcond(kCondNE, 8);
++  check({cmp, add, madd, bne}, 0);
++  check({cmp, add, madd, UbfmW(4, 3, 2, 5), UbfmW(5, 3, 5, 11), madd, bne}, 0);
++  check({AndsImmX(31, 0, 0, 0), add, Bcond(kCondEQ, 8)}, 0);
++  check({CbzX(4, 8), cmp, add, madd, bne}, 1);  // Entry after the compare.
++  check({cmp, add, LdrXuoff(3, 1, 0), bne}, 1);  // Recovery needs NZCV.
++  check({cmp, add, CselX(2, 3, 4, kCondEQ), madd, bne}, 2);
++}
++
+ // CBZ taken: X0 == 0 -> branch over code[2].
+ TEST_F(Arm64HeavyOptimizerFrontendTest, CompareAndBranchCbzTaken) {
+   static const uint32_t code[] = {
+@@ -3931,6 +4015,89 @@
+   EXPECT_EQ(state_.cpu.x[0], uint64_t{0xFFFFFFFF80000000ULL});  // sign-extended
+ }
+
++// Inspect the memory operands before the backend's dead-code pass. Even when
++// the address calculation is shared, the two fault PCs must remain distinct.
++TEST_F(Arm64HeavyOptimizerFrontendTest, ReuseMaskedBaseOnlyOnDominatedAccesses) {
++  if (!host_platform::kHasBMI2) GTEST_SKIP();
++  auto check = [](std::initializer_list<uint32_t> code, bool share, bool pair = false) {
++    Arena arena;
++    x86_64::MachineIR ir(&arena);
++    const GuestAddr end = ToGuestAddr(code.begin()) + code.size() * sizeof(uint32_t);
++    HeavyOptimizerFrontend frontend(&ir, ToGuestAddr(code.begin()));
++    SemanticsPlayer player(&frontend);
++    Decoder decoder(&player);
++    while (frontend.GetInsnAddr() < end) {
++      frontend.StartInsn();
++      auto size = decoder.Decode(ToHostAddr<const uint16_t>(frontend.GetInsnAddr()));
++      ASSERT_TRUE(frontend.success());
++      frontend.IncrementInsnAddr(size);
++    }
++    frontend.Finalize(end);
++    MachineReg bases[2];
++    GuestAddr pcs[2] = {};
++    unsigned count = 0;
++    for (auto* bb : ir.bb_list()) {
++      for (auto* insn : bb->insn_list()) {
++        const auto* recovery = insn->recovery_bb();
++        if (!recovery) continue;
++        ASSERT_LT(count, 2u);
++        ASSERT_TRUE(recovery->is_recovery());
++        const auto* exit = recovery->insn_list().back();
++        ASSERT_EQ(exit->opcode(), kMachineOpJump);
++        pcs[count] = static_cast<const Jump*>(exit)->target();
++        bases[count++] = insn->RegAt(insn->opcode() == kMachineOpMovqMemBaseDispReg ? 0 : 1);
++      }
++    }
++    ASSERT_EQ(count, 2u);
++    // SplitBasicBlock can place the first access after the second in the list.
++    if (pcs[0] > pcs[1]) std::swap(pcs[0], pcs[1]);
++    EXPECT_EQ(pcs[0], end - (pair ? 4 : 8));
++    EXPECT_EQ(pcs[1], end - 4);
++    EXPECT_EQ(bases[0] == bases[1], share);
++  };
++  constexpr uint32_t save = OrrRegX(1, 31, 0);  // MOV X1, X0
++  constexpr uint32_t load = LdrXuoff(0, 0, 0);
++  constexpr uint32_t store = StrXuoff(2, 1, 0);
++  check({save, load, store}, true);
++  check({LdrXuoff(3, 1, 1), store}, true);
++  check({LdpX(1, 2, 1, 1)}, true, true);
++  check({StpX(1, 2, 1, 0)}, true, true);
++  check({save & 0x7fffffffu, load, store}, false);  // MOV W1, W0
++  check({save, LdrXuoff(1, 0, 0), store}, false);   // Saved address overwritten.
++  check({load, StrXuoff(2, 0, 0)}, false);          // Load advances the base.
++  check({CbzX(3, 8), save, load, store}, false);    // Jump past the MOV.
++  check({CbzX(3, 12), save, load, store}, false);   // Jump directly to STR.
++}
++
++TEST_F(Arm64HeavyOptimizerFrontendTest, ReverseTaggedLinksKeepsOriginalPointers) {
++  static const uint32_t code[] = {
++      OrrRegX(1, 31, 0),  // MOV X1, X0
++      LdrXuoff(0, 0, 0),
++      StrXuoff(2, 1, 0),
++      OrrRegX(2, 31, 1),  // MOV X2, X1
++      CbnzX(0, -16),
++  };
++  uint64_t links[3];
++  const uint64_t first = ToGuestAddr(&links[0]) | (0xa1ULL << 56);
++  const uint64_t second = ToGuestAddr(&links[1]) | (0xb2ULL << 56);
++  const uint64_t third = ToGuestAddr(&links[2]) | (0xc3ULL << 56);
++  links[0] = second;
++  links[1] = third;
++  links[2] = 0;
++  state_.cpu.x[0] = first;
++  state_.cpu.x[2] = 0;
++  state_.cpu.flags = CPUState::kFlagCarry | CPUState::kFlagNegative;
++  const GuestAddr end = ToGuestAddr(code) + sizeof(code);
++  ASSERT_EQ(RunRegion(&state_, code, end), end);
++  EXPECT_EQ(links[0], 0u);
++  EXPECT_EQ(links[1], first);
++  EXPECT_EQ(links[2], second);
++  EXPECT_EQ(state_.cpu.x[0], 0u);
++  EXPECT_EQ(state_.cpu.x[1], third);
++  EXPECT_EQ(state_.cpu.x[2], third);
++  EXPECT_EQ(state_.cpu.flags, CPUState::kFlagCarry | CPUState::kFlagNegative);
++}
++
+ // A multi-instruction region exercising GenCode's CheckMachineIR: LDR; ADD; then
+ // a bail (RBIT). The load + add translate; the bit-reverse bails.
+ TEST_F(Arm64HeavyOptimizerFrontendTest, LoadAddThenBailRegion) {
+diff --git a/cpu_emulation/lite_translator/arm64_to_x86_64/lite_translate_region_exec_tests.cc b/cpu_emulation/lite_translator/arm64_to_x86_64/lite_translate_region_exec_tests.cc
+--- a/cpu_emulation/lite_translator/arm64_to_x86_64/lite_translate_region_exec_tests.cc
++++ b/cpu_emulation/lite_translator/arm64_to_x86_64/lite_translate_region_exec_tests.cc
+@@ -4534,6 +4534,18 @@
+   EXPECT_EQ(state_.cpu.x[0], 0xFFFFFFFF80000000ULL) << "LDTRSW sign-extends word to Xt";
+ }
+
++TEST_F(Arm64LiteTranslateRegionTest, ScaledWordAndPointerArithmeticPreserveNZCV) {
++  static const uint32_t code[] = {UbfmX(0, 0, 62, 31), AddImmX(1, 1, 16), SubImmX(2, 1, 17)};
++  state_.cpu.flags = CPUState::kFlagOverflow | CPUState::kFlagCarry;
++  state_.cpu.x[0] = 0x12345678ffffffffULL;
++  state_.cpu.x[1] = UINT64_MAX - 7;
++  EXPECT_TRUE(Run(code, ToGuestAddr(code) + sizeof(code)));
++  EXPECT_EQ(state_.cpu.x[0], 0x3fffffffcULL);
++  EXPECT_EQ(state_.cpu.x[1], 8u);
++  EXPECT_EQ(state_.cpu.x[2], UINT64_MAX - 8);
++  EXPECT_EQ(state_.cpu.flags, CPUState::kFlagOverflow | CPUState::kFlagCarry);
++}
++
+ TEST_F(Arm64LiteTranslateRegionTest, AddImmediate) {
+   static const uint32_t code[] = {
+       MovzX(0, 100),      // MOVZ X0, #100
+diff --git a/cpu_emulation/lite_translator/arm64_to_x86_64/lite_translator_integer_ctrl.inc b/cpu_emulation/lite_translator/arm64_to_x86_64/lite_translator_integer_ctrl.inc
+--- a/cpu_emulation/lite_translator/arm64_to_x86_64/lite_translator_integer_ctrl.inc
++++ b/cpu_emulation/lite_translator/arm64_to_x86_64/lite_translator_integer_ctrl.inc
+@@ -31,6 +31,13 @@
+   Register AddSubImm(bool is_sub, bool set_flags, bool is_64bit,
+                      Register src, uint32_t imm) {
+     Register res = AllocTempReg();
++    if (!success_) return res;
++    // Non-flag-setting stack and pointer arithmetic needs only one LEA.
++    if (is_64bit && !set_flags && imm != 0) {
++      const int32_t offset = is_sub ? -static_cast<int32_t>(imm) : static_cast<int32_t>(imm);
++      as_.Leaq(res, {.base = src, .disp = offset});
++      return res;
++    }
+     if (is_64bit) {
+       as_.Movq(res, src);
+       // Always emit the op when setting flags (even imm==0) so EFLAGS are valid.
+@@ -244,6 +251,13 @@
+         // UBFIZ-like: extract low (imms+1) bits of src, shift left by (reg_size - immr).
+         unsigned width = imms + 1;
+         unsigned pos = reg_size - immr;
++        // UBFIZ of a word is common for unsigned array indices. MOVL
++        // provides the mask and the following 64-bit shift keeps bit 32.
++        if (is_64bit && width == 32) {
++          as_.Movl(res, src);
++          as_.Shlq(res, static_cast<int8_t>(pos));
++          return res;
++        }
+         uint64_t mask = (width >= 64) ? ~uint64_t{0} : ((uint64_t{1} << width) - 1);
+         if (is_64bit) {
+           as_.Movq(res, src);
+@@ -486,6 +500,14 @@
+   // ourselves. Returns a temp register holding (base & 0x00FFFFFFFFFFFFFF).
+   Register ApplyTbi(Register base) {
+     Register tbi = AllocTempReg();
++    if (!success_) return tbi;
++    if (host_platform::kHasBMI2) {
++      // The destination doubles as the bit count. No extra temp is
++      // needed, even when all guest pointer registers are mapped.
++      as_.Movl(tbi, 56);
++      as_.Bzhiq(tbi, base, tbi);
++      return tbi;
++    }
+     as_.Movq(tbi, base);
+     as_.Shlq(tbi, static_cast<int8_t>(8));
+     as_.Shrq(tbi, static_cast<int8_t>(8));

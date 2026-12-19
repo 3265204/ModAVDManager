@@ -1,0 +1,723 @@
+diff --git a/cpu_emulation/heavy_optimizer/arm64/frontend.cc b/cpu_emulation/heavy_optimizer/arm64/frontend.cc
+--- a/cpu_emulation/heavy_optimizer/arm64/frontend.cc
++++ b/cpu_emulation/heavy_optimizer/arm64/frontend.cc
+@@ -2848,11 +2848,19 @@
+   switch (access->opcode()) {
+     case kMachineOpMovqRegMemBaseDisp:
+     case kMachineOpMovlRegMemBaseDisp:
++    case kMachineOpMovsxblRegMemBaseDisp:
++    case kMachineOpMovsxbqRegMemBaseDisp:
+     case kMachineOpMovsxlqRegMemBaseDisp:
++    case kMachineOpMovsxwlRegMemBaseDisp:
++    case kMachineOpMovsxwqRegMemBaseDisp:
++    case kMachineOpMovzxblRegMemBaseDisp:
++    case kMachineOpMovzxwlRegMemBaseDisp:
+       operand = 1;
+       break;
+     case kMachineOpMovqMemBaseDispReg:
+     case kMachineOpMovlMemBaseDispReg:
++    case kMachineOpMovwMemBaseDispReg:
++    case kMachineOpMovbMemBaseDispReg:
+       operand = 0;
+       break;
+     default:
+@@ -2860,12 +2868,31 @@
+   }
+   const auto* mask = *--it;
+   const auto* limit = *--it;
+-  if (mask->opcode() != kMachineOpBzhiqRegRegReg || mask->RegAt(0) != access->RegAt(operand) ||
+-      limit->opcode() != kMachineOpMovqRegImm || limit->RegAt(0) != mask->RegAt(2) ||
+-      x86_64::AsMachineInsnX86_64(limit)->imm() != 56) {
++  // ApplyTbi emits BZHI on BMI2 hosts and a 64-bit copy followed by a
++  // pair of destructive shifts on older hosts. Never share a guest vreg
++  // that the shifts themselves may have overwritten.
++  if (mask->opcode() == kMachineOpBzhiqRegRegReg) {
++    if (mask->RegAt(0) != access->RegAt(operand) ||
++        limit->opcode() != kMachineOpMovqRegImm || limit->RegAt(0) != mask->RegAt(2) ||
++        x86_64::AsMachineInsnX86_64(limit)->imm() != 56) {
++      return std::nullopt;
++    }
++    return MaskedAccess{it, mask->RegAt(1), access, operand};
++  }
++  if (mask->opcode() != kMachineOpShrqRegImm || limit->opcode() != kMachineOpShlqRegImm ||
++      it == insns.begin() || mask->RegAt(0) != access->RegAt(operand) ||
++      limit->RegAt(0) != mask->RegAt(0) ||
++      x86_64::AsMachineInsnX86_64(limit)->imm() != 8 ||
++      x86_64::AsMachineInsnX86_64(mask)->imm() != 8) {
+     return std::nullopt;
+   }
+-  return MaskedAccess{it, mask->RegAt(1), access, operand};
++  const auto* copy = *--it;
++  if (copy->opcode() != kMachineOpCopy || copy->RegAt(0) != mask->RegAt(0) ||
++      copy->RegAt(0) == copy->RegAt(1) ||
++      copy->RegKindAt(0).RegClass() != &x86_64::kGeneralReg64) {
++    return std::nullopt;
++  }
++  return MaskedAccess{it, copy->RegAt(1), access, operand};
+ }
+
+ // A pair uses the very same base vreg twice. For separate accesses,
+@@ -2914,7 +2941,6 @@
+ }
+
+ void ReuseMaskedAddresses(x86_64::MachineIR* ir) {
+-  if (!host_platform::kHasBMI2) return;
+   for (auto* bb : ir->bb_list()) {
+     if (bb == ir->bb_list().front() || bb->in_edges().size() != 1) continue;
+     auto second = MatchMaskedAccess(bb);
+diff --git a/cpu_emulation/heavy_optimizer/arm64/frontend_tests.cc b/cpu_emulation/heavy_optimizer/arm64/frontend_tests.cc
+--- a/cpu_emulation/heavy_optimizer/arm64/frontend_tests.cc
++++ b/cpu_emulation/heavy_optimizer/arm64/frontend_tests.cc
+@@ -4018,7 +4018,6 @@
+ // Inspect the memory operands before the backend's dead-code pass. Even when
+ // the address calculation is shared, the two fault PCs must remain distinct.
+ TEST_F(Arm64HeavyOptimizerFrontendTest, ReuseMaskedBaseOnlyOnDominatedAccesses) {
+-  if (!host_platform::kHasBMI2) GTEST_SKIP();
+   auto check = [](std::initializer_list<uint32_t> code, bool share, bool pair = false) {
+     Arena arena;
+     x86_64::MachineIR ir(&arena);
+@@ -4045,7 +4044,11 @@
+         const auto* exit = recovery->insn_list().back();
+         ASSERT_EQ(exit->opcode(), kMachineOpJump);
+         pcs[count] = static_cast<const Jump*>(exit)->target();
+-        bases[count++] = insn->RegAt(insn->opcode() == kMachineOpMovqMemBaseDispReg ? 0 : 1);
++        const auto opcode = insn->opcode();
++        const bool store = opcode == kMachineOpMovqMemBaseDispReg ||
++                           opcode == kMachineOpMovwMemBaseDispReg ||
++                           opcode == kMachineOpMovbMemBaseDispReg;
++        bases[count++] = insn->RegAt(store ? 0 : 1);
+       }
+     }
+     ASSERT_EQ(count, 2u);
+@@ -4060,6 +4063,9 @@
+   constexpr uint32_t store = StrXuoff(2, 1, 0);
+   check({save, load, store}, true);
+   check({LdrXuoff(3, 1, 1), store}, true);
++  check({LdrhWuoff(3, 1, 1), StrbWuoff(2, 1, 0)}, true);
++  check({LdrbWuoff(3, 1, 0), StrhWuoff(2, 1, 1)}, true);
++  check({LdrbWuoff(1, 1, 0), StrhWuoff(2, 1, 1)}, false);
+   check({LdpX(1, 2, 1, 1)}, true, true);
+   check({StpX(1, 2, 1, 0)}, true, true);
+   check({save & 0x7fffffffu, load, store}, false);  // MOV W1, W0
+diff --git a/cpu_emulation/lite_translator/arm64_to_x86_64/allocator.h b/cpu_emulation/lite_translator/arm64_to_x86_64/allocator.h
+--- a/cpu_emulation/lite_translator/arm64_to_x86_64/allocator.h
++++ b/cpu_emulation/lite_translator/arm64_to_x86_64/allocator.h
+@@ -105,9 +105,9 @@
+   // register pressure makes guest-register accesses spill through ThreadState
+   // memory (see GetReg/SetReg) instead of failing the region.
+   //
+-  // Sized by the worst-case temp appetite of the hottest instruction class:
+-  // an SP-based LDP/STP needs exactly 6 GP temps (base + address + a TBI mask
+-  // and a data/result temp per element). Measured on a 14-app prebuilt sweep,
++  // Originally sized for an SP-based LDP/STP with separate TBI masks.
++  // Sharing the mask leaves one of the six GP temps free (base + address +
++  // untagged address + two data/result temps). In a 14-app prebuilt sweep,
+   // 94% of all lite-translation failures were STP/LDP starving for temps at
+   // the pressure wall; with the reserve they always fit. An instruction
+   // needing MORE than the reserve still fails cleanly under pressure and
+diff --git a/cpu_emulation/lite_translator/arm64_to_x86_64/lite_translate_region.cc b/cpu_emulation/lite_translator/arm64_to_x86_64/lite_translate_region.cc
+--- a/cpu_emulation/lite_translator/arm64_to_x86_64/lite_translate_region.cc
++++ b/cpu_emulation/lite_translator/arm64_to_x86_64/lite_translate_region.cc
+@@ -34,7 +34,11 @@
+ namespace {
+
+ void Finalize(LiteTranslator* translator, GuestAddr pc) {
+-  translator->ExitRegion(pc);
++  // An unconditional branch or SVC has already emitted its only exit.
++  // A backward conditional branch ends decoding but still needs its untaken path.
++  if (translator->has_fallthrough()) {
++    translator->ExitRegion(pc);
++  }
+   translator->EmitRecoveryExits();
+   translator->as()->Finalize();
+ }
+diff --git a/cpu_emulation/lite_translator/arm64_to_x86_64/lite_translate_region_exec_tests.cc b/cpu_emulation/lite_translator/arm64_to_x86_64/lite_translate_region_exec_tests.cc
+--- a/cpu_emulation/lite_translator/arm64_to_x86_64/lite_translate_region_exec_tests.cc
++++ b/cpu_emulation/lite_translator/arm64_to_x86_64/lite_translate_region_exec_tests.cc
+@@ -441,6 +441,94 @@
+  protected:
+   ThreadState state_{};
+ };
++
++TEST_F(Arm64LiteTranslateRegionTest, IndirectExitPreservesTargetAndFpStatus) {
++  constexpr uint32_t kRet = 0xd65f03c0, kBrX17 = 0xd61f0220, kBlrX30 = 0xd63f03c0;
++  static uint32_t stop;
++  const GuestAddr target = ToGuestAddr(&stop) | 0xab00'0000'0000'0000ULL;
++  for (auto branch : {kRet, kBrX17, kBlrX30}) {
++    for (bool fp : {false, true}) {
++      // Map the branch input second (RCX) and a modified guest register
++      // third (RSI). Without mapping the branch input is a temporary (RDX).
++      const uint8_t rn = branch == kBrX17 ? 17 : 30;
++      const uint32_t code[] = {MovzX(5, 11), AddImmX(rn, rn, 0), MovzX(6, 13),
++                               fp ? 0x1e211800u : 0xd503201fu,  // fdiv s0, s0, s1 or nop
++                               branch};
++      const GuestAddr start = ToGuestAddr(code);
++      for (bool mapping : {false, true}) {
++        for (bool dispatch : {false, true}) {
++          SCOPED_TRACE(::testing::Message() << branch << " fp=" << fp << " mapping=" << mapping
++                                            << " dispatch=" << dispatch);
++          MachineCode mc;
++          auto [success, end] = TryLiteTranslateRegion(
++              start, &mc, {.end_pc = start + sizeof(code),
++                           .allow_dispatch = dispatch,
++                           .enable_reg_mapping = mapping});
++          ASSERT_TRUE(success);
++          ASSERT_EQ(end, start + sizeof(code));
++          auto host = AsHostCode(GetDefaultCodePoolInstance()->Add(&mc));
++          state_.cpu.insn_addr = start;
++          state_.cpu.x[5] = state_.cpu.x[6] = 0;
++          const GuestAddr plain = ToGuestAddr(&stop);
++          state_.cpu.x[30] = rn == 30 ? target : plain;
++          state_.cpu.x[17] = rn == 17 ? target : plain;
++          state_.cpu.v[0] = 0x3f800000u;  // 1.0f / 0.0f raises DZC.
++          state_.cpu.v[1] = 0;
++          state_.cpu.emulated_fpsr = 1;  // Preserve a sticky IOC.
++          const auto mxcsr = _mm_getcsr();
++          _mm_setcsr(0x1f80);
++          TestingRunGeneratedCode(&state_, host, plain);
++          _mm_setcsr(mxcsr);
++          EXPECT_EQ(state_.cpu.insn_addr, target);
++          EXPECT_EQ(state_.cpu.x[30], branch == kBlrX30 ? end : (rn == 30 ? target : plain));
++          EXPECT_EQ(state_.cpu.x[17], rn == 17 ? target : plain);
++          EXPECT_EQ(state_.cpu.x[5], 11u);
++          EXPECT_EQ(state_.cpu.x[6], 13u);
++          EXPECT_EQ(state_.cpu.emulated_fpsr, fp ? 3u : 1u);
++        }
++      }
++    }
++  }
++}
++
++TEST_F(Arm64LiteTranslateRegionTest, IndirectDispatchChecksSignalsAndReloadsSlot) {
++  static const uint32_t caller[] = {0xd61f0220};  // br x17
++  static uint32_t callee[1];
++  const GuestAddr start = ToGuestAddr(caller);
++  const GuestAddr target = ToGuestAddr(callee);
++  MachineCode mc;
++  auto [success, end] = TryLiteTranslateRegion(start, &mc, {.end_pc = start + sizeof(caller)});
++  ASSERT_TRUE(success);
++  ASSERT_EQ(end, start + sizeof(caller));
++  auto host = AsHostCode(GetDefaultCodePoolInstance()->Add(&mc));
++  auto* cache = TranslationCache::GetInstance();
++  for (uint16_t value : {17, 42}) {
++    callee[0] = MovzX(0, value);
++    MachineCode body;
++    auto [ok, next] = TryLiteTranslateRegion(
++        target, &body, {.end_pc = target + sizeof(callee), .allow_dispatch = false});
++    ASSERT_TRUE(ok);
++    ASSERT_EQ(next, target + sizeof(callee));
++    auto* entry = cache->AddAndLockForTranslation(target, 0);
++    ASSERT_NE(entry, nullptr);
++    cache->SetTranslatedAndUnlock(target, entry, sizeof(callee),
++                                  GuestCodeEntry::Kind::kLiteTranslated,
++                                  {GetDefaultCodePoolInstance()->Add(&body), body.install_size()});
++    state_.cpu.x[0] = 0;
++    state_.cpu.x[17] = target;
++    state_.cpu.insn_addr = start;
++    state_.pending_signals_status.store(kPendingSignalsPresent);
++    berberis_RunGeneratedCode(&state_, host);
++    EXPECT_EQ(state_.cpu.insn_addr, target);
++    EXPECT_EQ(state_.cpu.x[0], 0u);
++    state_.cpu.insn_addr = start;
++    state_.pending_signals_status.store(kPendingSignalsEnabled);
++    berberis_RunGeneratedCode(&state_, host);
++    EXPECT_EQ(state_.cpu.insn_addr, next);
++    EXPECT_EQ(state_.cpu.x[0], value);
++    cache->InvalidateGuestRange(target, next);
++  }
++}
+
+ // Interpreter-vs-EXPECTED for the NEON structured load/store family (LD1-4 /
+ // ST1-4, multi-register interleaved and single-lane + replicate). Skia's glyph
+@@ -6828,6 +6916,82 @@
+   return 0xA8800000 | (imm << 15) | (rt2 << 10) | (rn << 5) | rt1;
+ }
+
++TEST_F(Arm64LiteTranslateRegionTest, VariableShiftPreservesMappedCountAndData) {
++  // Map X0 and X1 first. RCX is the second permanent GPR. Exercise it as
++  // the count, the value, an unrelated live register and both operands.
++  static const uint32_t code[] = {
++      LsrvX(4, 0, 1),
++      LslvX(5, 1, 2),
++      AsrvX(6, 0, 2),
++      RorvX(7, 1, 1),
++      LsrvX(8, 0, 3) & 0x7fff'ffffu,  // W shift with count 0 mod 32.
++      LslvX(9, 1, 1) & 0x7fff'ffffu,
++      RorvX(1, 1, 2),  // Overwrite RCX only after consuming the original value.
++  };
++  for (bool mapping : {false, true}) {
++    MachineCode mc;
++    const GuestAddr start = ToGuestAddr(code);
++    auto [success, end] = TryLiteTranslateRegion(
++        start, &mc, LiteTranslateParams{.end_pc = start + sizeof(code),
++                                       .allow_dispatch = false,
++                                       .enable_reg_mapping = mapping});
++    ASSERT_TRUE(success);
++    ASSERT_EQ(end, start + sizeof(code));
++    auto host = AsHostCode(GetDefaultCodePoolInstance()->Add(&mc));
++    state_.cpu.insn_addr = start;
++    state_.cpu.flags = CPUState::kFlagCarry | CPUState::kFlagOverflow;
++    state_.cpu.x[0] = 0x8000'0000'ffff'1234ULL;
++    state_.cpu.x[1] = 65;
++    state_.cpu.x[2] = 4;
++    state_.cpu.x[3] = 32;
++    TestingRunGeneratedCode(&state_, host, end);
++    EXPECT_EQ(state_.cpu.x[0], 0x8000'0000'ffff'1234ULL);
++    EXPECT_EQ(state_.cpu.x[1], 0x1000'0000'0000'0004ULL);
++    EXPECT_EQ(state_.cpu.x[2], 4u);
++    EXPECT_EQ(state_.cpu.x[4], 0x4000'0000'7fff'891aULL);
++    EXPECT_EQ(state_.cpu.x[5], 1040u);
++    EXPECT_EQ(state_.cpu.x[6], 0xf800'0000'0fff'f123ULL);
++    EXPECT_EQ(state_.cpu.x[7], 0x8000'0000'0000'0020ULL);
++    EXPECT_EQ(state_.cpu.x[8], 0xffff'1234u);
++    EXPECT_EQ(state_.cpu.x[9], 130u);
++    EXPECT_EQ(state_.cpu.flags, CPUState::kFlagCarry | CPUState::kFlagOverflow);
++  }
++}
++
++TEST_F(Arm64LiteTranslateRegionTest, TaggedPairBaseAlsoStoredAndOverwritten) {
++  alignas(16) uint64_t buf[4] = {};
++  const uint64_t base = ToGuestAddr(&buf[2]) | 0xab00'0000'0000'0000ULL;
++  state_.cpu.x[0] = base;
++  state_.cpu.x[1] = 0x1122'3344'5566'7788ULL;
++  static const uint32_t code[] = {
++      StpXSigned(1, 0, 0, -2),  // stp x1, x0, [x0, #-16]
++      LdpX(0, 1, 0, -2),        // ldp x0, x1, [x0, #-16]
++  };
++  ASSERT_TRUE(Run(code, ToGuestAddr(code) + sizeof(code)));
++  EXPECT_EQ(buf[0], 0x1122'3344'5566'7788ULL);
++  EXPECT_EQ(buf[1], base);
++  EXPECT_EQ(state_.cpu.x[0], buf[0]);
++  EXPECT_EQ(state_.cpu.x[1], base);
++}
++
++TEST_F(Arm64LiteTranslateRegionTest, TaggedPairWritebackPreservesTag) {
++  alignas(16) uint64_t buf[4] = {};
++  const uint64_t base = ToGuestAddr(&buf[2]) | 0xcd00'0000'0000'0000ULL;
++  state_.cpu.x[5] = base;
++  state_.cpu.x[3] = 123;
++  state_.cpu.x[4] = 456;
++  static const uint32_t code[] = {
++      StpXPreIndex(3, 4, 5, -2),  // stp x3, x4, [x5, #-16]!
++      LdpXPostIndex(6, 7, 5, 3),  // ldp x6, x7, [x5], #24
++  };
++  ASSERT_TRUE(Run(code, ToGuestAddr(code) + sizeof(code)));
++  EXPECT_EQ(buf[0], 123u);
++  EXPECT_EQ(buf[1], 456u);
++  EXPECT_EQ(state_.cpu.x[6], 123u);
++  EXPECT_EQ(state_.cpu.x[7], 456u);
++  EXPECT_EQ(state_.cpu.x[5], base + 8);
++}
++
+ // LDP X3, X4, [X5, #0x10]!  (pre-index)
+ // Verifies (a) the load reads from base+offset, not base, and (b) the base
+ // register is updated to base+offset.  An earlier decoder revision mis-routed
+@@ -6910,8 +7074,8 @@
+
+ // Function prologue/epilogue pair ops at a SATURATED permanent-mapping pool.
+ // A 14-app prebuilt-APK LITE_FAIL sweep showed 94% of all lite-translation
+-// failures were SP-based STP/LDP: a pair op with an SP base needs 6 GP temps
+-// (base + address + a TBI mask and a data/result temp per element), and the
++// failures were SP-based STP/LDP: a pair op with an SP base needed 6 GP temps
++// (now 5 with a shared TBI mask), and the
+ // old adaptive temp reservation left only 4 at the pressure wall, so every
+ // callee-save prologue/epilogue reached under pressure failed the region and
+ // forced a clamp-and-retranslate split.  With the fixed temp reserve
+diff --git a/cpu_emulation/lite_translator/arm64_to_x86_64/lite_translate_region_loop_tests.cc b/cpu_emulation/lite_translator/arm64_to_x86_64/lite_translate_region_loop_tests.cc
+--- a/cpu_emulation/lite_translator/arm64_to_x86_64/lite_translate_region_loop_tests.cc
++++ b/cpu_emulation/lite_translator/arm64_to_x86_64/lite_translate_region_loop_tests.cc
+@@ -109,6 +109,49 @@
+   ThreadState state_{};
+   struct sigaction old_sa_ = {};
+ };
++
++TEST_F(Arm64LiteLoopTest, UnconditionalBranchNeedsOnlyOneExit) {
++  // Both paths write X1 and exit to PC+4 after the second instruction.
++  // The explicit branch must not also emit a second, unreachable exit.
++  static const uint32_t plain[] = {kAddX1X1Imm1, 0xd503201f};   // nop
++  static const uint32_t branch[] = {kAddX1X1Imm1, 0x14000001};  // b .+4
++  MachineCode fallthrough;
++  MachineCode direct;
++  TranslateInto(plain, &fallthrough, false);
++  TranslateInto(branch, &direct, false);
++  EXPECT_EQ(direct.install_size(), fallthrough.install_size());
++  RunOnce(AsHostCode(GetDefaultCodePoolInstance()->Add(&direct)),
++          ToGuestAddr(branch) + sizeof(branch));
++  EXPECT_EQ(state_.cpu.x[1], 1u);
++}
++
++TEST_F(Arm64LiteLoopTest, ConditionalRegionEndsKeepBothExits) {
++  // Each branch targets the preceding ADD and ends decoding. The untaken
++  // path still needs a writeback and an exit at the sequential PC.
++  for (uint32_t branch : {0x54ffffe0u, 0xb4ffffe0u, 0x3607ffe0u}) {  // b.eq, cbz x0, tbz x0,#0
++    SCOPED_TRACE(branch);
++    const uint32_t code[] = {kAddX1X1Imm1, branch};
++    auto host = Translate(code, /*allow_loops=*/false);
++    for (bool taken : {false, true}) {
++      state_.cpu.flags = taken ? static_cast<uint16_t>(CPUState::kFlagZero) : 0;
++      state_.cpu.x[0] = taken ? 0 : 1;
++      state_.cpu.x[1] = 41;
++      RunOnce(host, ToGuestAddr(code) + (taken ? 0 : sizeof(code)));
++      EXPECT_EQ(state_.cpu.x[1], 42u);
++    }
++  }
++}
++
++TEST_F(Arm64LiteLoopTest, ReturnKeepsEarlierFaultExit) {
++  static const uint32_t code[] = {kAddX1X1Imm1, kLdrX2X0, 0xd65f03c0};  // ret
++  auto host = Translate(code, /*allow_loops=*/false);
++  state_.cpu.x[0] = kFaultingAddr;
++  state_.cpu.x[1] = 41;
++  state_.cpu.x[30] = ToGuestAddr(code) + sizeof(code);
++  RunOnce(host, ToGuestAddr(&code[1]));
++  EXPECT_NE(g_recovery_rip, 0u);
++  EXPECT_EQ(state_.cpu.x[1], 42u);
++}
+
+ TEST_F(Arm64LiteLoopTest, CountedLoopRunsInRegion) {
+   static const uint32_t code[] = {kAddX1X1X2, kSubsX0X0Imm1, kBack2Cond};
+diff --git a/cpu_emulation/lite_translator/arm64_to_x86_64/lite_translate_region_recovery_tests.cc b/cpu_emulation/lite_translator/arm64_to_x86_64/lite_translate_region_recovery_tests.cc
+--- a/cpu_emulation/lite_translator/arm64_to_x86_64/lite_translate_region_recovery_tests.cc
++++ b/cpu_emulation/lite_translator/arm64_to_x86_64/lite_translate_region_recovery_tests.cc
+@@ -7,9 +7,11 @@
+
+ #include <csignal>
+ #include <cstdint>
++#include <cstring>
+ #include <ucontext.h>
+
+ #include "berberis/assembler/machine_code.h"
++#include "berberis/base/mmap.h"
+ #include "berberis/guest_state/guest_addr.h"
+ #include "berberis/guest_state/guest_state.h"
+ #include "berberis/lite_translator/lite_translate_region.h"
+@@ -132,6 +134,50 @@
+   EXPECT_EQ(state_.cpu.x[2], 2u);
+ }
+
++TEST_F(Arm64LiteRecoveryTest, TaggedPairFaultsAtEitherAccessBeforeWriteback) {
++  ScopedMmap pages(2 * kPageSize);
++  auto* guard = static_cast<uint8_t*>(pages.data()) + kPageSize;
++  MprotectOrDie(guard, kPageSize, PROT_NONE);
++  const uint64_t tagged_guard = ToGuestAddr(guard) | 0xab00'0000'0000'0000ULL;
++  static constexpr uint32_t kLdpPost = 0xa8c10c02;  // ldp x2, x3, [x0], #16
++  static constexpr uint32_t kStpPost = 0xa8810c02;  // stp x2, x3, [x0], #16
++  static constexpr uint32_t pairs[][2] = {{kAddX1X1Imm1, kLdpPost}, {kAddX1X1Imm1, kStpPost}};
++  for (const auto& code : pairs) {
++    SCOPED_TRACE(code[1]);
++    HostCode host_code = Translate(code);
++    state_.cpu.x[0] = tagged_guard;
++    state_.cpu.x[1] = 41;
++    state_.cpu.x[2] = 2;
++    state_.cpu.x[3] = 3;
++    RunUntil(host_code, ToGuestAddr(&code[1]));
++    ASSERT_NE(g_recovery_rip, 0u);
++    const uintptr_t first_fault = g_fault_rip;
++    EXPECT_EQ(state_.cpu.x[0], tagged_guard);
++    EXPECT_EQ(state_.cpu.x[1], 42u);
++    EXPECT_EQ(state_.cpu.x[2], 2u);
++    EXPECT_EQ(state_.cpu.x[3], 3u);
++
++    // Only the second access faults. The first store stands, but neither
++    // load destination nor the post-index update may have been committed.
++    uint64_t cell = 99;
++    std::memcpy(guard - sizeof(cell), &cell, sizeof(cell));
++    state_.cpu.x[0] = tagged_guard - sizeof(cell);
++    RunUntil(host_code, ToGuestAddr(&code[1]));
++    ASSERT_NE(g_recovery_rip, 0u);
++    EXPECT_EQ(state_.cpu.x[0], tagged_guard - sizeof(cell));
++    EXPECT_EQ(state_.cpu.x[1], 43u);
++    EXPECT_EQ(state_.cpu.x[2], 2u);
++    EXPECT_EQ(state_.cpu.x[3], 3u);
++    std::memcpy(&cell, guard - sizeof(cell), sizeof(cell));
++    EXPECT_EQ(cell, code[1] == kStpPost ? 2u : 99u);
++
++    // The two fault sites are adjacent: one MOV r64, [base] or its reverse
++    // (REX, opcode, ModRM, optional SIB or disp8), no second TBI sequence.
++    EXPECT_GT(g_fault_rip, first_fault);
++    EXPECT_LE(g_fault_rip - first_fault, 4u);
++  }
++}
++
+ }  // namespace
+
+ }  // namespace berberis
+diff --git a/cpu_emulation/lite_translator/arm64_to_x86_64/lite_translator.cc b/cpu_emulation/lite_translator/arm64_to_x86_64/lite_translator.cc
+--- a/cpu_emulation/lite_translator/arm64_to_x86_64/lite_translator.cc
++++ b/cpu_emulation/lite_translator/arm64_to_x86_64/lite_translator.cc
+@@ -117,7 +117,7 @@
+   // is what made an earlier attempt loop forever.
+   StoreMappedRegs();
+   EmitMxcsrToFpsrMirror();
+-  is_region_end_reached_ = true;
++  end_ = RegionEnd::kUnconditional;
+   EmitSyscall(&as_, GetInsnAddr());
+ }
+
+@@ -265,29 +265,18 @@
+
+ void LiteTranslator::ExitRegionIndirect(Register target) {
+   StoreMappedRegs();
+-  // skip the mirror-spill scaffolding entirely when no
+-  // FP/SIMD work happened in this region (see EmitMxcsrToFpsrMirror comment).
+-  if (!fp_dirty_) {
+-    // Move target to rax directly; no spill needed.
+-    if (target != as_.rax) {
+-      as_.Movq(as_.rax, target);
+-    }
+-  } else {
+-    // Spill target across the mirror because EmitMxcsrToFpsrMirror clobbers
+-    // rax/rcx/rdx, and target may live in rcx or rdx (both in the allocator
+-    // pool). Allocate an extra 16-byte slot below rsp: lower 4 bytes for the
+-    // mirror's stmxcsr scratch (referenced via [rsp+0]), upper 8 bytes for
+-    // the spilled target. Restore rax with target's value, then restore rsp.
+-    as_.Subq(as_.rsp, int32_t{16});
+-    as_.Movq({.base = as_.rsp, .disp = 8}, target);
+-    EmitMxcsrToFpsrMirror();
+-    as_.Movq(as_.rax, {.base = as_.rsp, .disp = 8});
+-    as_.Addq(as_.rsp, int32_t{16});
+-  }
++  // Only the branch target is live after writeback. Keep it in a register
++  // across the mirror, which uses RAX, RCX, RDX and the existing [rsp] slot.
++  if (fp_dirty_ && (target == as_.rax || target == as_.rcx || target == as_.rdx)) {
++    as_.Movq(as_.rsi, target);
++    target = as_.rsi;
++  }
++  EmitMxcsrToFpsrMirror();
++  // Dispatch copies the guest PC to RAX and can reuse target for the lookup.
+   if (params_.allow_dispatch) {
+-    EmitIndirectDispatch(&as_, as_.rax);
+-  } else {
+-    EmitExitGeneratedCode(&as_, as_.rax);
++    EmitIndirectDispatch(&as_, target);
++  } else {
++    EmitExitGeneratedCode(&as_, target);
+   }
+ }
+
+@@ -312,11 +301,11 @@
+   GuestAddr target = GetInsnAddr() + offset;
+   if (offset <= 0) {
+     // Backward branch (or self-loop): end region to prevent infinite loops.
+-    is_region_end_reached_ = true;
++    end_ = RegionEnd::kConditional;
+   }
+   // Taken path: exit to the branch target, or loop to the region start.
+   ExitRegionOrLoop(target);
+-  // Fall-through: continue translating if forward branch (is_region_end_reached_ not set).
++  // Fall through to the next instruction or the final region exit.
+   as_.Bind(cont);
+ }
+
+diff --git a/cpu_emulation/lite_translator/arm64_to_x86_64/lite_translator.h b/cpu_emulation/lite_translator/arm64_to_x86_64/lite_translator.h
+--- a/cpu_emulation/lite_translator/arm64_to_x86_64/lite_translator.h
++++ b/cpu_emulation/lite_translator/arm64_to_x86_64/lite_translator.h
+@@ -58,7 +58,6 @@
+         pc_(pc),
+         start_pc_(pc),
+         params_(params),
+-        is_region_end_reached_(false),
+         // track whether any SIMD/FP register was allocated.
+         // If not, this region can't have dirtied MXCSR exception bits, so the
+         // MXCSR -> FPSR mirror at region exit can be elided. Integer-only hot
+@@ -274,7 +273,8 @@
+
+   [[nodiscard]] Assembler* as() { return &as_; }
+   [[nodiscard]] bool success() const { return success_; }
+-  bool is_region_end_reached() const { return is_region_end_reached_; }
++  bool is_region_end_reached() const { return end_ != RegionEnd::kOpen; }
++  bool has_fallthrough() const { return end_ != RegionEnd::kUnconditional; }
+
+   void FreeTempRegs() {
+     gp_allocator_.FreeTemps();
+@@ -768,7 +768,8 @@
+   RegisterFileMaintainer<Register, kNumGuestRegs> gp_maintainer_;
+   Allocator<SimdRegister> simd_allocator_;
+   const LiteTranslateParams params_;
+-  bool is_region_end_reached_;
++  enum class RegionEnd : uint8_t { kOpen, kConditional, kUnconditional };
++  RegionEnd end_ = RegionEnd::kOpen;
+   // see constructor comment.
+   bool fp_dirty_;
+   // Set while a NonRaisingSimdScope is open.
+diff --git a/cpu_emulation/lite_translator/arm64_to_x86_64/lite_translator_integer_ctrl.inc b/cpu_emulation/lite_translator/arm64_to_x86_64/lite_translator_integer_ctrl.inc
+--- a/cpu_emulation/lite_translator/arm64_to_x86_64/lite_translator_integer_ctrl.inc
++++ b/cpu_emulation/lite_translator/arm64_to_x86_64/lite_translator_integer_ctrl.inc
+@@ -431,14 +431,14 @@
+   }
+
+   void Branch(int32_t offset) {
+-    is_region_end_reached_ = true;
++    end_ = RegionEnd::kUnconditional;
+     ExitRegionOrLoop(GetInsnAddr() + offset);
+   }
+
+   void BranchCond(Decoder::Condition cond, int32_t offset);  // implemented in .cc
+
+   void BranchRegister(Register target) {
+-    is_region_end_reached_ = true;
++    end_ = RegionEnd::kUnconditional;
+     ExitRegionIndirect(target);
+   }
+
+@@ -462,7 +462,7 @@
+     GuestAddr target = GetInsnAddr() + offset;
+     if (offset <= 0) {
+       // Backward branch: end region to prevent infinite loops.
+-      is_region_end_reached_ = true;
++      end_ = RegionEnd::kConditional;
+     }
+     ExitRegionOrLoop(target);
+     as_.Bind(cont);
+@@ -488,7 +488,7 @@
+     GuestAddr target = GetInsnAddr() + offset;
+     if (offset <= 0) {
+       // Backward branch: end region to prevent infinite loops.
+-      is_region_end_reached_ = true;
++      end_ = RegionEnd::kConditional;
+     }
+     ExitRegionOrLoop(target);
+     as_.Bind(cont);
+@@ -516,8 +516,11 @@
+
+   Register Load(Decoder::LoadStoreSize size, bool is_signed, bool is_64bit_target,
+                 Register base, int32_t offset) {
+-    // apply TBI mask before using base as memory operand.
+-    base = ApplyTbi(base);
++    return LoadWithUntaggedBase(size, is_signed, is_64bit_target, ApplyTbi(base), offset);
++  }
++
++  Register LoadWithUntaggedBase(Decoder::LoadStoreSize size, bool is_signed,
++                                bool is_64bit_target, Register base, int32_t offset) {
+     AssemblerBase::Label* recovery_label = as_.MakeLabel();
+     as_.SetRecoveryPoint(recovery_label);
+
+@@ -565,8 +568,11 @@
+   }
+
+   void Store(Decoder::LoadStoreSize size, Register base, int32_t offset, Register data) {
+-    // apply TBI mask before using base as memory operand.
+-    base = ApplyTbi(base);
++    StoreWithUntaggedBase(size, ApplyTbi(base), offset, data);
++  }
++
++  void StoreWithUntaggedBase(Decoder::LoadStoreSize size, Register base, int32_t offset,
++                             Register data) {
+     AssemblerBase::Label* recovery_label = as_.MakeLabel();
+     as_.SetRecoveryPoint(recovery_label);
+
+@@ -592,9 +598,13 @@
+
+   Register AddImm(Register base, int32_t offset) {
+     Register result = AllocTempReg();
+-    as_.Movq(result, base);
+-    if (offset != 0) {
+-      as_.Addq(result, offset);
++    if (!success()) return result;
++    if (offset == 0) {
++      as_.Movq(result, base);
++    } else {
++      // Pre/post-index addressing doesn't set guest flags. Keep the full
++      // tagged sum for writeback before ApplyTbi masks the access address.
++      as_.Leaq(result, {.base = base, .disp = offset});
+     }
+     return result;
+   }
+@@ -613,10 +623,13 @@
+     // Fix: load both halves into temps first, then commit both via SetReg.
+     // LDPSW sign-extends each 32-bit element into its 64-bit target register.
+     bool is_64bit_target = (size == Decoder::LoadStoreSize::k64bit) || is_signed;
+-    Register val1 = Load(size, is_signed, is_64bit_target, base, 0);
++    // Both accesses use the same effective base. Keep the tagged register
++    // intact for writeback and use a separate recovery point for each load.
++    Register addr = ApplyTbi(base);
+     if (!success()) return;
+-    Register val2 = Load(size, is_signed, is_64bit_target, base,
+-                         static_cast<int32_t>(scale));
++    Register val1 = LoadWithUntaggedBase(size, is_signed, is_64bit_target, addr, 0);
++    if (!success()) return;
++    Register val2 = LoadWithUntaggedBase(size, is_signed, is_64bit_target, addr, scale);
+     if (!success()) return;
+     if (rt1 != 31) SetReg(rt1, val1);
+     if (rt2 != 31) SetReg(rt2, val2);
+@@ -625,9 +638,12 @@
+   void StorePair(Decoder::LoadStoreSize size, Register base, int32_t offset,
+                  Register data1, Register data2, uint8_t scale) {
+     UNUSED(offset);  // Already applied by caller in semantics_player.
+-    Store(size, base, 0, data1);
++    // The tagged base can also be either of the values being stored.
++    Register addr = ApplyTbi(base);
+     if (!success()) return;
+-    Store(size, base, static_cast<int32_t>(scale), data2);
++    StoreWithUntaggedBase(size, addr, 0, data1);
++    if (!success()) return;
++    StoreWithUntaggedBase(size, addr, scale, data2);
+   }
+
+   // Apply the correct 32->64 extension to the offset
+@@ -1066,41 +1082,40 @@
+       case Decoder::DataProc2SrcOpcode::kLsrv:
+       case Decoder::DataProc2SrcOpcode::kAsrv:
+       case Decoder::DataProc2SrcOpcode::kRorv: {
+-        // save/restore rcx (now in allocator pool)
+-        // All variable-shift instructions use CL for the shift amount.
+-        as_.Subq(Assembler::rsp, 8);
+-        as_.Movq({.base = Assembler::rsp}, Assembler::rcx);  // save rcx
+-        // If src1 is rcx, copy it to res BEFORE overwriting rcx with shift amount.
+-        if (src1 == Assembler::rcx) {
+-          if (is_64bit) { as_.Movq(res, src1); } else { as_.Movl(res, src1); }
+-          as_.Movq(Assembler::rcx, src2);
+-        } else {
+-          as_.Movq(Assembler::rcx, src2);
+-          if (is_64bit) { as_.Movq(res, src1); } else { as_.Movl(res, src1); }
++        if (!success()) return res;
++        // The shift count goes in CL. RAX is outside the allocator pool,
++        // so it can preserve a mapped RCX without a store/load pair. Copy
++        // the value first in case it is itself mapped to RCX.
++        Register dst = res == as_.rcx ? as_.rax : res;
++        if (is_64bit) {
++          as_.Movq(dst, src1);
++        } else {
++          // Also zero-extend on a zero (mod 32) shift count.
++          as_.Movl(dst, src1);
++        }
++        if (src2 != as_.rcx) {
++          if (res != as_.rcx) as_.Movq(as_.rax, as_.rcx);
++          as_.Movl(as_.rcx, src2);
+         }
+         if (is_64bit) {
+           switch (opcode) {
+-            case Decoder::DataProc2SrcOpcode::kLslv: as_.ShlqByCl(res); break;
+-            case Decoder::DataProc2SrcOpcode::kLsrv: as_.ShrqByCl(res); break;
+-            case Decoder::DataProc2SrcOpcode::kAsrv: as_.SarqByCl(res); break;
+-            case Decoder::DataProc2SrcOpcode::kRorv: as_.RorqByCl(res); break;
++            case Decoder::DataProc2SrcOpcode::kLslv: as_.ShlqByCl(dst); break;
++            case Decoder::DataProc2SrcOpcode::kLsrv: as_.ShrqByCl(dst); break;
++            case Decoder::DataProc2SrcOpcode::kAsrv: as_.SarqByCl(dst); break;
++            case Decoder::DataProc2SrcOpcode::kRorv: as_.RorqByCl(dst); break;
+             default: break;
+           }
+         } else {
+           switch (opcode) {
+-            case Decoder::DataProc2SrcOpcode::kLslv: as_.ShllByCl(res); break;
+-            case Decoder::DataProc2SrcOpcode::kLsrv: as_.ShrlByCl(res); break;
+-            case Decoder::DataProc2SrcOpcode::kAsrv: as_.SarlByCl(res); break;
+-            case Decoder::DataProc2SrcOpcode::kRorv: as_.RorlByCl(res); break;
++            case Decoder::DataProc2SrcOpcode::kLslv: as_.ShllByCl(dst); break;
++            case Decoder::DataProc2SrcOpcode::kLsrv: as_.ShrlByCl(dst); break;
++            case Decoder::DataProc2SrcOpcode::kAsrv: as_.SarlByCl(dst); break;
++            case Decoder::DataProc2SrcOpcode::kRorv: as_.RorlByCl(dst); break;
+             default: break;
+           }
+         }
+-        // restore rcx after shift
+-        if (res == Assembler::rcx) {
+-          as_.Addq(Assembler::rsp, 8);  // discard saved rcx (result is in rcx)
+-        } else {
+-          as_.Movq(Assembler::rcx, {.base = Assembler::rsp});
+-          as_.Addq(Assembler::rsp, 8);  // restore rcx
++        if (src2 != as_.rcx || res == as_.rcx) {
++          as_.Movq(as_.rcx, as_.rax);
+         }
+         break;
+       }

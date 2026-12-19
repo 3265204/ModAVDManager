@@ -1,0 +1,161 @@
+diff --git a/cpu_emulation/heavy_optimizer/arm64/frontend.cc b/cpu_emulation/heavy_optimizer/arm64/frontend.cc
+--- a/cpu_emulation/heavy_optimizer/arm64/frontend.cc
++++ b/cpu_emulation/heavy_optimizer/arm64/frontend.cc
+@@ -7314,6 +7314,12 @@
+           break;
+       }
+     } else {
++      if (!args.q) {
++        // The upper two lanes are inactive. Replicate the low pair before
++        // arithmetic so a signaling NaN or 0/0 there cannot affect FPSR.
++        GenRaw<x86_64::MovlhpsXRegXReg>(xn.machine_reg(), xn.machine_reg());
++        GenRaw<x86_64::MovlhpsXRegXReg>(xm.machine_reg(), xm.machine_reg());
++      }
+       switch (args.opcode) {
+         case Decoder::AdvSimdThreeSameOpcode::kFaddV:
+           GenRaw<x86_64::AddpsXRegXReg>(xn.machine_reg(), xm.machine_reg());
+diff --git a/cpu_emulation/heavy_optimizer/arm64/frontend_tests.cc b/cpu_emulation/heavy_optimizer/arm64/frontend_tests.cc
+--- a/cpu_emulation/heavy_optimizer/arm64/frontend_tests.cc
++++ b/cpu_emulation/heavy_optimizer/arm64/frontend_tests.cc
+@@ -26,6 +26,7 @@
+
+ #include <sys/mman.h>
+ #include <unistd.h>
++#include <xmmintrin.h>
+
+ #include "berberis/assembler/machine_code.h"
+ #include "berberis/backend/x86_64/code_gen.h"
+@@ -7764,6 +7765,24 @@
+ }
+
+ // FDIV v0.2d, v1.2d, v2.2d (U=1, FP64): per-lane double divide.
++TEST_F(Arm64HeavyOptimizerFrontendTest, InactiveFpLanesKeepFpsr) {
++  static const uint32_t code[] = {FdivVec(/*dbl=*/false, /*q=*/false, 0, 1, 2)};
++  SetV128(&state_, 1, 0x3f8000003f800000ULL, 0x7f80000100000000ULL);
++  SetV128(&state_, 2, 0x3f8000003f800000ULL, 0u);
++  const GuestAddr end = ToGuestAddr(code) + sizeof(code);
++  const auto saved = _mm_getcsr();
++  _mm_setcsr(0x1f80);
++  bool ok = false;
++  const auto pc = RunRegion(&state_, code, end, &ok);
++  const auto invalid = _mm_getcsr() & 1;
++  _mm_setcsr(saved);
++  ASSERT_TRUE(ok);
++  EXPECT_EQ(pc, end);
++  EXPECT_EQ(VLo64(&state_, 0), 0x3f8000003f800000ULL);
++  EXPECT_EQ(VUpperHi64(&state_, 0), 0u);
++  EXPECT_EQ(invalid, 0u);
++}
++
+ TEST_F(Arm64HeavyOptimizerFrontendTest, FdivVec2D) {
+   static const uint32_t code[] = {FdivVec(/*dbl=*/true, /*q=*/true, 0, 1, 2)};
+   // v1 = 6.0, -8.0 ; v2 = 2.0, 4.0.
+diff --git a/cpu_emulation/interpreter/arm64/interpreter.h b/cpu_emulation/interpreter/arm64/interpreter.h
+--- a/cpu_emulation/interpreter/arm64/interpreter.h
++++ b/cpu_emulation/interpreter/arm64/interpreter.h
+@@ -8497,14 +8497,14 @@
+           case Decoder::AdvSimdVecXIdxOpcode::kFmla: {
+             float dst;
+             memcpy(&dst, reinterpret_cast<uint8_t*>(&result) + i * 4, 4);
+-            float r = std::fma(src, indexed, dst);  // FUSED (single rounding)
++            float r = FpMulAdd(dst, src, indexed);
+             memcpy(reinterpret_cast<uint8_t*>(&result) + i * 4, &r, 4);
+             break;
+           }
+           case Decoder::AdvSimdVecXIdxOpcode::kFmls: {
+             float dst;
+             memcpy(&dst, reinterpret_cast<uint8_t*>(&result) + i * 4, 4);
+-            float r = std::fma(-src, indexed, dst);  // FUSED
++            float r = FpMulAdd(dst, -src, indexed);
+             memcpy(reinterpret_cast<uint8_t*>(&result) + i * 4, &r, 4);
+             break;
+           }
+diff --git a/cpu_emulation/interpreter/arm64/interpreter_only_families_test.cc b/cpu_emulation/interpreter/arm64/interpreter_only_families_test.cc
+--- a/cpu_emulation/interpreter/arm64/interpreter_only_families_test.cc
++++ b/cpu_emulation/interpreter/arm64/interpreter_only_families_test.cc
+@@ -138,6 +138,27 @@
+       _mm_setcsr(saved);
+       EXPECT_EQ(state_.cpu.x[0], initial | (mask & 1) | ((mask >> 1) & 0x1e));
+     }
++  }
++}
++
++// The interpreter can execute a whole instruction batch, including
++// indexed vectors that have their own JIT lowering. Check its actual
++// decoder path with an inactive signaling NaN above the low two lanes.
++TEST_F(Arm64InterpreterOnlyTest, FmaSingleIndexedVectorFpcr) {
++  for (auto op : {0x0f821020u, 0x0f825020u}) {  // FMLA/FMLS V0.2S, V1.2S, V2.S[0]
++    SetVReg(0, 0x3f800000u, ~uint64_t{0});
++    SetVReg(1, 0x7fc0123400000001ULL, 0x7f8000017f800001ULL);
++    SetVReg(2, 0x3f800000u, 0);
++    const auto saved = _mm_getcsr();
++    state_.cpu.x[0] = (1u << 24) | (1u << 25);
++    Interpret(0xd51b4400);  // MSR FPCR, X0
++    state_.cpu.x[0] = 1u << 27;
++    Interpret(0xd51b4420);  // MSR FPSR, X0
++    Interpret(op);
++    Interpret(0xd53b4420);  // MRS X0, FPSR
++    _mm_setcsr(saved);
++    EXPECT_VREG(0, 0x7fc000003f800000ULL, 0u);
++    EXPECT_EQ(state_.cpu.x[0], (1u << 27) | (1u << 7));
+   }
+ }
+
+diff --git a/cpu_emulation/lite_translator/arm64_to_x86_64/lite_translate_region_exec_tests.cc b/cpu_emulation/lite_translator/arm64_to_x86_64/lite_translate_region_exec_tests.cc
+--- a/cpu_emulation/lite_translator/arm64_to_x86_64/lite_translate_region_exec_tests.cc
++++ b/cpu_emulation/lite_translator/arm64_to_x86_64/lite_translate_region_exec_tests.cc
+@@ -13216,6 +13216,23 @@
+   LoadVec2D(state_.cpu, 0, r);
+   EXPECT_DOUBLE_EQ(r[0], 6.0);
+   EXPECT_DOUBLE_EQ(r[1], -16.0);
++}
++
++TEST_F(Arm64LiteTranslateRegionTest, InactiveFpLanesKeepFpsr) {
++  for (uint32_t op : {FdivVec4S(0, 1, 2) & ~(1u << 30), FaddVec2S(0, 1, 2)}) {
++    const uint32_t code[] = {op};
++    const bool divide = op != FaddVec2S(0, 1, 2);
++    const __uint128_t upper = divide ? 0u : 0x7f800001u;
++    state_.cpu.v[1] = state_.cpu.v[2] = (upper << 64) | 0x3f8000003f800000ULL;
++    state_.cpu.emulated_fpsr = 1u << 27;
++    const auto saved = _mm_getcsr();
++    _mm_setcsr(0x1f80);
++    const bool ok = Run(code, ToGuestAddr(code) + sizeof(code));
++    _mm_setcsr(saved);
++    ASSERT_TRUE(ok);
++    EXPECT_EQ(state_.cpu.v[0], divide ? 0x3f8000003f800000ULL : 0x4000000040000000ULL);
++    EXPECT_EQ(state_.cpu.emulated_fpsr, 1u << 27);
++  }
+ }
+
+ TEST_F(Arm64LiteTranslateRegionTest, FdivVec4S) {
+diff --git a/cpu_emulation/lite_translator/arm64_to_x86_64/lite_translator.h b/cpu_emulation/lite_translator/arm64_to_x86_64/lite_translator.h
+--- a/cpu_emulation/lite_translator/arm64_to_x86_64/lite_translator.h
++++ b/cpu_emulation/lite_translator/arm64_to_x86_64/lite_translator.h
+@@ -438,8 +438,7 @@
+
+   // Zero the upper 64 bits (Q=0 / D-register semantics).
+   void MaskLow64(SimdRegister xmm) {
+-    as_.Pslldq(xmm, int8_t{8});
+-    as_.Psrldq(xmm, int8_t{8});
++    as_.Movq(xmm, xmm);
+   }
+
+   // Shared RDX/RCX spill scaffolding for UDIV/SDIV. Both hand-place the
+diff --git a/cpu_emulation/lite_translator/arm64_to_x86_64/lite_translator_simd_three_same.inc b/cpu_emulation/lite_translator/arm64_to_x86_64/lite_translator_simd_three_same.inc
+--- a/cpu_emulation/lite_translator/arm64_to_x86_64/lite_translator_simd_three_same.inc
++++ b/cpu_emulation/lite_translator/arm64_to_x86_64/lite_translator_simd_three_same.inc
+@@ -1459,7 +1459,13 @@
+           SimdRegister xn = AllocTempSimdReg();
+           SimdRegister xm = AllocTempSimdReg();
+           if (!success()) { return; }
+-          LoadFpBinary(xn, xm, args.rn, args.rm, 16);
++          LoadFpBinary(xn, xm, args.rn, args.rm, args.q ? 16 : 8);
++          // A narrow load clears unused lanes, but DIVPS on those zeroes
++          // would still raise invalid. Duplicate only the active operands.
++          if (!args.q && args.opcode == Decoder::AdvSimdThreeSameOpcode::kFdivV) {
++            as_.Punpcklqdq(xn, xn);
++            as_.Punpcklqdq(xm, xm);
++          }
+           if (is_double) {
+             switch (args.opcode) {
+               case Decoder::AdvSimdThreeSameOpcode::kFaddV: as_.Addpd(xn, xm); break;

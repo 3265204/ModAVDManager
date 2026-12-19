@@ -1,0 +1,512 @@
+diff --git a/cpu_emulation/lite_translator/arm64_to_x86_64/lite_translate_region_exec_tests.cc b/cpu_emulation/lite_translator/arm64_to_x86_64/lite_translate_region_exec_tests.cc
+--- a/cpu_emulation/lite_translator/arm64_to_x86_64/lite_translate_region_exec_tests.cc
++++ b/cpu_emulation/lite_translator/arm64_to_x86_64/lite_translate_region_exec_tests.cc
+@@ -31157,6 +31157,141 @@
+ }
+ constexpr uint32_t FdivD(uint8_t rd, uint8_t rn, uint8_t rm) {
+   return FpBinaryScalar(0x1E601800, rd, rn, rm);
++}
++
++TEST_F(Arm64LiteTranslateRegionTest, AdjacentFpAcrossFastAndSlowFma) {
++  if (host_platform::kHasFMA) GTEST_SKIP() << "Covers software FMA";
++  const auto saved = _mm_getcsr();
++  for (bool flush : {false, true}) {
++    state_.cpu.cached_fpcr = flush ? 1u << 24 : 0;
++    StoreFp32(state_.cpu, 1, 2.f);
++    StoreFp32(state_.cpu, 2, 3.f);
++    StoreFp32(state_.cpu, 3, 5.f);
++    static const uint32_t code[] = {
++        FmulS(0, 1, 2),
++        0x1f020020u,  // fmadd s0, s1, s2, s0
++        0x1f000c24u,  // fmadd s4, s1, s0, s3
++        FsubS(5, 3, 4),
++    };
++    _mm_setcsr(flush ? 0x9fc0u : 0x1f80u);
++    const bool ok = Run(code, ToGuestAddr(code) + sizeof(code));
++    _mm_setcsr(saved);
++    ASSERT_TRUE(ok);
++    EXPECT_EQ(state_.cpu.v[0], static_cast<__uint128_t>(std::bit_cast<uint32_t>(12.f)));
++    EXPECT_EQ(state_.cpu.v[4], static_cast<__uint128_t>(std::bit_cast<uint32_t>(29.f)));
++    EXPECT_EQ(state_.cpu.v[5], static_cast<__uint128_t>(std::bit_cast<uint32_t>(-24.f)));
++  }
++}
++
++TEST_F(Arm64LiteTranslateRegionTest, AdjacentFpReusesEitherOperandAndClearsUpperLanes) {
++  StoreVec4S(state_.cpu, 1, 2.f, 4.f, 8.f, 16.f);
++  StoreVec4S(state_.cpu, 2, 3.f, 5.f, 7.f, 9.f);
++  static const uint32_t code[] = {
++      FaddVec4S(0, 1, 2), FmulVec4S(3, 2, 0),
++      FsubS(3, 3, 1),  // The packed producer has nonzero upper lanes.
++      FsubS(4, 2, 3), FmulS(5, 4, 4), FaddVec4S(6, 5, 1),
++  };
++  ASSERT_TRUE(Run(code, ToGuestAddr(code) + sizeof(code)));
++  EXPECT_EQ(state_.cpu.v[3], static_cast<__uint128_t>(std::bit_cast<uint32_t>(13.f)));
++  EXPECT_EQ(state_.cpu.v[4], static_cast<__uint128_t>(std::bit_cast<uint32_t>(-10.f)));
++  EXPECT_EQ(state_.cpu.v[5], static_cast<__uint128_t>(std::bit_cast<uint32_t>(100.f)));
++  StoreVec4S(state_.cpu, 7, 102.f, 4.f, 8.f, 16.f);
++  EXPECT_EQ(state_.cpu.v[6], state_.cpu.v[7]);
++}
++
++TEST_F(Arm64LiteTranslateRegionTest, AdjacentFpObservesNanCorrection) {
++  const auto saved = _mm_getcsr();
++  _mm_setcsr(0x1f80u);
++  state_.cpu.v[1] = 0;
++  static const uint32_t code[] = {FdivS(2, 1, 1), FaddS(3, 2, 1)};
++  const bool ok = Run(code, ToGuestAddr(code) + sizeof(code));
++  _mm_setcsr(saved);
++  ASSERT_TRUE(ok);
++  EXPECT_EQ(state_.cpu.v[2], static_cast<__uint128_t>(0x7fc00000u));
++  EXPECT_EQ(state_.cpu.v[3], state_.cpu.v[2]);
++  EXPECT_NE(state_.cpu.emulated_fpsr & 1u, 0u);
++}
++
++TEST_F(Arm64LiteTranslateRegionTest, AdjacentScalarNaNFixKeepsPayloadAndFlags) {
++  // Forward the divisor first. This puts the quotient in the second
++  // temporary, which the following FSQRT must not use as its own scratch.
++  static const uint32_t code[] = {FaddD(2, 2, 3), FdivD(1, 1, 2), FsqrtD(1, 1), FmulD(4, 1, 2)};
++  struct Case {
++    uint64_t input, output;
++    bool invalid;
++  };
++  constexpr Case cases[] = {
++      {0xbff0000000000000ULL, 0x7ff8000000000000ULL, true},   // -1
++      {0xfff8000000000123ULL, 0xfff8000000000123ULL, false},  // negative qNaN
++      {0x7ff0000000000123ULL, 0x7ff8000000000123ULL, true},   // sNaN
++      {0x8000000000000000ULL, 0x8000000000000000ULL, false},  // -0
++      {0x7ff0000000000000ULL, 0x7ff0000000000000ULL, false},  // +inf
++  };
++  const auto saved = _mm_getcsr();
++  for (const auto& c : cases) {
++    state_.cpu.v[1] = (~__uint128_t{0} << 64) | c.input;
++    StoreFp64(state_.cpu, 2, 1.0);
++    state_.cpu.v[3] = 0;
++    state_.cpu.v[4] = ~__uint128_t{0};
++    state_.cpu.flags = CPUState::kFlagCarry;
++    state_.cpu.emulated_fpsr = 1u << 27;
++    _mm_setcsr(0x1f80u);
++    const bool ok = Run(code, ToGuestAddr(code) + sizeof(code));
++    _mm_setcsr(saved);
++    ASSERT_TRUE(ok);
++    EXPECT_EQ(state_.cpu.v[1], static_cast<__uint128_t>(c.output));
++    EXPECT_EQ(state_.cpu.v[4], state_.cpu.v[1]);
++    EXPECT_EQ(state_.cpu.flags, CPUState::kFlagCarry);
++    EXPECT_EQ(state_.cpu.emulated_fpsr & ((1u << 27) | 1u), (1u << 27) | c.invalid);
++  }
++}
++
++TEST_F(Arm64LiteTranslateRegionTest, AdjacentSqrtConsumesBothFmaPaths) {
++  static const uint32_t code[] = {0x1f020020u,  // FMADD S0, S1, S2, S0
++                                  FsqrtS(0, 0),
++                                  FdivS(0, 2, 0),
++                                  FmulS(4, 0, 1)};
++  const auto saved = _mm_getcsr();
++  for (bool flush : {false, true}) {
++    state_.cpu.cached_fpcr = flush ? 1u << 24 : 0;
++    StoreVec4S(state_.cpu, 0, 3.f, 4.f, 5.f, 6.f);
++    StoreFp32(state_.cpu, 1, 2.f);
++    StoreFp32(state_.cpu, 2, 3.f);
++    _mm_setcsr(flush ? 0x9fc0u : 0x1f80u);
++    const bool ok = Run(code, ToGuestAddr(code) + sizeof(code));
++    _mm_setcsr(saved);
++    ASSERT_TRUE(ok);
++    EXPECT_EQ(state_.cpu.v[0], static_cast<__uint128_t>(std::bit_cast<uint32_t>(1.f)));
++    EXPECT_EQ(state_.cpu.v[4], static_cast<__uint128_t>(std::bit_cast<uint32_t>(2.f)));
++  }
++}
++
++TEST_F(Arm64LiteTranslateRegionTest, AdjacentScalarNaNGuardElidesReload) {
++  auto size = [](uint8_t rm) {
++    const uint32_t code[] = {FsqrtS(2, 1), FdivS(3, 1, rm), FmulS(4, 1, 3)};
++    const auto start = ToGuestAddr(code);
++    MachineCode mc;
++    auto [ok, end] = TryLiteTranslateRegion(
++        start, &mc, {.end_pc = start + sizeof(code), .allow_dispatch = false});
++    EXPECT_TRUE(ok);
++    EXPECT_EQ(end, start + sizeof(code));
++    return mc.code_offset();
++  };
++  EXPECT_LT(size(2), size(5));
++}
++
++TEST_F(Arm64LiteTranslateRegionTest, AdjacentFpLoadElidesReload) {
++  auto size = [](uint8_t rm) {
++    const uint32_t code[] = {LdrSUoff(2, 0, 0), FsubS(3, 1, rm)};
++    const GuestAddr start = ToGuestAddr(code);
++    MachineCode mc;
++    auto [ok, end] = TryLiteTranslateRegion(
++        start, &mc, {.end_pc = start + sizeof(code), .allow_dispatch = false});
++    EXPECT_TRUE(ok);
++    EXPECT_EQ(end, start + sizeof(code));
++    return mc.code_offset();
++  };
++  EXPECT_LT(size(2), size(4));
+ }
+
+ // FADD S — NaN operand poisons the result (quiet NaN propagates).
+diff --git a/cpu_emulation/lite_translator/arm64_to_x86_64/lite_translator.cc b/cpu_emulation/lite_translator/arm64_to_x86_64/lite_translator.cc
+--- a/cpu_emulation/lite_translator/arm64_to_x86_64/lite_translator.cc
++++ b/cpu_emulation/lite_translator/arm64_to_x86_64/lite_translator.cc
+@@ -209,20 +209,30 @@
+   auto* narrow = as_.MakeLabel();
+   fma_slow_paths_.push_back({slow, resume, args});
+
++  // Consume at most one forwarded low lane, before changing any XMM.
++  // Aliased operands still have their original values in ThreadState.
++  SimdRegister forwarded = no_simd_register;
++  if (CanForwardFp(rn, 16)) forwarded = n;
++  else if (rm_lane == 0 && CanForwardFp(rm, 16)) forwarded = m;
++  else if (CanForwardFp(ra, 16)) forwarded = a;
++
+   // DAZ discards inputs silently. Let the helper set IDC, handle
+   // underflow before rounding and preserve sticky flags under FPCR.FZ.
+   as_.Movl(as_.rax, {.base = as_.rbp, .disp = offsetof(ThreadState, cpu.cached_fpcr)});
+   as_.Testl(as_.rax, int32_t{1 << 24});
+   as_.Jcc(Condition::kNotZero, *slow);
+
+-  as_.Cvtss2sd(n, {.base = as_.rbp, .disp = VRegOffset(rn)});
++  if (forwarded != no_simd_register) as_.Cvtss2sd(forwarded, ForwardedFp());
++  if (forwarded != n) as_.Cvtss2sd(n, {.base = as_.rbp, .disp = VRegOffset(rn)});
+   if (rn == rm && rm_lane == 0) {
+     as_.Mulsd(n, n);
+   } else {
+-    as_.Cvtss2sd(m, {.base = as_.rbp, .disp = VRegOffset(rm) + static_cast<int32_t>(rm_lane * 4)});
++    if (forwarded != m) {
++      as_.Cvtss2sd(m, {.base = as_.rbp, .disp = VRegOffset(rm) + static_cast<int32_t>(rm_lane * 4)});
++    }
+     as_.Mulsd(n, m);
+   }
+-  as_.Cvtss2sd(a, {.base = as_.rbp, .disp = VRegOffset(ra)});
++  if (forwarded != a) as_.Cvtss2sd(a, {.base = as_.rbp, .disp = VRegOffset(ra)});
+   if (subtract) as_.Subsd(a, n);
+   else as_.Addsd(a, n);
+
+@@ -244,13 +254,12 @@
+   as_.Bind(narrow);
+   as_.Pxor(m, m);
+   as_.Cvtsd2ss(m, a);
+-  StoreVReg(rd, m);
++  StoreFpResult(rd, m, 4, fma_slow_paths_.size());
+   as_.Bind(resume);
+ }
+
+-// The helper reads V registers directly. Lite does not keep any live XMM
+-// values between guest instructions. Only the mapped caller-saved GPRs need
+-// spilling, including mappings preloaded for a back edge.
++// All V registers are committed before the helper. Only mapped caller-saved
++// GPRs need spilling, including mappings preloaded for a back edge.
+ void LiteTranslator::CallFmaSingle(uint32_t args) {
+   std::bitset<kNumGuestRegs> saved;
+   for (unsigned i = 0; i < kNumGuestRegs; ++i) {
+@@ -351,6 +360,7 @@
+     // Mappings grow monotonically. Preserving the final set here covers
+     // every register that was live at the original instruction.
+     CallFmaSingle(path.args);
++    if (path.reload != no_simd_register) LoadVReg(path.reload, path.args & 31);
+     as_.Jmp(*path.resume);
+   }
+   fma_slow_paths_.clear();
+@@ -388,6 +398,33 @@
+ }
+
+ void LiteTranslator::FpNaNGuardResult(uint8_t rd, bool is_double) {
++  if (!success()) return;
++  // Only a freshly committed scalar has zeroes outside the inspected
++  // lane. UCOMIS is a quiet NaN test like CMPUNORD, without destroying
++  // the value or reloading a just-stored guest register.
++  if (last_fp_.guest == rd && last_fp_.next_pc == pc_ + 4 && last_fp_.end_offset == as_.pc() &&
++      last_fp_.bytes == (is_double ? 8u : 4u) && !last_fp_.fma_path) {
++    const auto value = last_fp_.xmm;
++    auto scratch = no_simd_register;
++    if (is_double) {
++      // FSQRT can inherit a different temporary from the previous producer.
++      scratch = AllocTempSimdReg();
++      if (scratch == value) scratch = AllocTempSimdReg();
++      if (!success()) return;
++      as_.Ucomisd(value, value);
++    } else {
++      as_.Ucomiss(value, value);
++    }
++    auto* fix = as_.MakeLabel();
++    auto* resume = as_.MakeLabel();
++    as_.Jcc(Condition::kParityEven, *fix);
++    as_.Bind(resume);
++    // The stub leaves its corrected result in t1 and in Vd. Both paths
++    // therefore agree on the register forwarded to the next instruction.
++    nan_sign_fixes_.push_back({fix, resume, value, scratch, rd, is_double});
++    last_fp_.end_offset = as_.pc();
++    return;
++  }
+   SimdRegister x = AllocTempSimdReg();
+   SimdRegister t2 = AllocTempSimdReg();  // for the stub only
+   Register mask = AllocTempReg();
+diff --git a/cpu_emulation/lite_translator/arm64_to_x86_64/lite_translator.h b/cpu_emulation/lite_translator/arm64_to_x86_64/lite_translator.h
+--- a/cpu_emulation/lite_translator/arm64_to_x86_64/lite_translator.h
++++ b/cpu_emulation/lite_translator/arm64_to_x86_64/lite_translator.h
+@@ -18,9 +18,11 @@
+ #define BERBERIS_LITE_TRANSLATOR_ARM64_TO_X86_64_H_
+
+ #include <bitset>
++#include <cstddef>
+ #include <cstdint>
+ #include <tuple>
+ #include <unordered_map>
++#include <utility>
+ #include <vector>
+
+ #include "berberis/assembler/common.h"
+@@ -392,6 +394,48 @@
+   void StoreVReg(unsigned v, SimdRegister xmm) {
+     as_.Movdqu({.base = Assembler::rbp, .disp = VRegOffset(v)}, xmm);
+   }
++  // Forward one committed result to an immediately following instruction.
++  // Lite only enters at the region start (including its sole loop header).
++  // Both guest and emitted PCs must be consecutive: even an intervening
++  // NaN guard can overwrite an XMM or correct the stored result out of line.
++  // A scalar may only reuse a value with the required upper bytes zero.
++  void StoreFpResult(unsigned v, SimdRegister xmm, unsigned bytes, size_t fma_path = 0) {
++    StoreVReg(v, xmm);
++    last_fp_ = {pc_ + 4, as_.pc(), v, bytes, xmm, fma_path};
++  }
++  bool CanForwardFp(unsigned v, unsigned bytes) const {
++    return last_fp_.guest == v && last_fp_.bytes <= bytes &&
++           last_fp_.next_pc == pc_ && last_fp_.end_offset == as_.pc();
++  }
++
++  SimdRegister ForwardedFp() {
++    // The slow helper writes Vd in memory and clobbers caller-saved XMMs.
++    // Reload just this result on that path, only if there is a consumer.
++    if (last_fp_.fma_path) fma_slow_paths_[last_fp_.fma_path - 1].reload = last_fp_.xmm;
++    return last_fp_.xmm;
++  }
++
++  // Use the actual temporary assigned to the preceding result. Swap the
++  // host destinations, never the guest operands (in particular for FSUB).
++  void LoadFpBinary(SimdRegister& n, SimdRegister& m, unsigned rn, unsigned rm, unsigned bytes) {
++    SimdRegister reused = no_simd_register;
++    if (CanForwardFp(rn, bytes)) {
++      reused = ForwardedFp();
++      if (reused == m) std::swap(n, m);
++    } else if (CanForwardFp(rm, bytes)) {
++      reused = ForwardedFp();
++      if (reused == n) std::swap(n, m);
++    }
++    auto load = [&](SimdRegister dst, unsigned v) {
++      if (dst == reused) return;
++      if (bytes == 4) as_.Movss(dst, {.base = as_.rbp, .disp = VRegOffset(v)});
++      else if (bytes == 8) as_.Movsd(dst, {.base = as_.rbp, .disp = VRegOffset(v)});
++      else LoadVReg(dst, v);
++    };
++    load(n, rn);
++    load(m, rm);
++  }
++
+   // Zero the upper 64 bits (Q=0 / D-register semantics).
+   void MaskLow64(SimdRegister xmm) {
+     as_.Pslldq(xmm, int8_t{8});
+@@ -770,6 +814,15 @@
+   Allocator<Register> gp_allocator_;
+   RegisterFileMaintainer<Register, kNumGuestRegs> gp_maintainer_;
+   Allocator<SimdRegister> simd_allocator_;
++  struct LastFpResult {
++    GuestAddr next_pc;
++    uint32_t end_offset;
++    unsigned guest;
++    unsigned bytes;
++    SimdRegister xmm;
++    size_t fma_path;  // One-based index, stable across vector reallocations.
++  };
++  LastFpResult last_fp_{0, 0, 32, 0, no_simd_register, 0};
+   const LiteTranslateParams params_;
+   enum class RegionEnd : uint8_t { kOpen, kConditional, kUnconditional };
+   RegionEnd end_ = RegionEnd::kOpen;
+@@ -799,6 +852,7 @@
+     AssemblerBase::Label* entry;
+     AssemblerBase::Label* resume;
+     uint32_t args;
++    SimdRegister reload = no_simd_register;
+   };
+   std::vector<FmaSlowPath> fma_slow_paths_;
+
+diff --git a/cpu_emulation/lite_translator/arm64_to_x86_64/lite_translator_fp_dataproc.inc b/cpu_emulation/lite_translator/arm64_to_x86_64/lite_translator_fp_dataproc.inc
+--- a/cpu_emulation/lite_translator/arm64_to_x86_64/lite_translator_fp_dataproc.inc
++++ b/cpu_emulation/lite_translator/arm64_to_x86_64/lite_translator_fp_dataproc.inc
+@@ -450,36 +450,30 @@
+
+     SimdRegister xmm_val = AllocTempSimdReg();
+     if (!success()) { return; }
+-    SimdRegister xmm_zero = AllocTempSimdReg();
+-    if (!success()) { return; }
+-
+-    // Load src first (in case dst == src).
+-    if (is_double) {
++    const unsigned bytes = is_double ? 8 : 4;
++    if (CanForwardFp(args.rn, bytes)) {
++      xmm_val = ForwardedFp();
++    } else if (is_double) {
+       as_.Movsd(xmm_val, {.base = Assembler::rbp, .disp = src_offset});
+     } else {
+       as_.Movss(xmm_val, {.base = Assembler::rbp, .disp = src_offset});
+     }
+-    // Zero the full 128-bit dst register.
+-    as_.Pxor(xmm_zero, xmm_zero);
+-    as_.Movdqu({.base = Assembler::rbp, .disp = dst_offset}, xmm_zero);
+-    // Operate in place on lane 0 of xmm_val (upper lanes were zeroed by
+-    // MOVSS/MOVSD from memory; SQRTSS/SQRTSD and ROUNDSS/ROUNDSD preserve
+-    // the upper lanes of the dest).
++    // A forwarded scalar and a memory MOVSS/MOVSD both clear the upper
++    // bytes. SQRT and ROUND preserve them; commit once after the operation.
+     if (is_double) {
+       if (is_sqrt) {
+         as_.Sqrtsd(xmm_val, xmm_val);
+       } else {
+         as_.Roundsd(xmm_val, xmm_val, round_imm);
+       }
+-      as_.Movsd({.base = Assembler::rbp, .disp = dst_offset}, xmm_val);
+     } else {
+       if (is_sqrt) {
+         as_.Sqrtss(xmm_val, xmm_val);
+       } else {
+         as_.Roundss(xmm_val, xmm_val, round_imm);
+       }
+-      as_.Movss({.base = Assembler::rbp, .disp = dst_offset}, xmm_val);
+-    }
++    }
++    StoreFpResult(args.rd, xmm_val, bytes);
+   }
+
+   // ARM FMAX/FMIN/FMAXNM/FMINNM on every FP32 (or FP64) lane of `xn` and `xm`,
+@@ -588,10 +582,7 @@
+     if (!success()) { return; }
+
+     // Load operands.
+-    if (is_double) {
+-      as_.Movsd(xmm_n, {.base = Assembler::rbp, .disp = src_n_off});
+-      as_.Movsd(xmm_m, {.base = Assembler::rbp, .disp = src_m_off});
+-    } else if (is_half) {
++    if (is_half) {
+       as_.Pxor(xmm_n, xmm_n);
+       as_.Pinsrw(xmm_n, {.base = Assembler::rbp, .disp = src_n_off}, int8_t{0});
+       as_.Vcvtph2ps(xmm_n, xmm_n);
+@@ -599,8 +590,7 @@
+       as_.Pinsrw(xmm_m, {.base = Assembler::rbp, .disp = src_m_off}, int8_t{0});
+       as_.Vcvtph2ps(xmm_m, xmm_m);
+     } else {
+-      as_.Movss(xmm_n, {.base = Assembler::rbp, .disp = src_n_off});
+-      as_.Movss(xmm_m, {.base = Assembler::rbp, .disp = src_m_off});
++      LoadFpBinary(xmm_n, xmm_m, args.rn, args.rm, is_double ? 8 : 4);
+     }
+
+     // Perform operation: result in xmm_n. FP16 reuses the SS form because the
+@@ -624,10 +614,8 @@
+         break;
+       // scalar FMAX / FMIN / FMAXNM / FMINNM run the packed sequence of
+       // EmitArmFpMinMax (the SS/SD scalar MAX/MIN mnemonics are not exposed
+-      // in the Berberis x86 assembler). For S/D only lane 0 matters
+-      // (Movss/Movsd writes lane 0 only); for H the upper lanes are
+-      // pre-zeroed by Pxor+Pinsrw, so lanes 1..3 stay +0 and the F16C narrow
+-      // produces zero in FP16 lanes 1..3, matching the AArch64 Hd zero-extend.
++      // in the Berberis x86 assembler). Both inputs have +0 in every
++      // unused lane, so min/max preserves +0 there, including for H.
+       case 0b0100:  // FMAX
+       case 0b0101:  // FMIN
+       case 0b0110:  // FMAXNM
+@@ -674,21 +662,9 @@
+       return;
+     }
+
+-    // Zero dest register, then store result.
+-    SimdRegister zero = AllocTempSimdReg();
+-    if (zero == no_simd_register) {
+-      // Can reuse xmm_m since we're done with it.
+-      as_.Pxor(xmm_m, xmm_m);
+-      as_.Movdqu({.base = Assembler::rbp, .disp = dst_off}, xmm_m);
+-    } else {
+-      as_.Pxor(zero, zero);
+-      as_.Movdqu({.base = Assembler::rbp, .disp = dst_off}, zero);
+-    }
+-    if (is_double) {
+-      as_.Movsd({.base = Assembler::rbp, .disp = dst_off}, xmm_n);
+-    } else {
+-      as_.Movss({.base = Assembler::rbp, .disp = dst_off}, xmm_n);
+-    }
++    // Memory MOVSS/MOVSD clear unused bytes. The scalar operations
++    // preserve them, and FNMUL flips only the low lane's sign.
++    StoreFpResult(args.rd, xmm_n, is_double ? 8 : 4);
+   }
+
+   void FpCompare(const Decoder::FpCompareArgs& args) {
+diff --git a/cpu_emulation/lite_translator/arm64_to_x86_64/lite_translator_simd_fp_misc.inc b/cpu_emulation/lite_translator/arm64_to_x86_64/lite_translator_simd_fp_misc.inc
+--- a/cpu_emulation/lite_translator/arm64_to_x86_64/lite_translator_simd_fp_misc.inc
++++ b/cpu_emulation/lite_translator/arm64_to_x86_64/lite_translator_simd_fp_misc.inc
+@@ -1291,8 +1291,7 @@
+       } else {
+         // Load from memory, store to ThreadState SIMD register.
+         as_.Movdqu(xmm, {.base = base, .disp = offset});
+-        int32_t vreg_offset = VRegOffset(args.rt);
+-        as_.Movdqu({.base = Assembler::rbp, .disp = vreg_offset}, xmm);
++        StoreFpResult(args.rt, xmm, 16);
+       }
+       return;
+     }
+@@ -1307,31 +1306,25 @@
+         as_.Movq(xmm, {.base = Assembler::rbp, .disp = vreg_offset});
+         as_.Movq({.base = base, .disp = offset}, xmm);
+       } else {
+-        as_.Pxor(xmm, xmm);  // Zero upper 64 bits.
+         as_.Movq(xmm, {.base = base, .disp = offset});
+-        int32_t vreg_offset = VRegOffset(args.rt);
+-        as_.Movdqu({.base = Assembler::rbp, .disp = vreg_offset}, xmm);
++        StoreFpResult(args.rt, xmm, 8);
+       }
+       return;
+     }
+     // 32-bit (S-register) load/store.
+     if (args.size == Decoder::SimdLoadStoreSize::k32bit) {
+-      Register tmp = AllocTempReg();
+-      if (tmp == no_register) { Undefined(); return; }
+-
+-      int32_t offset = args.offset;
+-      int32_t vreg_offset = VRegOffset(args.rt);
++      const int32_t offset = static_cast<int32_t>(args.offset);
+       if (args.is_store) {
+-        as_.Movl(tmp, {.base = Assembler::rbp, .disp = vreg_offset});
++        Register tmp = AllocTempReg();
++        if (tmp == no_register) { Undefined(); return; }
++        as_.Movl(tmp, {.base = Assembler::rbp, .disp = VRegOffset(args.rt)});
+         as_.Movl({.base = base, .disp = offset}, tmp);
+       } else {
+-        // Zero the full 128-bit register, then load 32 bits.
++        // Load before committing Vt. A fault must leave its old value intact.
+         SimdRegister xmm = AllocTempSimdReg();
+         if (!success()) { return; }
+-        as_.Pxor(xmm, xmm);
+-        as_.Movdqu({.base = Assembler::rbp, .disp = vreg_offset}, xmm);
+-        as_.Movl(tmp, {.base = base, .disp = offset});
+-        as_.Movl({.base = Assembler::rbp, .disp = vreg_offset}, tmp);
++        as_.Movss(xmm, {.base = base, .disp = offset});
++        StoreFpResult(args.rt, xmm, 4);
+       }
+       return;
+     }
+diff --git a/cpu_emulation/lite_translator/arm64_to_x86_64/lite_translator_simd_three_same.inc b/cpu_emulation/lite_translator/arm64_to_x86_64/lite_translator_simd_three_same.inc
+--- a/cpu_emulation/lite_translator/arm64_to_x86_64/lite_translator_simd_three_same.inc
++++ b/cpu_emulation/lite_translator/arm64_to_x86_64/lite_translator_simd_three_same.inc
+@@ -1459,8 +1459,7 @@
+           SimdRegister xn = AllocTempSimdReg();
+           SimdRegister xm = AllocTempSimdReg();
+           if (!success()) { return; }
+-          LoadVReg(xn, args.rn);
+-          LoadVReg(xm, args.rm);
++          LoadFpBinary(xn, xm, args.rn, args.rm, 16);
+           if (is_double) {
+             switch (args.opcode) {
+               case Decoder::AdvSimdThreeSameOpcode::kFaddV: as_.Addpd(xn, xm); break;
+@@ -1480,7 +1479,7 @@
+           }
+           // .2S (q=0, FP32 only) zeroes the upper 64 bits of the destination.
+           if (!args.q) MaskLow64(xn);
+-          StoreVReg(args.rd, xn);
++          StoreFpResult(args.rd, xn, args.q ? 16 : 8);
+           return;
+         }
+         if (!host_platform::kHasF16C) { Undefined(); return; }

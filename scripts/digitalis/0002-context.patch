@@ -1,0 +1,482 @@
+diff --git a/cpu_emulation/backend/include/berberis/backend/x86_64/local_guest_context_optimizer.h b/cpu_emulation/backend/include/berberis/backend/x86_64/local_guest_context_optimizer.h
+--- a/cpu_emulation/backend/include/berberis/backend/x86_64/local_guest_context_optimizer.h
++++ b/cpu_emulation/backend/include/berberis/backend/x86_64/local_guest_context_optimizer.h
+@@ -66,6 +66,7 @@
+         context_map_(
+             ContextMapping{MemRegUsageMap(sizeof(CPUState), std::nullopt, machine_ir->arena()),
+                            RegLifetimeCounter(machine_ir)}),
++        active_offsets_(machine_ir->arena()),
+         params_(params),
+         global_mappings_(machine_ir->arena()),
+         offsets_used_reservation_(machine_ir->arena()) {
+@@ -102,6 +103,10 @@
+     // endregion
+   };
+
++  void SetMapping(size_t offset, MappedRegUsage usage);
++  template <typename Predicate>
++  void RemoveMappingsIf(Predicate should_remove);
++
+   bool EligibleForGlobalOpt(const MachineBasicBlockList& nonloop_nodes, MachineBasicBlock* bb);
+   void InitMemRegMapFromPreds(MachineBasicBlock* bb);
+   void PopulateOffsetsUsed(MachineBasicBlock* bb, ArenaVector<uint32_t>& offsets);
+@@ -121,6 +126,9 @@
+
+   MachineIR* machine_ir_;
+   ContextMapping context_map_;
++  // Exactly one entry for each occupied slot, even if the register is aliased.
++  // Separate from successor scratch space, which is live during UnmapOlderThan.
++  ArenaVector<uint32_t> active_offsets_;
+   OptimizeLocalParams params_;
+   // These are the mappings available for global context optimization. They
+   // map from bb.id -> [DispRegMapping]
+diff --git a/cpu_emulation/backend/include/berberis/backend/x86_64/rename_copy_uses.h b/cpu_emulation/backend/include/berberis/backend/x86_64/rename_copy_uses.h
+--- a/cpu_emulation/backend/include/berberis/backend/x86_64/rename_copy_uses.h
++++ b/cpu_emulation/backend/include/berberis/backend/x86_64/rename_copy_uses.h
+@@ -125,6 +125,7 @@
+                                 RenameCopyUsesMap* rename_copy_uses_map,
+                                 DuplicateLiveOutsMap* duplicate_live_outs_map);
+ void RenameCopyUses(MachineIR* machine_ir);
++void ForwardSingleUseCopies(MachineIR* ir);
+
+ }  // namespace berberis::x86_64
+
+diff --git a/cpu_emulation/backend/x86_64/code_gen.cc b/cpu_emulation/backend/x86_64/code_gen.cc
+--- a/cpu_emulation/backend/x86_64/code_gen.cc
++++ b/cpu_emulation/backend/x86_64/code_gen.cc
+@@ -118,6 +118,9 @@
+       UseVexThreeOperandForms(machine_ir);
+     }
+     UseLeaForCopiedAdds(machine_ir);
++#if defined(NATIVE_BRIDGE_GUEST_ARCH_ARM64)
++    ForwardSingleUseCopies(machine_ir);
++#endif
+     // endregion
+   }
+
+@@ -131,6 +134,12 @@
+     x86_64::RemoveForwarderBlocks(machine_ir);
+     // region digitalis
+     PlaceBlocksBeforeBranchTargets(machine_ir);
++#if defined(NATIVE_BRIDGE_GUEST_ARCH_ARM64)
++    // Context optimization reorders blocks into reverse postorder. Restore
++    // fall-through across loads/stores after the last layout change, keeping
++    // every explicit recovery edge and the faulting guest PC intact.
++    MoveColdBlocksToEnd(machine_ir);
++#endif
+     // endregion
+   }
+
+diff --git a/cpu_emulation/backend/x86_64/local_guest_context_optimizer.cc b/cpu_emulation/backend/x86_64/local_guest_context_optimizer.cc
+--- a/cpu_emulation/backend/x86_64/local_guest_context_optimizer.cc
++++ b/cpu_emulation/backend/x86_64/local_guest_context_optimizer.cc
+@@ -54,34 +54,41 @@
+
+ using OffsetCounterMap = ArenaVector<std::pair<size_t, int>>;
+
+-void LocalGuestContextOptimizer::UnmapOlderThan(size_t pos, RegType reg_type_to_unmap) {
+-  MemRegUsageMap& mem_reg_map = context_map_.mem_reg_map;
+-  RegLifetimeCounter& reg_counter = context_map_.reg_counter;
+-  for (auto& mapping : mem_reg_map) {
+-    if (!mapping.has_value()) {
+-      continue;
+-    }
+-    auto reg_usage = mapping.value();
+-    // Ignore immediates.
+-    if (std::holds_alternative<uint64_t>(reg_usage.value)) {
+-      continue;
+-    } else if (std::holds_alternative<PredecessorReg>(reg_usage.value)) {
+-      mapping = std::nullopt;
+-      continue;
+-    }
++void LocalGuestContextOptimizer::SetMapping(size_t offset, MappedRegUsage usage) {
++  auto& slot = context_map_.mem_reg_map.at(offset);
++  if (!slot.has_value()) {
++    active_offsets_.push_back(offset);
++  }
++  slot = usage;
++}
+
+-    MachineReg mapped_reg = std::get<MachineReg>(reg_usage.value);
+-    const auto& mapped_lifetime = reg_counter.GetLifetimeAt(mapped_reg);
+-    if (mapped_lifetime.reg_type != reg_type_to_unmap) {
++// Only examine the occupied slots, not every byte of CPUState. No processing
++// order is required, so fill holes from the back and revisit the moved offset.
++template <typename Predicate>
++void LocalGuestContextOptimizer::RemoveMappingsIf(Predicate should_remove) {
++  for (size_t i = 0; i < active_offsets_.size();) {
++    auto& slot = context_map_.mem_reg_map[active_offsets_[i]];
++    if (!should_remove(slot->value)) {
++      ++i;
+       continue;
+     }
+-
+-    if (mapped_lifetime.end_pos <= pos) {
+-      mapping = std::nullopt;
+-    }
++    slot.reset();
++    active_offsets_[i] = active_offsets_.back();
++    active_offsets_.pop_back();
+   }
+ }
+
++void LocalGuestContextOptimizer::UnmapOlderThan(size_t pos, RegType reg_type_to_unmap) {
++  RemoveMappingsIf([&](const MappedValue& value) {
++    if (const auto* reg = std::get_if<MachineReg>(&value)) {
++      const auto& lifetime = context_map_.reg_counter.GetLifetimeAt(*reg);
++      return lifetime.reg_type == reg_type_to_unmap && lifetime.end_pos <= pos;
++    }
++    // Drop inherited registers under pressure, but keep immediates.
++    return std::holds_alternative<PredecessorReg>(value);
++  });
++}
++
+ // region digitalis
+ #if defined(NATIVE_BRIDGE_GUEST_ARCH_ARM64)
+ // A destructive two-address op (e.g. `psubd xn, xm`, which holds xn as kUseDef)
+@@ -92,18 +99,15 @@
+ // Upstream's riscv64 frontend never redefines a register while it is mapped, so
+ // this never fires for that guest.
+ void LocalGuestContextOptimizer::InvalidateMappingsForDefs(const berberis::MachineInsn* insn) {
+-  MemRegUsageMap& mem_reg_map = context_map_.mem_reg_map;
+   for (int i = 0; i < insn->NumRegOperands(); i++) {
+     if (!insn->RegKindAt(i).IsDef()) {
+       continue;
+     }
+     MachineReg def_reg = insn->RegAt(i);
+-    for (auto& mapping : mem_reg_map) {
+-      if (mapping.has_value() && std::holds_alternative<MachineReg>(mapping.value().value) &&
+-          std::get<MachineReg>(mapping.value().value) == def_reg) {
+-        mapping = std::nullopt;
+-      }
+-    }
++    RemoveMappingsIf([def_reg](const MappedValue& value) {
++      const auto* reg = std::get_if<MachineReg>(&value);
++      return reg && *reg == def_reg;
++    });
+   }
+ }
+ #endif
+@@ -116,8 +120,10 @@
+   nonloop_nodes = FindNonloopNodes(machine_ir_);
+
+   for (auto* bb : machine_ir_->bb_list()) {
+-    MemRegUsageMap& mem_reg_map = context_map_.mem_reg_map;
+-    std::fill(mem_reg_map.begin(), mem_reg_map.end(), std::nullopt);
++    for (uint32_t offset : active_offsets_) {
++      context_map_.mem_reg_map[offset].reset();
++    }
++    active_offsets_.clear();
+     InitMemRegMapFromPreds(bb);
+     RegLifetimeCounter& reg_counter = context_map_.reg_counter;
+     reg_counter.Count(bb);
+@@ -187,21 +193,15 @@
+ }
+
+ void LocalGuestContextOptimizer::InitMemRegMapFromPreds(MachineBasicBlock* bb) {
+-  MemRegUsageMap& mem_reg_map = context_map_.mem_reg_map;
+   if (bb->in_edges().size() == 1) {
+     auto* pred_bb = bb->in_edges().front()->src();
+     for (const auto& m : global_mappings_.at(pred_bb->id())) {
+       if (std::holds_alternative<uint64_t>(m.value)) {
+-        mem_reg_map.at(m.disp) = MappedRegUsage{.value = std::get<uint64_t>(m.value),
+-                                                .last_store = std::nullopt,
+-                                                .access = m.access};
++        SetMapping(m.disp, {std::get<uint64_t>(m.value), std::nullopt, m.access});
+       } else if (std::holds_alternative<MachineReg>(m.value)) {
+         // We convert it to a predecessor reg here so we know that we need to
+         // add it to live_in/out later if we use it.
+-        mem_reg_map.at(m.disp) =
+-            MappedRegUsage{.value = PredecessorReg{std::get<MachineReg>(m.value)},
+-                           .last_store = std::nullopt,
+-                           .access = m.access};
++        SetMapping(m.disp, {PredecessorReg{std::get<MachineReg>(m.value)}, std::nullopt, m.access});
+       }
+       // else ignore PredecessorRegs.
+     }
+@@ -248,7 +248,7 @@
+   auto access = GetContextAccess(*insn_it);
+   if (!mem_reg_map[disp].has_value() || mem_reg_map[disp].value().access.size < access.size ||
+       mem_reg_map[disp].value().access.is_simd != access.is_simd) {
+-    mem_reg_map[disp] = {dst, {}, access};
++    SetMapping(disp, {dst, {}, access});
+   // endregion
+     return std::nullopt;
+   }
+@@ -309,7 +309,7 @@
+     new_value = insn->RegAt(1);
+   }
+   // region digitalis
+-  mem_reg_map[disp] = {new_value, {insn_it}, GetContextAccess(*insn_it)};
++  SetMapping(disp, {new_value, {insn_it}, store_access});
+   // endregion
+ }
+
+diff --git a/cpu_emulation/backend/x86_64/local_guest_context_optimizer_test.cc b/cpu_emulation/backend/x86_64/local_guest_context_optimizer_test.cc
+--- a/cpu_emulation/backend/x86_64/local_guest_context_optimizer_test.cc
++++ b/cpu_emulation/backend/x86_64/local_guest_context_optimizer_test.cc
+@@ -108,6 +108,66 @@
+   ASSERT_FALSE(IsOffsetMappedToReg(GetThreadStateRegOffset(0), mem_reg_map, reg1));
+ }
+
++#if defined(NATIVE_BRIDGE_GUEST_ARCH_ARM64)
++TEST(MachineIRLocalGuestContextOptimizer, RedefinitionInvalidatesEveryAliasAndAllowsRemapping) {
++  Arena arena;
++  x86_64::MachineIR machine_ir(&arena);
++  x86_64::MachineIRBuilder builder(&machine_ir);
++  auto* bb = machine_ir.NewBasicBlock();
++  auto reg = machine_ir.AllocVReg();
++  auto reload = machine_ir.AllocVReg();
++  builder.StartBasicBlock(bb);
++  builder.GenGet(reg, GetThreadStateRegOffset(0));
++  builder.GenPut(GetThreadStateRegOffset(1), reg);
++  builder.GenPutImm(GetThreadStateRegOffset(2), 17);
++  builder.GenPut(GetThreadStateRegOffset(3), reg);
++  builder.Gen<x86_64::XorqRegReg, x86_64::kNoSSA>(reg, reg, x86_64::kMachineRegFLAGS);
++  builder.GenGet(reload, GetThreadStateRegOffset(0));
++  builder.GenGet(machine_ir.AllocVReg(), GetThreadStateRegOffset(0));
++  builder.Gen<Jump>(kNullGuestAddr);
++
++  x86_64::LocalGuestContextOptimizer optimizer(&machine_ir, {});
++  optimizer.RemoveLocalGuestContextAccesses();
++  ASSERT_EQ(x86_64::CheckMachineIR(machine_ir), x86_64::kMachineIRCheckSuccess);
++  const auto& map = optimizer.GetMemRegUsageMapForTesting();
++  ASSERT_TRUE(IsOffsetMappedToReg(GetThreadStateRegOffset(0), map, reload));
++  EXPECT_FALSE(map[GetThreadStateRegOffset(1)].has_value());
++  EXPECT_FALSE(map[GetThreadStateRegOffset(3)].has_value());
++  EXPECT_EQ((*std::next(bb->insn_list().begin(), 6))->opcode(), kMachineOpCopy);
++  optimizer.UnmapOlderThan(8, x86_64::RegType::kGeneral);
++  EXPECT_FALSE(map[GetThreadStateRegOffset(0)].has_value());
++  EXPECT_TRUE(map[GetThreadStateRegOffset(2)].has_value());
++}
++#endif
++
++TEST(MachineIRLocalGuestContextOptimizer, UnmapAcrossBlocksAfterRepeatedStore) {
++  Arena arena;
++  x86_64::MachineIR machine_ir(&arena);
++  x86_64::MachineIRBuilder builder(&machine_ir);
++  auto* bb0 = machine_ir.NewBasicBlock();
++  auto* bb1 = machine_ir.NewBasicBlock();
++  machine_ir.AddEdge(bb0, bb1);
++  auto reg = machine_ir.AllocVReg();
++  builder.StartBasicBlock(bb0);
++  builder.GenPutImm(GetThreadStateRegOffset(0), 17);
++  builder.GenPut(GetThreadStateRegOffset(0), reg);
++  builder.GenPutImm(GetThreadStateRegOffset(1), 5);
++  builder.Gen<Branch>(bb1);
++
++  builder.StartBasicBlock(bb1);
++  builder.GenGet(machine_ir.AllocVReg(), GetThreadStateRegOffset(0));
++  builder.Gen<Jump>(kNullGuestAddr);
++
++  x86_64::LocalGuestContextOptimizer optimizer(&machine_ir, {});
++  optimizer.RemoveLocalGuestContextAccesses();
++  ASSERT_EQ(x86_64::CheckMachineIR(machine_ir), x86_64::kMachineIRCheckSuccess);
++  const auto& map = optimizer.GetMemRegUsageMapForTesting();
++  EXPECT_FALSE(map[GetThreadStateRegOffset(1)].has_value());
++  ASSERT_TRUE(IsOffsetMappedToReg(GetThreadStateRegOffset(0), map, reg));
++  optimizer.UnmapOlderThan(2, x86_64::RegType::kGeneral);
++  EXPECT_FALSE(map[GetThreadStateRegOffset(0)].has_value());
++}
++
+ TEST(MachineIRLocalGuestContextOptimizer, RemoveReadAfterWrite) {
+   Arena arena;
+   x86_64::MachineIR machine_ir(&arena);
+@@ -436,15 +496,17 @@
+   builder.Gen<x86_64::AddqRegReg, x86_64::kNoSSA>(reg0, reg1, x86_64::kMachineRegFLAGS);
+   builder.GenGet(machine_ir.AllocVReg(), GetThreadStateRegOffset(1));
+
++  // XMM loads track SIMD pressure. Forwarding the first two pairs needs two
++  // live XMM registers. Loading slot 0 with both XOR inputs live needs three.
+   if (DoesCpuStateHaveDedicatedSimdRegs()) {
+-    builder.GenGet(machine_ir.AllocVReg(), GetThreadStateSimdRegOffset(5));
+-    builder.GenGet(machine_ir.AllocVReg(), GetThreadStateSimdRegOffset(2));
+-    builder.GenGet(machine_ir.AllocVReg(), GetThreadStateSimdRegOffset(5));
+-    builder.GenGet(machine_ir.AllocVReg(), GetThreadStateSimdRegOffset(2));
++    builder.GenGetSimd<16>(machine_ir.AllocVReg(), GetThreadStateSimdRegOffset(5));
++    builder.GenGetSimd<16>(machine_ir.AllocVReg(), GetThreadStateSimdRegOffset(2));
++    builder.GenGetSimd<16>(machine_ir.AllocVReg(), GetThreadStateSimdRegOffset(5));
++    builder.GenGetSimd<16>(machine_ir.AllocVReg(), GetThreadStateSimdRegOffset(2));
+     builder.Gen<x86_64::PxorXRegXReg, x86_64::kNoSSA>(xreg0, xreg0);
+     builder.Gen<x86_64::PxorXRegXReg, x86_64::kNoSSA>(xreg1, xreg1);
+-    builder.GenGet(machine_ir.AllocVReg(), GetThreadStateSimdRegOffset(0));
+-    builder.GenGet(machine_ir.AllocVReg(), GetThreadStateSimdRegOffset(5));
++    builder.GenGetSimd<16>(machine_ir.AllocVReg(), GetThreadStateSimdRegOffset(0));
++    builder.GenGetSimd<16>(machine_ir.AllocVReg(), GetThreadStateSimdRegOffset(5));
+     builder.Gen<x86_64::PxorXRegXReg, x86_64::kNoSSA>(xreg0, xreg1);
+   }
+   builder.Gen<Jump>(kNullGuestAddr);
+@@ -452,7 +514,7 @@
+   x86_64::RemoveLocalGuestContextAccesses(&machine_ir,
+                                           x86_64::OptimizeLocalParams{
+                                               .general_reg_limit = 2,
+-                                              .simd_reg_limit = 2,
++                                              .simd_reg_limit = 3,
+                                           });
+   ASSERT_EQ(x86_64::CheckMachineIR(machine_ir), x86_64::kMachineIRCheckSuccess);
+
+@@ -466,14 +528,14 @@
+
+   // Check instructions with simd regs replaced.
+   if (DoesCpuStateHaveDedicatedSimdRegs()) {
+-    ASSERT_EQ((*insn_it++)->opcode(), kMachineOpMovqRegMemBaseDisp);
+-    ASSERT_EQ((*insn_it++)->opcode(), kMachineOpMovqRegMemBaseDisp);
++    ASSERT_EQ((*insn_it++)->opcode(), kMachineOpMovdqaXRegMemBaseDisp);
++    ASSERT_EQ((*insn_it++)->opcode(), kMachineOpMovdqaXRegMemBaseDisp);
+     ASSERT_EQ((*insn_it++)->opcode(), kMachineOpCopy);
+     ASSERT_EQ((*insn_it++)->opcode(), kMachineOpCopy);
+     insn_it = std::next(insn_it, 2);
+     // Should not be replaced since we would be over register limit.
+-    ASSERT_EQ((*insn_it++)->opcode(), kMachineOpMovqRegMemBaseDisp);
+-    ASSERT_EQ((*insn_it++)->opcode(), kMachineOpMovqRegMemBaseDisp);
++    ASSERT_EQ((*insn_it++)->opcode(), kMachineOpMovdqaXRegMemBaseDisp);
++    ASSERT_EQ((*insn_it++)->opcode(), kMachineOpMovdqaXRegMemBaseDisp);
+
+     insn_it++;
+     ASSERT_EQ((*insn_it)->opcode(), kMachineOpJump);
+diff --git a/cpu_emulation/backend/x86_64/rename_copy_uses.cc b/cpu_emulation/backend/x86_64/rename_copy_uses.cc
+--- a/cpu_emulation/backend/x86_64/rename_copy_uses.cc
++++ b/cpu_emulation/backend/x86_64/rename_copy_uses.cc
+@@ -24,6 +24,80 @@
+
+ namespace berberis::x86_64 {
+
++// ARM64 mixes two-address updates and SSA operations. Once LEA and VEX
++// selection have made inputs read-only, fold local full-width copies into
++// those inputs without globally renaming mutable registers.
++void ForwardSingleUseCopies(MachineIR* ir) {
++  ArenaVector<unsigned> refs(ir->NumVReg(), 0, ir->arena());
++  for (auto* bb : ir->bb_list()) {
++    for (MachineReg reg : bb->live_out()) {
++      if (reg.IsVReg()) ++refs[reg.GetVRegIndex()];
++    }
++    for (auto* insn : bb->insn_list()) {
++      for (int i = 0; i < insn->NumRegOperands(); ++i) {
++        MachineReg reg = insn->RegAt(i);
++        if (reg.IsVReg()) ++refs[reg.GetVRegIndex()];
++      }
++    }
++  }
++
++  for (auto* bb : ir->bb_list()) {
++    auto& insns = bb->insn_list();
++    for (auto it = insns.begin(); it != insns.end();) {
++      auto* copy = *it;
++      if (copy->opcode() != kMachineOpCopy) {
++        ++it;
++        continue;
++      }
++      MachineReg src = copy->RegAt(1);
++      MachineReg dst = copy->RegAt(0);
++      auto* cls = copy->RegKindAt(0).RegClass();
++      if (!dst.IsVReg() || !src.IsVReg() || dst == src || refs[dst.GetVRegIndex()] != 2 ||
++          (cls != &kGeneralReg64 && cls != &kXmmReg)) {
++        ++it;
++        continue;
++      }
++
++      // Look through a short run of copies, but never cross a redefinition,
++      // a different register class, an early clobber, or a block boundary.
++      auto next = it;
++      bool folded = false;
++      for (int n = 0; n < 4 && ++next != insns.end(); ++n) {
++        auto* op = *next;
++        int input = -1;
++        bool conflict = false;
++        for (int i = 0; i < op->NumRegOperands(); ++i) {
++          auto kind = op->RegKindAt(i);
++          if (op->RegAt(i) == src && kind.IsDef()) conflict = true;
++          if (op->RegAt(i) == dst) {
++            // VecReg128 and XmmReg have separate descriptors for the same
++            // physical registers. Check both the allowed set and the width.
++            if (kind.IsInput() && !kind.IsDef() && kind.RegClass()->HasSameRegs(cls) &&
++                kind.RegClass()->RegSize() == cls->RegSize()) {
++              input = i;
++            } else {
++              conflict = true;
++            }
++          }
++        }
++        if (conflict) break;
++        if (input >= 0) {
++          op->SetRegAt(input, src);
++          folded = true;
++          break;
++        }
++        if (op->opcode() != kMachineOpCopy) break;
++      }
++      // The only reference to src removed is replaced by the new one.
++      if (folded) {
++        it = insns.erase(it);
++      } else {
++        ++it;
++      }
++    }
++  }
++}
++
+ MachineReg RenameCopyUsesMap::Get(MachineReg reg) const {
+   MachineReg renamed = RenameDataForReg(reg).renamed;
+   if (renamed == kInvalidMachineReg) {
+diff --git a/cpu_emulation/backend/x86_64/rename_copy_uses_order_test.cc b/cpu_emulation/backend/x86_64/rename_copy_uses_order_test.cc
+--- a/cpu_emulation/backend/x86_64/rename_copy_uses_order_test.cc
++++ b/cpu_emulation/backend/x86_64/rename_copy_uses_order_test.cc
+@@ -60,6 +60,58 @@
+   return copies;
+ }
+
++TEST(MachineIRForwardCopiesTest, VexInputsUseOriginalValues) {
++  Arena arena;
++  MachineIR ir(&arena);
++  MachineIRBuilder builder(&ir);
++  auto* bb = ir.NewBasicBlock();
++  builder.StartBasicBlock(bb);
++  auto lhs = ir.AllocVReg(), rhs = ir.AllocVReg();
++  auto a = ir.AllocVReg(), b = ir.AllocVReg();
++  builder.Gen<Copy>(a, lhs, kMeta<&kXmmReg>);
++  builder.Gen<Copy>(b, rhs, kMeta<&kXmmReg>);
++  auto* mul = builder.Gen<VmulpsXRegXRegXReg>(ir.AllocVReg(), a, b);
++  builder.Gen<Jump>(kNullGuestAddr);
++  ForwardSingleUseCopies(&ir);
++  EXPECT_EQ(CountCopies(bb), 0);
++  EXPECT_EQ(mul->RegAt(1), lhs);
++  EXPECT_EQ(mul->RegAt(2), rhs);
++}
++
++TEST(MachineIRForwardCopiesTest, PreserveCopyWhenSourceChanges) {
++  Arena arena;
++  MachineIR ir(&arena);
++  MachineIRBuilder builder(&ir);
++  auto* bb = ir.NewBasicBlock();
++  builder.StartBasicBlock(bb);
++  auto src = ir.AllocVReg(), tmp = ir.AllocVReg();
++  builder.Gen<Copy>(tmp, src, kMeta<&kGeneralReg64>);
++  builder.Gen<Copy>(src, ir.AllocVReg(), kMeta<&kGeneralReg64>);
++  auto* mov = builder.Gen<MovqRegReg>(ir.AllocVReg(), tmp);
++  builder.Gen<Jump>(kNullGuestAddr);
++  ForwardSingleUseCopies(&ir);
++  EXPECT_EQ(mov->RegAt(1), tmp);
++}
++
++TEST(MachineIRForwardCopiesTest, PreserveEarlyClobberAndLiveOut) {
++  Arena arena;
++  MachineIR ir(&arena);
++  MachineIRBuilder builder(&ir);
++  auto* bb = ir.NewBasicBlock();
++  builder.StartBasicBlock(bb);
++  auto src = ir.AllocVReg(), tmp = ir.AllocVReg(), live = ir.AllocVReg();
++  builder.Gen<Copy>(tmp, src, kMeta<&kGeneralReg64>);
++  auto* early = builder.Gen<EarlyClobberTestInsn>(tmp, src);
++  builder.Gen<Copy>(live, src, kMeta<&kGeneralReg64>);
++  auto* mov = builder.Gen<MovqRegReg>(ir.AllocVReg(), live);
++  builder.Gen<Jump>(kNullGuestAddr);
++  bb->live_out().push_back(live);
++  ForwardSingleUseCopies(&ir);
++  EXPECT_EQ(CountCopies(bb), 2);
++  EXPECT_EQ(early->RegAt(0), tmp);
++  EXPECT_EQ(mov->RegAt(1), live);
++}
++
+ TEST(MachineIRRenameCopyUsesOrderTest, UseOfRegisterTheSameInsnRedefines) {
+   Arena arena;
+   MachineIR machine_ir(&arena);
