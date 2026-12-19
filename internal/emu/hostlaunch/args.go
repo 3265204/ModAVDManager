@@ -9,6 +9,7 @@ import (
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/root"
+	"os"
 	"strconv"
 	"strings"
 )
@@ -77,6 +78,17 @@ func ClassicArgs(avdName string, console, memoryMB int, o ArgsOptions, qemuExtra
 	args = append(args, "-feature", "-QuickbootFileBacked")
 	if !o.Sound {
 		args = append(args, "-feature", "-VirtioSndCard")
+	}
+	// Experimental Linux Classic options. Let applications request the host
+	// queue counts, or allow asynchronous composition, independently.
+	// Neither option forces the application to submit work concurrently.
+	if root.CurrentPlatform().Linux() {
+		if os.Getenv("MODAVD_LINUX_HOST_QUEUES") == "1" {
+			args = append(args, "-feature", "-VulkanVirtualQueue")
+		}
+		if os.Getenv("MODAVD_LINUX_ASYNC_COMPOSE") == "1" {
+			args = append(args, "-feature", "AsyncComposeSupport")
+		}
 	}
 	args = append(args,
 		"-feature", "VulkanBatchedDescriptorSetUpdate",

@@ -16,6 +16,15 @@
 - 不决定启动轮次、不持有实例锁；CPU 调度策略独立在 [hostsched](../hostsched/)，遗留共享内存诊断在 [diag](../diag/)。
 - 实际拉起时机、实例锁与进程归属由根包 [launch.go](../launch.go) 和 [start.go](../start.go) 控制。
 
+## Linux x64 经典引擎的图形实验选项
+
+在启动管理器或命令行前设置环境变量，只对新启动的实例生效。两个选项可以单独启用，也可以组合。取消设置并重新启动管理器和实例即可恢复模拟器默认行为。其他值、其他平台和 Next 引擎不追加这些参数。
+
+- `MODAVD_LINUX_HOST_QUEUES=1` 追加 `-feature -VulkanVirtualQueue`，关闭模拟器的虚拟图形队列，让应用查询宿主驱动提供的队列数量。数量可能增加或减少，应用自行决定如何使用。
+- `MODAVD_LINUX_ASYNC_COMPOSE=1` 追加 `-feature AsyncComposeSupport`，允许支持此功能的硬件合成器异步合成和提交画面。
+
+效果取决于模拟器版本、驱动和应用。队列数量无法说明实际的 GPU 并行程度。测试时可核对启动日志中的功能开关，在实例内执行 `cmd gpu vkjson` 查看队列族。
+
 ## 验证
 
 ```bash
