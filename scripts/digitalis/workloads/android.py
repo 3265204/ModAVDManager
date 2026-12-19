@@ -57,7 +57,7 @@ def summarize(samples):
         ns = {a: mean(times[a]) for a in ARCH}
         ratio = ns["x86_64"] / ns["aarch64"]
         summary[scene] = dict(mean_ns=ns, median_ns={a: median(times[a]) for a in ARCH},
-                              arm_over_native=ratio, meets_80_percent=ratio >= .8)
+                              arm_over_native=ratio)
     return summary
 
 
