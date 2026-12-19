@@ -1,6 +1,6 @@
 //go:build linux && amd64
 
-package host
+package linux
 
 import (
 	"bufio"
@@ -22,9 +22,6 @@ type Listener struct {
 	Port int
 	PID  uint32
 }
-
-// OddListenerState reports a Windows TCP table peculiarity only.
-func OddListenerState(int) (uint32, bool) { return 0, false }
 
 type linuxListener struct {
 	port   int

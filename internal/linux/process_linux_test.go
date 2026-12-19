@@ -1,6 +1,6 @@
 //go:build linux && amd64
 
-package host
+package linux
 
 import (
 	"encoding/json"

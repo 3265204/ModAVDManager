@@ -1,9 +1,8 @@
 //go:build linux && amd64
 
-package host
+package linux
 
 import (
-	"context"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -16,8 +15,6 @@ func DiskFree(path string) (uint64, error) {
 	}
 	return fs.Bavail * uint64(fs.Bsize), nil
 }
-
-func MetalDevices(context.Context) ([]string, error) { return nil, errUnsupported }
 
 // Every process sees the same boot clock, including after suspend.
 func MonotonicMS() int64 {
