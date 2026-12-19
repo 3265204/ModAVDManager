@@ -28,7 +28,7 @@ func write(t *testing.T, dir, text string) {
 }
 
 func TestDefaults(t *testing.T) {
-	want := Settings{NextKernelSU: "on", NextBalloon: "on", WHPXKernelIRQChip: IRQChipAuto, SyncIO: true, QoSBoost: true, DataPrefetch: true, DownloadDisk: true, ResourceWatch: true,
+	want := Settings{NextKernelSU: "on", NextBalloon: "on", NextHostComposer: "on", WHPXKernelIRQChip: IRQChipAuto, SyncIO: true, QoSBoost: true, DataPrefetch: true, DownloadDisk: true, ResourceWatch: true,
 		BridgeGames: defaultBridgeGames, NDKFastSigsegv: defaultNoSigsegv, NDKDirectChain: defaultDirectChain, GfxWatchdogPatch: true, NDKTablePatch: true, LaunchPrefetch: true,
 		BakeLibPatches: true}
 	if got := Defaults(); !reflect.DeepEqual(got, want) {
@@ -79,7 +79,13 @@ func TestTemplateIsAllAuto(t *testing.T) {
 		lines = append(lines, line)
 	}
 	vals, warns = parse([]byte(strings.Join(lines, "\n")))
-	if len(warns) != 0 || len(vals) != len(options)-3 {
+	wantCount := 0
+	for _, o := range options {
+		if inTemplate(o, engine.Classic) {
+			wantCount++
+		}
+	}
+	if len(warns) != 0 || len(vals) != wantCount {
 		t.Fatalf("uncommented template: %v %q", vals, warns)
 	}
 	s, _ := resolve(vals, noEnv)
@@ -225,7 +231,7 @@ func TestParseValues(t *testing.T) {
 	if len(warns) != 0 {
 		t.Fatalf("warnings: %q", warns)
 	}
-	want := Settings{NextKernelSU: "on", NextBalloon: "on", WHPXKernelIRQChip: IRQChipOff, BridgeGames: defaultBridgeGames, NDKFastSigsegv: defaultNoSigsegv, NDKDirectChain: defaultDirectChain}
+	want := Settings{NextKernelSU: "on", NextBalloon: "on", NextHostComposer: "on", WHPXKernelIRQChip: IRQChipOff, BridgeGames: defaultBridgeGames, NDKFastSigsegv: defaultNoSigsegv, NDKDirectChain: defaultDirectChain}
 	s2 := s
 	s2.origins = nil
 	if !reflect.DeepEqual(s2, want) {
@@ -434,6 +440,7 @@ func TestSummary(t *testing.T) {
 		"guest.ndk_direct_chain = auto（明日方舟官服、B 服）",
 		"guest.gfx_watchdog_patch = auto（开）",
 		"guest.ndk_table_patch = auto（开）",
+		"emulator.next_host_composer = auto（开）",
 		"guest.next_kernelsu = auto（开）",
 		"guest.next_balloon = auto（开）",
 		"guest.next_app_root = auto（关）",
@@ -1717,5 +1724,27 @@ func TestNextBalloonSetting(t *testing.T) {
 		!strings.Contains(next, "# next_balloon = \"auto\"   # auto | on | off") ||
 		!strings.Contains(next, "气球设备") || !strings.Contains(next, "balloon device") {
 		t.Fatal("wrong balloon template")
+	}
+}
+
+func TestNextHostComposerSetting(t *testing.T) {
+	dir := t.TempDir()
+	for val, want := range map[string]string{"auto": "on", "on": "on", "off": "off", "bad": "on"} {
+		write(t, dir, "[emulator]\nnext_host_composer = \""+val+"\"\n")
+		s, w := Load(dir, noEnv)
+		if s.NextHostComposer != want || (len(w) != 0) != (val == "bad") {
+			t.Errorf("%s: %s %v", val, s.NextHostComposer, w)
+		}
+	}
+	next := string(Template(engine.Next))
+	const autoLine = "# next_host_composer = \"auto\"   # auto | on | off\n"
+	if !strings.Contains(next, autoLine) ||
+		strings.Contains(string(Template(engine.Classic)), "next_host_composer") {
+		t.Fatal("composer switch must appear as commented auto in Next template only")
+	}
+	write(t, dir, strings.Replace(next, autoLine, strings.TrimPrefix(autoLine, "# "), 1))
+	s, warnings := Load(dir, noEnv)
+	if len(warnings) != 0 || s.NextHostComposer != "on" || s.Source(KeyNextHostComposer) != Auto {
+		t.Fatalf("uncommented composer switch: %q, source %v, warnings %v", s.NextHostComposer, s.Source(KeyNextHostComposer), warnings)
 	}
 }
