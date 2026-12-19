@@ -78,7 +78,7 @@ func PlayStoreState(r *root.Root) PlayStoreStatus {
 func BuiltInPlayStore(r *root.Root) PlayStoreStatus {
 	c := root.NextSystemImageComponent()
 	dir := c.Dir(r.RuntimeSDK())
-	return PlayStoreStatus{Dir: dir, Ready: c.Present(dir), Version: root.Revision(dir), Files: []PlayStoreFile{}, Archive: filepath.Base(c.URL), DownloadBytes: c.Size}
+	return PlayStoreStatus{Dir: dir, Ready: r.PlayImageInstalled(), Version: root.Revision(dir), Files: []PlayStoreFile{}, Archive: filepath.Base(c.URL), DownloadBytes: c.Size}
 }
 
 func playStoreState(r *root.Root, c root.SDKComponent, profile playstore.Profile) PlayStoreStatus {

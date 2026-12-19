@@ -34,6 +34,14 @@ type launchPlan struct {
 	nextServices *nextServiceExpect // snapshot of the rooted Next launch, not its later settings
 }
 
+// A new product in the SDK must not change which image an existing AVD needs.
+func (m *Manager) launchComponents(inst *avd.Instance) []root.ComponentStatus {
+	if root.CurrentPlatform().Linux() && inst.Engine == engine.Next && inst.Config != nil {
+		return m.Root.SDKComponentsForImage(inst.Config.Value("image.sysdir.1"))
+	}
+	return precheck.ComponentsFor(m.Root, inst.Engine)
+}
+
 // prepareLaunch is AUTO-MAS _launch up to the Popen: the root's ports, components, another root's instance on our
 // ports, host checks against the memory -memory will get, then launchPlanFor. Errors stop the start.
 func (m *Manager) prepareLaunch(ctx context.Context, inst *avd.Instance, settings instsettings.Settings, window bool,
@@ -55,7 +63,8 @@ func (m *Manager) prepareLaunch(ctx context.Context, inst *avd.Instance, setting
 	if err := m.prepareBridgeBackings(ctx, inst); err != nil {
 		return nil, err
 	}
-	if missing := precheck.MissingFor(m.Root, k); len(missing) > 0 {
+	comps := m.launchComponents(inst)
+	if missing := precheck.MissingComponents(comps); len(missing) > 0 {
 		return nil, m.Root.MissingErrorFor(string(k), missing)
 	}
 	ports := m.Root.Ports()
@@ -66,7 +75,7 @@ func (m *Manager) prepareLaunch(ctx context.Context, inst *avd.Instance, setting
 		return nil, emuboot.OtherRootBusy(i, p, where)
 	}
 	nextGrow := k == engine.Next && inst.NextPlay() && settings.NextKernelSU != "off" && spec.Disk.Grow
-	if err := m.precheckBeforeLaunch(ctx, k, func() CheckItem {
+	if err := m.precheckBeforeLaunch(ctx, k, comps, func() CheckItem {
 		return m.launchDiskItem(inst, spec)
 	}); err != nil {
 		return nil, err

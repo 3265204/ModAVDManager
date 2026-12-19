@@ -377,9 +377,8 @@ func missingComponentIDs(comps []root.ComponentStatus) []string {
 // AUTO-MAS check_before_launch. Host memory is not checked: the page file makes up for physical memory, so only the
 // emulator knows whether it gets the instance's memory, and a boot that does not is reported as such (bootOutOfMemory).
 //
-// k is the engine of the instance about to boot: the component check reads the same engine as prepareLaunch.
-func (c *Checker) BeforeLaunch(ctx context.Context, k engine.Kind, launchDisk func() CheckItem) error {
-	comps := ComponentsFor(c.Root, k)
+// Use the same component snapshot as prepareLaunch, including this AVD's SDK image.
+func (c *Checker) BeforeLaunch(ctx context.Context, k engine.Kind, comps []root.ComponentStatus, launchDisk func() CheckItem) error {
 	items := []CheckItem{
 		pathItem(c.Root.Dir),
 		ComponentsItem(comps, func(missing []string) string { return c.MissingAdviceFor(k, missing) }),
@@ -535,8 +534,13 @@ func requiredMissing(comps []root.ComponentStatus) []string {
 // MissingFor is Root.Missing for an engine: every required component that is
 // not installed. For the classic engine it is exactly Root.Missing().
 func MissingFor(r *root.Root, k engine.Kind) []string {
+	return MissingComponents(ComponentsFor(r, k))
+}
+
+// MissingComponents includes the emulator in the initial check.
+func MissingComponents(comps []root.ComponentStatus) []string {
 	var missing []string
-	for _, comp := range ComponentsFor(r, k) {
+	for _, comp := range comps {
 		if !comp.Optional && !comp.Installed {
 			missing = append(missing, comp.Name)
 		}

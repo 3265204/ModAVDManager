@@ -107,8 +107,8 @@ func requireBootableEngine(in *avd.Instance) error {
 	if err != nil {
 		return err
 	}
-	if !in.VisibleOnHost() {
-		return errs.New(errs.Unsupported, avd.LinuxNextOnly)
+	if issue := in.HostImageIssue(); issue != "" {
+		return errs.New(errs.Unsupported, issue)
 	}
 	if in.LegacyNext() {
 		return errs.Newf(errs.Unsupported, "实例 %d 是用 0.51 预览版新引擎创建的，当前版本不再支持这个 Android 17 Google APIs 镜像", in.Index).

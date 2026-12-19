@@ -125,10 +125,13 @@ func (m *Manager) instance(i int) (*avd.Instance, error) {
 		return nil, errs.Newf(errs.InvalidArgument, "实例编号 %d 不可用（只能是 0–9，5 除外）", i)
 	}
 	in, err := avd.Get(m.Root, i)
-	if err == nil && !in.VisibleOnHost() {
-		return nil, errs.New(errs.Unsupported, avd.LinuxNextOnly)
+	if err != nil {
+		return nil, err
 	}
-	return in, err
+	if issue := in.HostImageIssue(); issue != "" {
+		return nil, errs.New(errs.Unsupported, issue)
+	}
+	return in, nil
 }
 
 // engineOptions are the engines beyond the classic one that the create form may

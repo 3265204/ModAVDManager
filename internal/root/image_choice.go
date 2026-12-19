@@ -61,8 +61,7 @@ func (r *Root) ImageChoice(available bool) ImageChoice {
 		}
 	}
 	if available {
-		next := NextSystemImageComponent()
-		c.Next = next.Present(next.Dir(sdk))
+		c.Next = r.PlayImageInstalled() || (r.UseDigitalis() && r.DigitalisInstalled())
 	}
 	return c
 }

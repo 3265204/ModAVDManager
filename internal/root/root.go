@@ -934,16 +934,34 @@ func readProperties(path string) map[string]string {
 // vendor.img, kernel-ranchu, ramdisk.img); the emulator needs emulator.exe + qemu\windows-x86_64\qemu-system-x86_64.exe.
 // Launcher counts when the APK matches its packaged size and SHA-256; ime when components\modavd-ime.apk exists.
 func (r *Root) Components() []ComponentStatus {
+	return r.SDKComponentsForImage("")
+}
+
+// SDKComponentsForImage reports the components for an existing SDK AVD.
+// With no image path, use the same product selected for a new AVD.
+func (r *Root) SDKComponentsForImage(imageDir string) []ComponentStatus {
 	sdk := r.RuntimeSDK()
 	local := r.LocalSDKRoot() != ""
 	google := map[string]SDKComponent{}
 	for _, c := range SDKComponents() {
+		if c.ID == "system-image" && CurrentPlatform().Linux() &&
+			(filepath.Clean(imageDir) == DigitalisImageDir || (imageDir == "" && r.UseDigitalis())) {
+			c.Target, c.Name = DigitalisImageDir, DigitalisImageName
+		}
 		google[c.ID] = c
 	}
 	sdkItem := func(id string) ComponentStatus {
 		c := google[id]
 		dir := c.Dir(sdk)
-		installed := c.Present(dir)
+		var installed bool
+		switch {
+		case c.Target == DigitalisImageDir:
+			installed = r.DigitalisInstalled()
+		case CurrentPlatform().Linux() && c.ID == "system-image":
+			installed = r.PlayImageInstalled()
+		default:
+			installed = c.Present(dir)
+		}
 		version := ""
 		if installed {
 			version = readProperties(filepath.Join(dir, "source.properties"))["Pkg.Revision"]
@@ -985,7 +1003,7 @@ func (r *Root) Missing() []string {
 
 // LinuxSDKAdvice points to the local SDK instead of the Windows package or a
 // component download not available on this host.
-const LinuxSDKAdvice = "请在 sdk 目录或 sdkRoot 指向的目录准备官方 Linux x64 Emulator 37.3.10、platform-tools 和 Android 17（API 37）Google Play x86_64 系统镜像"
+const LinuxSDKAdvice = "请在 sdk 目录或 sdkRoot 指向的目录准备官方 Linux x64 Emulator 37.3.10、platform-tools 和 Android 17（API 37）x86_64 系统镜像（Google Play 或独立构建的 Digitalis）"
 
 // FetchAdvice is the component-download advice for this host: Windows downloads adb and the Android 17 image only.
 func FetchAdvice() string {
@@ -1005,6 +1023,9 @@ func (r *Root) MissingError(missing []string) *errs.Error {
 		return errs.New(errs.NotReady, "这个目录里的组件不全").WithAdvice(FetchAdvice())
 	}
 	if advice := CurrentPlatform().ManualSDKAdvice(); advice != "" {
+		if (slices.Contains(missing, DigitalisImageName) || slices.Contains(missing, NextSystemImageName)) && r.DigitalisConflict() {
+			return errs.New(errs.NotReady, "Digitalis 与 Google Play 共用同一个 system.img，请检查 SDK 中两个镜像的路径和链接")
+		}
 		return errs.New(errs.NotReady, "这个目录里缺少："+strings.Join(missing, "、")).WithAdvice(advice)
 	}
 	var advice []string

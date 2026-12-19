@@ -356,8 +356,8 @@ func sdkNext(p root.Platform) Spec {
 	s := sdkSpec(p)
 	s.Kind, s.Name = Next, "新引擎"
 	s.MemoryChoices = []int{NextMinMemoryMB, 1536, 2048, 3072, 4096, NextMaxMemoryMB}
-	// Only the stock system image is supported. No Windows trampoline,
-	// root modules, manager window program or offline disk tools.
+	// SDK default. A Linux root with a separate Digitalis product chooses its image at creation.
+	// No Windows trampoline, root modules, manager window program or offline disk tools.
 	s.ConfigKeys = map[string]string{"PlayStore.enabled": "yes", "tag.id": "google_apis_playstore", "tag.display": "Google Play"}
 	return s
 }
