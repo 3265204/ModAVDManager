@@ -501,6 +501,8 @@ ModAVD 的发布包里没有 adb（平台工具 37.0.1）和 Google 系统镜像
 
 运行 `./modavd-gui --root <根目录>` 打开管理窗口，再次运行会请求唤回同一窗口。加 `--browser` 使用系统浏览器。没有显示会话或加 `--no-window` 时，只打印本地登录文件地址。没有 X11 或 Wayland 显示会话时，页面也会以无头模式启动实例。状态目录 `${XDG_CACHE_HOME:-$HOME/.cache}/ModAVD` 应归当前用户所有、权限为 0700。请勿分享登录文件，退出后会自动清理。
 
+关闭实例后可在实例目录的 `config.ini` 设置 `hw.gpu.mode=host`（默认）或 `hw.gpu.mode=software`。带窗口和无头启动都使用该配置。下次冷启动后可用 `info 0` 核对实际渲染器。Linux 不支持自定义机型预设，可恢复默认机型。
+
 Linux 直接调用官方 SDK 的 `emulator`，模拟器与管理器各用自己的窗口。Linux x64 暂无整包，尚不支持执行桥、KernelSU、客体库补丁、克隆和离线磁盘工具。
 
 ## 构建

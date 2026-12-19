@@ -207,7 +207,7 @@ func TestSDKOps(t *testing.T) {
 	if _, ok := ops.(sdkOps); !ok || ops.Spec().Kind != k {
 		t.Fatalf("SDK ops for %s: %T", k, ops)
 	}
-	o := hostlaunch.ArgsOptions{Headless: true}
+	o := hostlaunch.ArgsOptions{Headless: true, GPUMode: "host"}
 	got, err := ops.LaunchArgs("mas_3", 20030, 4096, o)
 	if err != nil {
 		t.Fatal(err)

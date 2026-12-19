@@ -162,6 +162,9 @@ func (m *Manager) RootInfo() RootInfo {
 		PortBase:                m.Root.Ports().Base,
 		Version:                 m.Root.VersionText(),
 	}
+	if root.CurrentPlatform().Linux() {
+		info.ManualSDKAdvice = root.LinuxSDKAdvice
+	}
 	// The engines the create form may offer: the new engine is open, so this is
 	// every engine this host can run (none on macOS).
 	info.Engines = m.engineOptions()

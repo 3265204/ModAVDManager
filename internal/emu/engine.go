@@ -219,23 +219,17 @@ func launcherExe(r *root.Root, k engine.Kind) string {
 	return filepath.Join(r.RuntimeSDK(), "emulator", spec.Dir, spec.Launcher)
 }
 
-// opsFor is the behavior of an engine kind. Unknown kinds get none: an
-// instance with an engine this version does not know is refused before it is
-// launched (engine.For), never run as classic.
+// Resolve the engine once through the registry. Process ownership and launch
+// must agree on the runtime, including the SDK used by Linux Next.
 func opsFor(k engine.Kind) engineOps {
-	if root.CurrentPlatform().Linux() {
-		if k == engine.Next {
-			return sdkOps{k}
-		}
+	spec, _ := engine.For(k)
+	if spec.Kind == "" {
 		return nil
 	}
-	switch k {
-	case "", engine.Classic:
-		return sdkOps{engine.Classic}
-	case engine.Next:
+	if spec.Kind.BundledNext() {
 		return nextOps{}
 	}
-	return nil
+	return sdkOps{kind: spec.Kind}
 }
 
 // instanceEngine reads instance i's engine from root r's metadata. ok=false is an
@@ -275,7 +269,10 @@ func (o sdkOps) Spec() engine.Spec {
 	return s
 }
 
-func (sdkOps) LaunchArgs(avdName string, console, memoryMB int, o hostlaunch.ArgsOptions, qemuExtra ...string) ([]string, error) {
+func (ops sdkOps) LaunchArgs(avdName string, console, memoryMB int, o hostlaunch.ArgsOptions, qemuExtra ...string) ([]string, error) {
+	if ops.kind == engine.Next {
+		return hostlaunch.NextSDKArgs(avdName, console, memoryMB, o, qemuExtra...)
+	}
 	return hostlaunch.SDKArgs(avdName, console, memoryMB, o, qemuExtra...), nil
 }
 
@@ -304,8 +301,7 @@ func requireLifecycle() error {
 	return errs.New(errs.Unsupported, "当前平台暂不支持实例管理")
 }
 
-// nextOps is the new engine on the emu side: its launch arguments (B4). Process
-// claiming is B5 and is not implemented here.
+// nextOps uses the packaged launcher and its per-root process registrations.
 type nextOps struct{}
 
 func (nextOps) Spec() engine.Spec {

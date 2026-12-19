@@ -3347,9 +3347,9 @@ func (m *Manager) setupOrientation(ctx context.Context, inst *avd.Instance, orie
 	})
 }
 
-// firstBootInit binds the Classic initialization to the already selected guest.
-func (m *Manager) firstBootInit(ctx context.Context, i int) {
-	emuboot.InitializeClassic(ctx, m.Root, i, m.Log, emuboot.ClassicInitialization{
+// firstBootInit binds the SDK initialization to the already selected guest.
+func (m *Manager) firstBootInit(ctx context.Context, i int, gpuMode string) {
+	emuboot.InitializeSDK(ctx, m.Root, i, gpuMode, m.Log, emuboot.ClassicInitialization{
 		Basic: func() adb.Result {
 			return m.shell(ctx, i, "svc bluetooth disable ; settings put secure immersive_mode_confirmations confirmed", 0)
 		},

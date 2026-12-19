@@ -498,6 +498,8 @@ In `out/linux-x64/`, run `./modavd --root <directory> check` first, then use `cr
 
 Run `./modavd-gui --root <directory>` to open the desktop manager. Running it again requests focus for the existing window. Use `--browser` to open the default browser. With no desktop or with `--no-window` the manager prints the local login file URI without opening it. With neither an X11 nor a Wayland display, starting an instance from the page also selects headless mode. The current user must own `${XDG_CACHE_HOME:-$HOME/.cache}/ModAVD` with mode 0700. Do not share the login file. The manager removes it on exit.
 
+With the instance off, set `hw.gpu.mode=host` (default) or `hw.gpu.mode=software` in its `config.ini`. Both windowed and headless launches use this setting. Run `info 0` after a cold boot to check the detected renderer. Linux allows resetting the device profile to the default but cannot apply a custom profile.
+
 Linux launches the official SDK `emulator` in its own window. There is no full Linux x64 distribution yet. The execution bridge, KernelSU, guest library patches, cloning and offline disk tools are unavailable.
 
 ## Building

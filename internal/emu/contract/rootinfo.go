@@ -74,6 +74,9 @@ type EngineOption struct {
 
 // RootInfo describes the root a command worked on.
 type RootInfo struct {
+	// ManualSDKAdvice replaces package repair and downloads on SDK-only hosts.
+	ManualSDKAdvice string `json:"manual_sdk_advice,omitempty"`
+
 	KeymapSupported         bool `json:"keymap_supported,omitempty"`
 	RegionalSupported       bool `json:"regional_supported,omitempty"`
 	GameImportSupported     bool `json:"game_import_supported,omitempty"`

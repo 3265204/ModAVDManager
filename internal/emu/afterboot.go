@@ -16,6 +16,7 @@ import (
 
 	"modavd/internal/adb"
 	"modavd/internal/avd"
+	"modavd/internal/engine"
 	"modavd/internal/guest"
 	"modavd/internal/host"
 	"modavd/internal/instsettings"
@@ -372,10 +373,17 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 		if !m.initialized(i) {
 			prog.needReady()
 			prog.emit("first_boot", fmt.Sprintf("实例 %d 首次开机初始化", i), progressFirstBoot)
-			m.firstBootInit(ctx, i)
+			gpuMode := ""
+			if inst.Engine == engine.Next && mode == setupLaunched {
+				gpuMode = inst.Config.Value("hw.gpu.mode")
+			}
+			m.firstBootInit(ctx, i, gpuMode)
 			r.FirstBoot = true
 			prog.readyStep(readyStepTune)
 			return
+		}
+		if inst.Engine == engine.Next && mode == setupLaunched {
+			m.guestTune().RecheckRenderer(ctx, inst)
 		}
 		// 9a) a resumed setup may already have a game in front. Only migrate HOME on a fresh launch.
 		home := m.guestHome()
