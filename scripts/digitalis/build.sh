@@ -33,11 +33,13 @@ bt=frameworks/libs/binary_translation
 cp -a "$work/src" "$work/src-candidate"
 while IFS= read -r change; do
     patch --batch --forward --fuzz=0 -d "$work/src-candidate/$bt" -p1 < "$here/$change"
+    if [[ "$change" == 0002-context.patch ]]; then
+        # Share the corrected SIMD pressure test without requiring the baseline
+        # to implement the store forwarding introduced by 0008.
+        test_src="$bt/cpu_emulation/backend/x86_64/local_guest_context_optimizer_test.cc"
+        cp "$work/src-candidate/$test_src" "$work/src/$test_src"
+    fi
 done < "$here/series"
-# Run the same regression suite, including the corrected SIMD pressure test,
-# against both implementations. Leave the baseline runtime untouched.
-test_src="$bt/cpu_emulation/backend/x86_64/local_guest_context_optimizer_test.cc"
-cp "$work/src-candidate/$test_src" "$work/src/$test_src"
 
 # Keep the host ABI and initialization semantics used by bridge/build.sh.
 flags="-O2 -g1 -fPIC -DANDROID -DNDEBUG -UDEBUG -fno-exceptions -fno-strict-aliasing"
