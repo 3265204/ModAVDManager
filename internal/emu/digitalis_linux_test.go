@@ -229,6 +229,19 @@ func TestDigitalisDoesNotAliasPlay(t *testing.T) {
 				}
 			}
 		}
+		check, err := m.Check(t.Context(), CheckOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var advice string
+		for _, item := range check.Items {
+			if item.ID == "components" {
+				advice = item.Advice
+			}
+		}
+		if !strings.Contains(advice, "system.img") || strings.Contains(advice, "modavd.exe") {
+			t.Fatalf("expected Linux advice for shared images, got %q", advice)
+		}
 		i := 1
 		if _, err := m.Create(t.Context(), CreateRequest{Index: &i}); errs.CodeOf(err) != errs.NotReady ||
 			!strings.Contains(err.Error(), "system.img") {

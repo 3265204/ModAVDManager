@@ -1024,7 +1024,8 @@ func (r *Root) MissingError(missing []string) *errs.Error {
 	}
 	if advice := CurrentPlatform().ManualSDKAdvice(); advice != "" {
 		if (slices.Contains(missing, DigitalisImageName) || slices.Contains(missing, NextSystemImageName)) && r.DigitalisConflict() {
-			return errs.New(errs.NotReady, "Digitalis 与 Google Play 共用同一个 system.img，请检查 SDK 中两个镜像的路径和链接")
+			return errs.New(errs.NotReady, "Digitalis 与 Google Play 共用同一个 system.img").
+				WithAdvice("请检查 SDK 中的路径和链接，分别安装 Digitalis 和 Google Play 镜像，确保各自使用独立的 system.img")
 		}
 		return errs.New(errs.NotReady, "这个目录里缺少："+strings.Join(missing, "、")).WithAdvice(advice)
 	}
