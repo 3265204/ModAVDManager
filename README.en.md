@@ -521,6 +521,8 @@ Linux Next launches Preview with `-no-window -no-qt`. To open an instance window
 
 To edit key mappings in the window, install the CLI from this build as `<root>/modavd` and keep it executable. Open the target app, press F10 or click the keyboard button in the title bar, add a control and choose Save and enable. Fishtank calls the manager to save the instance's `modavd-keymap.json`. Use `keymap get 0` to verify the result.
 
+A target above 60 Hz, such as `set 0 --fps 144`, sets both the minimum and peak Android refresh rates at the next cold boot. Returning to 60 Hz or lower restores the original settings at the next cold boot. Reopening a window does not apply pending changes. Actual frame rates depend on the app and hardware.
+
 There is no full Linux x64 distribution yet. The execution bridge, KernelSU, guest library patches, cloning and offline disk tools are unavailable.
 
 ## Building

@@ -107,6 +107,11 @@ func TestMain(m *testing.M) {
 			if strings.Contains(args, "boot_id") {
 				fmt.Println("6ed16d5f-1444-40ad-a42e-b0f2b84420ad")
 			}
+		case strings.HasSuffix(args, "settings --user 0 get secure modavd_refresh_rate_backup"):
+			if err := os.WriteFile(filepath.Join(dir, "refresh"), nil, 0600); err != nil {
+				panic(err)
+			}
+			fmt.Println("null")
 		case strings.HasSuffix(args, "shell sync"):
 			os.WriteFile(filepath.Join(dir, "synced"), nil, 0600)
 		case strings.HasSuffix(args, "svc power shutdown"):
@@ -323,6 +328,11 @@ func TestLinuxNextLifecycle(t *testing.T) {
 		t.Fatal("used launcher's lock in place of a missing child registration")
 	}
 	write(record, data)
+	// Leave the running guest alone when picking up a pending FPS change.
+	if err := os.Remove(filepath.Join(dir, "refresh")); err != nil {
+		t.Fatalf("no refresh sync on initial boot: %v", err)
+	}
+	run(true, "set", "0", "--fps", "144")
 	if start := run(true, "start", "0", "--headless"); start["launched"] != false {
 		t.Fatalf("adopt: %+v", start)
 	}
@@ -344,6 +354,9 @@ func TestLinuxNextLifecycle(t *testing.T) {
 			t.Fatalf("window attach: %+v, previous window PID %.0f", status, windowPID)
 		}
 		windowPID = pid
+	}
+	if _, err := os.Stat(filepath.Join(dir, "refresh")); !os.IsNotExist(err) {
+		t.Fatalf("adoption synchronized the pending refresh target, stat: %v", err)
 	}
 	run(false, "delete", "0", "--yes")
 	if stop := run(true, "stop", "0"); stop["method"] != "graceful" || stop["synced"] != true || stop["pid"] != float64(q.PID) {

@@ -435,11 +435,20 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 
 	tail := []func(){tune, shot, diskLog, dataSpace, writeback, balloon, cpuinfo, persistent, installSources, ime,
 		network, idlepoll, logs, firstBoot, keepalive, orient, trim, dlDisk, resWatch, vkMode, bake, clock}
-	// Only the ordinary first boot and orientation policy are available on
-	// the stock Linux emulator. Keep the same cancellation and progress path.
+	// The stock Linux emulator only needs unprivileged setup steps.
 	stock := setupMode == engine.SetupStock
 	if stock {
-		steps, tail = nil, []func(){firstBoot, orient}
+		refresh := func() {
+			// A running QEMU keeps its launch display mode. Its config.ini
+			// may already contain a different target for the next cold boot.
+			if mode != setupLaunched && !r.FirstBoot {
+				return
+			}
+			if !m.guestTune().SyncRefresh(ctx, inst, mode == setupLaunched) && ctx.Err() == nil {
+				m.Log.Warnf("实例 %d 未能同步 Android 刷新率，下次开机重试", i)
+			}
+		}
+		steps, tail = nil, []func(){firstBoot, orient, refresh}
 		if settings.CaptivePortalHTTPSURL != "" {
 			steps = []func(){httpsProbe}
 		}
