@@ -515,7 +515,11 @@ In `out/linux-x64/`, run `./modavd --root <directory> check` first, then use `cr
 
 Run `./modavd-gui --root <directory>` to open the desktop manager. Running it again requests focus for the existing window. Use `--browser` to open the default browser. With no desktop or with `--no-window` the manager prints the local login file URI without opening it. With neither an X11 nor a Wayland display, starting an instance from the page also selects headless mode. The current user must own `${XDG_CACHE_HOME:-$HOME/.cache}/ModAVD` with mode 0700. Do not share the login file. The manager removes it on exit.
 
-With the instance off, set `hw.gpu.mode=host` (default) or `hw.gpu.mode=software` in its `config.ini`. Both windowed and headless launches use this setting. Run `info 0` after a cold boot to check the detected renderer. Linux allows resetting the device profile to the default but cannot apply a custom profile.
+With the instance off, set `hw.gpu.mode=host` (default) or `hw.gpu.mode=software` in its `config.ini`. Both windowed and headless launches use this setting. Run `info 0` after a cold boot to check the detected renderer.
+
+Linux Next uses the system model by default. Experimental device profiles require a Play image, a matching kernel and verified KernelSU files. Place `ksuinit`, `ksud` and `kernelsu.ko` in `<root>/sdk/emulator/engine-next/kernelsu/3.3.2/android16-6.12/` for the current profile. Device profiles do not require `manager.apk`.
+
+Back up the instance and explicitly set `next_kernelsu = "on"` under `[guest]` in its `modavd.toml`, then choose a preset. First use takes one extra cold boot. Selecting the system default and cold booting restores the stock boot image and leaves installed guest files in place. With a preset active, KernelSU gives elevated access to the guest ADB shell only. Games may restrict this environment. A preset changes the reported Android manufacturer, brand and model. It cannot change hardware or guarantee higher frame rates.
 
 Linux Next launches Preview with `-no-window -no-qt`. To open an instance window from the manager or with `start 0 --window`, install Linux Fishtank and its bundled files including `lib64/` under `<root>/ui/fishtank/`. The `fishtank` file must be executable and X11 or XWayland must be available. A windowed start reports an error if the component is missing. You can still create instances and use `start 0 --headless`. If the instance is already running, `start 0 --window` opens or reuses its separate window. Run `info 0` to see the engine and window process IDs.
 
@@ -523,7 +527,7 @@ To edit key mappings in the window, install the CLI from this build as `<root>/m
 
 A target above 60 Hz, such as `set 0 --fps 144`, sets both the minimum and peak Android refresh rates at the next cold boot. Returning to 60 Hz or lower restores the original settings at the next cold boot. Reopening a window does not apply pending changes. Actual frame rates depend on the app and hardware.
 
-There is no full Linux x64 distribution yet. The execution bridge, KernelSU, guest library patches, cloning and offline disk tools are unavailable.
+There is no full Linux x64 distribution yet. The execution bridge, app root grants, guest library patches, cloning and offline disk tools are unavailable.
 
 ## Building
 

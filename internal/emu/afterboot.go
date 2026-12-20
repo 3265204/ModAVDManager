@@ -235,6 +235,22 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 		return r, err
 	}
 
+	// Install only on a cold boot we launched with an explicit preset. Never
+	// restart an adopted VM because its settings changed while it was running.
+	if mode == setupLaunched && launchWithProfile(inst, settings) {
+		if !running || m.bootStopped(i, p) {
+			return r, errBootStopped
+		}
+		restart, err := m.prepareStockProfile(ctx, inst)
+		if err != nil {
+			return r, err
+		}
+		if restart {
+			r.nextRestart = true
+			r.bootTraceReason = profileRestartReason
+			return r, nil
+		}
+	}
 	steps := []func(){
 		// 0) the notification tone off, once per instance and not in the first boot of a new one (notifysound.go,
 		//    ModAVD/ModAVD#280): first of all, before the guest posts a notification the sound would play for (the

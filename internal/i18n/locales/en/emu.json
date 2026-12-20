@@ -1532,6 +1532,7 @@
   "请选择第三方应用": "Choose a third-party app",
   "请选择要安装的 APK 文件": "Choose the APK file to install",
   "请选择要导入到的目标实例": "Select the instance to import into",
+  "请检查 sdk/emulator/engine-next/kernelsu 下的机型组件，或恢复系统默认机型后冷启动": "Check the device profile files under sdk/emulator/engine-next/kernelsu or select the system default and cold boot.",
   "请重新完整解压 ModAVD 发布包，恢复 sdk\\emulator\\engine-next\\kernelsu 里的文件": "Extract the complete ModAVD release package again to restore the files in sdk\\emulator\\engine-next\\kernelsu",
   "读 %s 失败：%v": "Reading %s failed: %v",
   "读不了 %s 已分配的区段：%v": "Cannot read the allocated ranges of %s: %v",
