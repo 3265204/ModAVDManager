@@ -2,32 +2,24 @@
 
 [English](README.en.md)
 
-[补丁列表](series) 面向 [Android 17 的 Digitalis](https://github.com/DigitalisX64/platform_frameworks_libs_binary_translation/tree/8d41ecf7d6f07191da6430ad86317fcb5b61d4be)。在 Linux x86-64 上可以构建两种产物，Bionic 版用于兼容的 AOSP 产品，glibc 版用于独立的 Linux 测试。[管理器 PR #551](https://github.com/ModAVD/ModAVDManager/pull/551) 默认的 Google Play 镜像自带另一套转译器。只编译管理器不会启用这些优化，脚本不改变管理器默认值和 Windows 路径。
+ARM64 到 x86-64 的转译优化由 [Digitalis PR #20](https://github.com/DigitalisX64/platform_frameworks_libs_binary_translation/pull/20) 提供。Linux x86-64 上可以构建两种产物。Bionic 版用于兼容的 Android 17 AOSP 产品，glibc 版用于独立的 Linux 测试。[管理器 PR #551](https://github.com/ModAVD/ModAVDManager/pull/551) 默认的 Google Play 镜像自带另一套转译器。只编译管理器不会启用这些优化，脚本不改变管理器默认值和 Windows 路径。
 
-- [0001-neon.patch](0001-neon.patch) 在两级 JIT 中缩短 NEON 可变移位序列，优化 XTN 窄化、标量高位清零、地址去标签和 NaN 检查。AVX2、SSSE3、BMI2 路径按宿主能力选择。
-- [0002-context.patch](0002-context.patch) 只扫描已占用的寄存器映射，消除基本块中只读一次的全宽拷贝。最后把异常恢复块移出正常执行路径，保留故障位置和恢复边。
-- [0003-integer.patch](0003-integer.patch) 在两级 JIT 中用条件移动实现常见整数条件选择，在高级优化器中复用比较结果，按 16 位测试 ARM 条件标志，并消除多余的 32 位寄存器拷贝和无人读取的标志保存。
-- [0004-loops.patch](0004-loops.patch) 在链表遍历和状态机中复用去标签地址，转发寄存器溢出值，合并重复的零值测试。对可证明相等的整数减法分支直接写入已知 NZCV。在控制流入口和访存恢复点保留原路径。轻量 JIT 使用 BMI2 时可用一条 BZHI 去除地址标签。
-- [0005-android-jit.patch](0005-android-jit.patch) 在无 BMI2 的宿主上复用地址掩码，成对访存时共享基址，减少移位和离开转译区间时的临时寄存器读写。每条访存指令保留自己的异常恢复点。
-- [0006-fma.patch](0006-fma.patch) 让没有硬件 FMA 的 x86-64 处理器在轻量 JIT 中执行常见的单精度标量和向量融合乘加。以双精度保存精确乘积，遇到舍入中点、极小值或特殊输入时单独处理，保留一次舍入和浮点异常状态。
-- [0007-fp-reuse.patch](0007-fp-reuse.patch) 让相邻的浮点指令复用已经写回的结果。慢路径在需要时重新加载结果，除法和平方根继续处理默认 NaN。
-- [0008-integer-branches.patch](0008-integer-branches.patch) 优化无符号边界比较、整数条件选择和短距离寄存器溢出。直接跳入条件分支、输入符号不确定或访存形式无法识别时保留原路径。
-- [0009-fp-lanes.patch](0009-fp-lanes.patch) 修正解释器对按索引取数的向量融合乘加的异常处理。两级 JIT 在计算两路单精度向量时仅使用有效通道，避免高位的无效数据触发额外的浮点异常。
-- [0010-copy-width.patch](0010-copy-width.patch) 保留 32 位写入对寄存器高半部分的清零。后续的拷贝指令可能使用 64 位寄存器，即使寄存器类别标注为 32 位。
+[revisions.sh](revisions.sh) 固定了两种构建共用的原版和优化版提交。原版已包含上游的寄存器重命名与地址计算优化。优化版直接取自 Digitalis 的 PR 提交，不跟随分支变动。两级 JIT 减少了链表和状态机循环里的地址掩码、寄存器拷贝和标志读写，也优化了 NEON 与单精度融合乘加。
 
 ## 构建 Android 17 原生桥
 
-在 Linux x86-64 上从管理器仓库根目录执行。需要 Git、Bash、Python 3、GNU patch 和 coreutils、debugfs、fsck.erofs 及常规 AOSP 编译工具。为精简的 AOSP 源码、两份构建目录和镜像下载预留磁盘空间。路径不能包含空白字符。上游下载命令需要数 GB 流量，后续可以复用未修改的源码目录和两份依赖库目录。
+在 Linux x86-64 上从管理器仓库根目录执行。需要 Git、Bash、Python 3、GNU coreutils、debugfs、fsck.erofs 及常规 AOSP 编译工具。为精简的 AOSP 源码、两份构建目录和镜像下载预留磁盘空间。路径不能包含空白字符。上游下载命令需要数 GB 流量，后续可以复用未修改的源码目录和两份依赖库目录。
 
 ```sh
 set -eu
 d="$PWD/scripts/digitalis"
+. "$d/revisions.sh"
 work=$(mktemp -d "$HOME/digitalis.XXXXXX")
 tools="$work/digitalis_prebuilts"
 git clone https://github.com/DigitalisX64/digitalis_prebuilts.git "$tools"
 git -C "$tools" checkout --detach 631dc9b3fae1a55bff2aa9f67bc546a09c3365fc
 python3 "$tools/scripts/fetch_source.py" --android android17 --jobs 4 \
-    --top "$work/src" --bt-ref 8d41ecf7d6f07191da6430ad86317fcb5b61d4be
+    --top "$work/src" --bt-ref "$digitalis_base"
 python3 "$tools/scripts/fetch_aosp_libs.py" --android android17 \
     --framework-out "$work/framework" --guest-out "$work/guest"
 "$d/build-android.sh" --baseline "$tools" "$work/src" "$work/framework" "$work/guest" "$work"
@@ -37,7 +29,7 @@ candidate=$(echo "$work"/digitalis-candidate.*)
 "$d/workloads/build-android.sh" "$base/aosp" "$work/cpu"
 ```
 
-每次都在新目录构建，执行上游宿主测试，然后将 74 项产物打包到 `bundle/` 并校验。包内的 `SOURCES.json` 记录了输入库和所用补丁的哈希。脚本不会刷机或改写现有镜像。
+两次构建复用同一份精简 AOSP 源码。优化版通过上游下载工具单独拉取固定版本的转译器，只替换工作目录中的副本。每次构建都执行上游宿主测试，然后将 74 项产物打包到 `bundle/` 并校验。包内的 `SOURCES.json` 记录了转译器提交号、打包工具版本和输入库的哈希。脚本不会刷机或改写现有镜像。
 
 分别把两个构建目录中 `bundle/digitalis-prebuilts/` 的内容放到对应 AOSP 产品源码的 `vendor/digitalis/prebuilts/`。按照 [Digitalis 集成说明](https://github.com/DigitalisX64/digitalis_prebuilts/tree/631dc9b3fae1a55bff2aa9f67bc546a09c3365fc#integrating-into-an-x86_64-aosp-product) 在 `BoardConfig.mk` 里声明客体 ABI。
 
@@ -120,12 +112,11 @@ d=scripts/digitalis
 LIBCXX=/path/to/libcxx "$d/build.sh" "$tmp/droiduin"
 work=$(echo "$tmp"/droiduin/target/bridge/compare.*)
 ulimit -c 0
-"$work/candidate/bin/berberis_arm64_host_tests" --gtest_filter='*Heavy*:*Lite*'
 "$d/workloads/build.sh" "$work"
 python3 -B "$d/workloads/run.py" "$work" --runs 11
 ```
 
-构建时自动运行局部优化器和拷贝测试，比较优化前后的中间表示。可用 `"$d/measure.sh" "$work"` 单独重测。合成块含 193 条指令，访问 8 个客体槽位。每个进程先预热 100 个块，再对 1,000 个新块单独计时局部访问消除阶段，取七对交替进程均值的中位数。该时间只覆盖一个编译阶段。
+脚本先选择 Digitalis 提交，再由 Droiduin 应用 glibc 兼容改动。构建时自动运行两级 JIT 的宿主测试，优化版还会运行寄存器溢出、拷贝和局部优化器测试。两版的输入和输出中间表示会逐字节比较。可用 `"$d/measure.sh" "$work"` 单独重测。合成块含 193 条指令，访问 8 个客体槽位。每个进程先预热 100 个块，再对 1,000 个新块单独计时局部访问消除阶段，取七对交替进程均值的中位数。该时间只覆盖一个编译阶段。
 
 程序测试使用同一份 [C 源码](workloads/cpu.c)，ARM64 采用基准指令集，原生 x64 使用 `-mcpu=native`。原生、基线和优化版轮换执行，每个进程运行 30 轮，全部校验结果，去掉前 10 轮后取中位数，再取各进程的中位数。吞吐占比等于原生耗时除以转译耗时。数据和二进制哈希写入 `$work/comparison.json`。这些 CPU 负载不含 Android 图形栈，不能推算游戏帧率。
 

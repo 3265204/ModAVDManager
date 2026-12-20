@@ -2,32 +2,24 @@
 
 [简体中文](README.md)
 
-The patch [series](series) targets [Digitalis for Android 17](https://github.com/DigitalisX64/platform_frameworks_libs_binary_translation/tree/8d41ecf7d6f07191da6430ad86317fcb5b61d4be). It builds on x86-64 Linux for two environments. Use the Bionic bundle in a compatible AOSP product. The glibc runner is for standalone Linux tests. The Google Play image used by [manager PR #551](https://github.com/ModAVD/ModAVDManager/pull/551) ships a different translator. Building the manager alone does not enable these changes. The scripts leave Windows and the manager defaults untouched.
+[Digitalis PR #20](https://github.com/DigitalisX64/platform_frameworks_libs_binary_translation/pull/20) provides the ARM64 to x86-64 translation changes. Build the Bionic bundle on Linux x86-64 for a compatible Android 17 AOSP product, or build the glibc runner for standalone Linux tests. The Google Play image used by [manager PR #551](https://github.com/ModAVD/ModAVDManager/pull/551) ships a different translator. Building the manager alone does not enable these changes. The scripts leave Windows and the manager defaults untouched.
 
-- [0001-neon.patch](0001-neon.patch) shortens NEON variable shifts in both JIT tiers, optimizes XTN narrowing, clears upper scalar bits and simplifies pointer untagging and NaN checks. The AVX2, SSSE3 and BMI2 paths check host capabilities.
-- [0002-context.patch](0002-context.patch) scans only populated guest register mappings and forwards full-width copies with a single read inside a basic block. A final layout pass moves cold blocks out of the normal path while preserving fault locations and recovery edges.
-- [0003-integer.patch](0003-integer.patch) uses conditional moves for common integer selects in both JIT tiers. The heavy optimizer reuses comparison flags, tests ARM flags at their stored 16-bit width, and removes redundant 32-bit register copies and unused flag captures.
-- [0004-loops.patch](0004-loops.patch) reuses untagged addresses, forwards short-lived spills, and removes duplicate zero tests in pointer and state-machine loops. Integer subtraction on a proven equality edge yields a constant NZCV value. The optimizer preserves direct entries and memory recovery points. The lite tier can strip pointer tags with BZHI on BMI2 hosts.
-- [0005-android-jit.patch](0005-android-jit.patch) shares address masking on hosts without BMI2, reuses a common base for paired accesses and reduces temporary register traffic for shifts and region exits. Each memory instruction keeps its own recovery point.
-- [0006-fma.patch](0006-fma.patch) keeps common scalar and vector single-precision fused multiply-adds in the Lite JIT on x86-64 CPUs without hardware FMA. It forms exact products in binary64 and handles rounding midpoints, tiny results and special inputs separately to preserve single rounding and floating-point exceptions.
-- [0007-fp-reuse.patch](0007-fp-reuse.patch) forwards committed results between adjacent floating-point instructions. The slow path reloads results on demand. Division and square root still handle default NaNs.
-- [0008-integer-branches.patch](0008-integer-branches.patch) improves unsigned bounds checks, integer conditional selects and short-lived spills. The optimizer retains the original paths for direct branch entries, uncertain operand signs and unrecognized memory operands.
-- [0009-fp-lanes.patch](0009-fp-lanes.patch) preserves floating-point status when the interpreter executes indexed vector multiply-adds. For two-lane single-precision operations, both JIT tiers keep inactive lanes from raising spurious exceptions.
-- [0010-copy-width.patch](0010-copy-width.patch) preserves the zero extension of a 32-bit write when a subsequent copy can use the full 64-bit register. The copy may be classified as a 32-bit operation even when it emits a 64-bit move.
+[revisions.sh](revisions.sh) pins the baseline and candidate commits for both builds. The baseline already includes upstream register renaming and address folding. The candidate uses a specific Digitalis PR commit and does not track a moving branch. The JITs reduce address masking, register copies and flag handling in pointer walks and state machines. Other changes optimize NEON and single-precision fused multiply-add.
 
 ## Build the Android 17 Native Bridge
 
-Run from the manager repository root on Linux x86-64. Use Git, Bash, Python 3, GNU patch and coreutils, debugfs, fsck.erofs and the usual AOSP host build tools. Use a filesystem with space for the reduced AOSP source, two builds and the image downloads. Paths must have no whitespace. The upstream fetch commands download several gigabytes. Reuse the unmodified source tree and the two library directories in subsequent runs.
+Run from the manager repository root on Linux x86-64. Use Git, Bash, Python 3, GNU coreutils, debugfs, fsck.erofs and the usual AOSP host build tools. Use a filesystem with space for the reduced AOSP source, two builds and the image downloads. Paths must have no whitespace. The upstream fetch commands download several gigabytes. Reuse the unmodified source tree and the two library directories in subsequent runs.
 
 ```sh
 set -eu
 d="$PWD/scripts/digitalis"
+. "$d/revisions.sh"
 work=$(mktemp -d "$HOME/digitalis.XXXXXX")
 tools="$work/digitalis_prebuilts"
 git clone https://github.com/DigitalisX64/digitalis_prebuilts.git "$tools"
 git -C "$tools" checkout --detach 631dc9b3fae1a55bff2aa9f67bc546a09c3365fc
 python3 "$tools/scripts/fetch_source.py" --android android17 --jobs 4 \
-    --top "$work/src" --bt-ref 8d41ecf7d6f07191da6430ad86317fcb5b61d4be
+    --top "$work/src" --bt-ref "$digitalis_base"
 python3 "$tools/scripts/fetch_aosp_libs.py" --android android17 \
     --framework-out "$work/framework" --guest-out "$work/guest"
 "$d/build-android.sh" --baseline "$tools" "$work/src" "$work/framework" "$work/guest" "$work"
@@ -37,7 +29,7 @@ candidate=$(echo "$work"/digitalis-candidate.*)
 "$d/workloads/build-android.sh" "$base/aosp" "$work/cpu"
 ```
 
-Each invocation builds in a fresh directory, runs the upstream host tests, then packages and verifies the 74 artifacts under `bundle/`. The bundle includes `SOURCES.json` with hashes for the input libraries and applied patches. The scripts neither flash a device nor replace files in an existing image.
+Both builds reuse one reduced AOSP source tree. The candidate uses the upstream fetcher to download only the pinned translator and replace its private copy. Each build runs the upstream host tests, then packages and verifies 74 artifacts under `bundle/`. The bundled `SOURCES.json` records the translator commit, packaging revision and input library hashes. The scripts neither flash a device nor replace files in an existing image.
 
 For each image, put the contents of `bundle/digitalis-prebuilts/` in `vendor/digitalis/prebuilts/` in a separate, matching AOSP product tree. Follow the [Digitalis integration instructions](https://github.com/DigitalisX64/digitalis_prebuilts/tree/631dc9b3fae1a55bff2aa9f67bc546a09c3365fc#integrating-into-an-x86_64-aosp-product). Declare the guest ABI in `BoardConfig.mk`.
 
@@ -120,12 +112,11 @@ d=scripts/digitalis
 LIBCXX=/path/to/libcxx "$d/build.sh" "$tmp/droiduin"
 work=$(echo "$tmp"/droiduin/target/bridge/compare.*)
 ulimit -c 0
-"$work/candidate/bin/berberis_arm64_host_tests" --gtest_filter='*Heavy*:*Lite*'
 "$d/workloads/build.sh" "$work"
 python3 -B "$d/workloads/run.py" "$work" --runs 11
 ```
 
-The build runs the local optimizer and copy tests and compares input and output IR. Rerun this part with `"$d/measure.sh" "$work"`. Each synthetic block contains 193 instructions and accesses eight guest slots. Each process warms up on 100 blocks and times only local guest access elimination on 1,000 fresh blocks. The result is the median of process means across seven alternating pairs. This isolates a single compiler pass.
+The script selects each Digitalis commit before Droiduin applies its glibc compatibility changes. Both builds run host tests for the two JITs. The candidate also runs the spill, copy and local optimizer tests. The script compares the input and output IR byte for byte across builds. Rerun this part with `"$d/measure.sh" "$work"`. Each synthetic block contains 193 instructions and accesses eight guest slots. Each process warms up on 100 blocks and times only local guest access elimination on 1,000 fresh blocks. The result is the median of process means across seven alternating pairs. This isolates a single compiler pass.
 
 The program benchmark builds the same [C source](workloads/cpu.c) for baseline ARM64 and native x64 with `-mcpu=native`. It rotates native, baseline and candidate runs and checks all 30 iterations per process. After discarding 10 warmup iterations it takes the median per process, then the median across processes. Relative throughput equals native time divided by translated time. Raw data and binary hashes go to `$work/comparison.json`. These CPU workloads exclude the Android graphics stack and cannot predict game frame rates.
 

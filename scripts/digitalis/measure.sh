@@ -6,9 +6,13 @@ cd -- "${1:?usage: measure.sh COMPARISON_DIRECTORY}"
 for variant in baseline candidate; do
     echo "Testing $variant"
     # An inherited loader search path could select the same runtime for both.
-    LD_LIBRARY_PATH="$PWD/$variant/lib" "$variant/bin/context_tests" | tee "$variant/context-tests.log"
+    LD_LIBRARY_PATH="$PWD/$variant/lib" "$variant/bin/berberis_arm64_host_tests" \
+        --gtest_filter='*Heavy*:*Lite*:MachineIR*:RegAllocSpillTest.*' | tee "$variant/host-tests.log"
     LD_LIBRARY_PATH="$PWD/$variant/lib" "$variant/bin/context_latency" --dump-ir > "$variant/ir.log"
 done
+# The candidate links the backend checks into the standard host test binary.
+grep -Fq 'MachineIRForwardCopiesTest.KeepZeroExtensionBeforeGeneralReg32Copy' candidate/host-tests.log
+grep -Fq 'RegAllocSpillTest.' candidate/host-tests.log
 cmp baseline/ir.log candidate/ir.log
 echo "Input and output IR match"
 for attempt in {1..7}; do

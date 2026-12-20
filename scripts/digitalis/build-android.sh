@@ -13,7 +13,11 @@ if (( $# != 5 )); then
 fi
 here=$(cd -- "$(dirname -- "$0")" && pwd -P)
 packaging=631dc9b3fae1a55bff2aa9f67bc546a09c3365fc
-bt=8d41ecf7d6f07191da6430ad86317fcb5b61d4be
+source "$here/revisions.sh"
+bt=$digitalis_candidate
+if [[ $mode == baseline ]]; then
+    bt=$digitalis_base
+fi
 source_top=$(cd -- "$2" && pwd -P)
 parent=$(cd -- "$5" && pwd -P)
 if [[ "$parent/" == "$source_top/"* || "$parent" =~ [[:space:]] ]]; then
@@ -28,21 +32,30 @@ mkdir -p "$top" "$work/packaging" "$work/home"
 # Extract only the pinned tools, including when the provided checkout is dirty.
 git -C "$1" archive "$packaging" | tar -xf - -C "$work/packaging"
 export PYTHONDONTWRITEBYTECODE=1
-python3 -I - "$source_top" "$work" "$here" "$3" "$4" "$mode" "$bt" "$packaging" <<'PY'
+python3 -I - "$source_top" "$work" "$3" "$4" "$mode" "$bt" "$digitalis_base" "$packaging" <<'PY'
 import hashlib
 import json
 from pathlib import Path
 import sys
 
-src, work, here, framework, guest = map(Path, sys.argv[1:6])
-mode, bt, tools = sys.argv[6:]
+src, work, framework, guest = map(Path, sys.argv[1:5])
+mode, bt, base, tools = sys.argv[5:]
 sys.path.insert(0, str(work / 'packaging/scripts'))
 from fetch_aosp_libs import FRAMEWORK_LIBS, GUEST_LIBS_FROM_IMAGE, elf_machine
+from fetch_source import fetch_project
+import lock
 
 manifest = json.loads((src / '.digitalis-sources.json').read_text())
-project = manifest['projects']['frameworks/libs/binary_translation']
-if (manifest['android'], manifest['api'], project['commit']) != ('android17', 37, bt):
+project = manifest['projects'][lock.TRANSLATOR_PATH]
+pinned = lock.get_project(lock.get_version(lock.load_lock(), 'android17'), lock.TRANSLATOR_PATH)
+if ((manifest['android'], manifest['api']) != ('android17', 37)
+        or project['url'] != pinned['url'] or project['commit'] not in (base, bt)):
     raise SystemExit('Expected the pinned Digitalis Android 17 reduced source tree')
+# Reuse the same AOSP download for both builds. Fetch only the translator
+# from the locked upstream URL, never from a URL supplied by the caller.
+if project['commit'] != bt:
+    fetch_project(work / 'override', dict(pinned, commit=bt), (), ())
+    project.update(commit=bt, ref=bt)
 inputs = {}
 for directory, libs, arch, dest in ((framework, FRAMEWORK_LIBS, 62, 'framework'),
                                     (guest, GUEST_LIBS_FROM_IMAGE, 183, 'guest')):
@@ -53,11 +66,7 @@ for directory, libs, arch, dest in ((framework, FRAMEWORK_LIBS, 62, 'framework')
             raise SystemExit(f'Wrong ELF architecture for {directory / name}')
         (work / dest / name).write_bytes(data)
         inputs[f'{dest}/{name}'] = hashlib.sha256(data).hexdigest()
-patches = {}
-if mode == 'candidate':
-    for name in (here / 'series').read_text().splitlines():
-        patches[name] = hashlib.sha256((here / name).read_bytes()).hexdigest()
-manifest['modavd'] = dict(mode=mode, packaging=tools, patches=patches, libraries=inputs)
+manifest['modavd'] = dict(mode=mode, packaging=tools, libraries=inputs)
 (work / 'sources.json').write_text(json.dumps(manifest, indent=2) + '\n')
 PY
 
@@ -66,10 +75,9 @@ for path in "$source_top"/*; do
     [[ ${path##*/} == out ]] || cp -a --reflink=auto -- "$path" "$top/"
 done
 translation="$top/frameworks/libs/binary_translation"
-if [[ $mode == candidate ]]; then
-    while IFS= read -r change; do
-        patch --batch --forward --fuzz=0 -d "$translation" -p1 < "$here/$change"
-    done < "$here/series"
+if [[ -d "$work/override" ]]; then
+    mv "$translation" "$work/input-translation"
+    mv "$work/override/frameworks/libs/binary_translation" "$translation"
 fi
 
 # Isolate Soong from any parent go.mod. Limit build parallelism on large hosts.
@@ -85,7 +93,7 @@ config="$translation/berberis_config.mk"
 python3 "$tools/package_bundle.py" package --config-mk "$config" \
     --product-out "$top/out/target/product/digitalis_prebuilts" --guest-libs "$work/guest" \
     --out "$work/bundle" --android android17 --date "$(date -u +%F)" --username local-build \
-    --sources "$work/sources.json" --license "$top/digitalis/LICENSE" --bt-ref "modavd-$mode"
+    --sources "$work/sources.json" --license "$top/digitalis/LICENSE" --bt-ref "$bt"
 python3 "$tools/verify_bundle.py" "$work"/bundle/digitalis-prebuilts-*.tar.gz \
     --top "$top" --config-mk "$config"
 sha256sum "$work/bundle/digitalis-prebuilts/system/lib64/libberberis_arm64.so"

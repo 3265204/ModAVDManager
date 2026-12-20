@@ -1,7 +1,7 @@
 // Appended to Droiduin's generated Android.bp in each private source tree.
 // Link the local pass through the same ARM64 runtime as the program runner.
-cc_defaults {
-    name: "modavd_pass_defaults",
+cc_binary_host {
+    name: "context_latency",
     defaults: ["berberis_guest_agnostic_defaults_64"],
     cflags: [
         "-DBERBERIS_GUEST_FRONTEND_EMITS_NON_SSA",
@@ -14,23 +14,5 @@ cc_defaults {
         "libberberis_runtime_primitives_headers",
     ],
     shared_libs: ["libberberis_arm64"],
-}
-
-cc_binary_host {
-    name: "context_latency",
-    defaults: ["modavd_pass_defaults"],
     srcs: ["latency.cc"],
-}
-
-cc_test_host {
-    name: "context_tests",
-    defaults: ["modavd_pass_defaults"],
-    srcs: [
-        "frameworks/libs/binary_translation/cpu_emulation/backend/x86_64/local_guest_context_optimizer_test.cc",
-        "frameworks/libs/binary_translation/cpu_emulation/backend/x86_64/rename_copy_uses_order_test.cc",
-        "frameworks/libs/binary_translation/cpu_emulation/backend/x86_64/remove_nop_reg_moves_test.cc",
-        // Only the patched source tree has tests for the new spill pass.
-        "frameworks/libs/binary_translation/cpu_emulation/backend/common/reg_alloc_spill*_test.cc",
-    ],
-    whole_static_libs: ["libberberis_tests_main"],
 }
