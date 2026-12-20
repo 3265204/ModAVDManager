@@ -494,13 +494,34 @@ Run `./build.sh` to build both the CLI and desktop manager. Only the desktop bui
 
 Use a separate, writable root directory that already exists. Under its `sdk/`, install the official Linux Emulator 37.3.10, platform-tools and the Android 17 (API 37) Google Play x86_64 system image at `system-images/android-37.0/google_apis_playstore/x86_64/`, or point `sdkRoot` in `mas-avd.json` at that SDK. You need readable `/proc`, KVM access and enough free disk space. Forced termination also requires `pidfd_open` and `pidfd_send_signal` (Linux 5.3 or later, permitted by system policy). Without them the manager refuses to force termination rather than signalling a numeric PID.
 
+Linux Next also requires the official Linux x64 Android Emulator Preview 37.1.11 (SDK package `emulators;17204250`, QEMU 11.0.2). Copy the entire contents of the preview archive's `emulator/` directory into `sdk/emulator/engine-next/`, preserving the directory structure and executable permissions. Use the same layout under `sdkRoot` for an external SDK. The manager launches only Preview. The regular SDK supplies dependencies such as `qemu-img`.
+
+```text
+sdk/emulator/
+├── emulator
+├── qemu-img
+├── source.properties
+└── engine-next/
+    ├── emulator
+    ├── emulator-check
+    ├── source.properties
+    ├── bin/qemu-system-x86_64
+    └── …
+```
+
+**Keep existing instances when upgrading.** Shut them down with the previous manager and back up their data. Preview uses `userdata.img` and cannot directly boot older instances with `userdata-qemu.img` or its overlay. Create a new Next instance. The manager leaves old disks in place without converting or deleting them.
+
 In `out/linux-x64/`, run `./modavd --root <directory> check` first, then use `create`, `list`, `set`, `start 0 --headless`, `status 0` and `stop 0` to manage instances. Linux supports only `next`, which is selected automatically. The root uses private ADB by default and does not register with port 5037.
 
 Run `./modavd-gui --root <directory>` to open the desktop manager. Running it again requests focus for the existing window. Use `--browser` to open the default browser. With no desktop or with `--no-window` the manager prints the local login file URI without opening it. With neither an X11 nor a Wayland display, starting an instance from the page also selects headless mode. The current user must own `${XDG_CACHE_HOME:-$HOME/.cache}/ModAVD` with mode 0700. Do not share the login file. The manager removes it on exit.
 
 With the instance off, set `hw.gpu.mode=host` (default) or `hw.gpu.mode=software` in its `config.ini`. Both windowed and headless launches use this setting. Run `info 0` after a cold boot to check the detected renderer. Linux allows resetting the device profile to the default but cannot apply a custom profile.
 
-Linux launches the official SDK `emulator` in its own window. There is no full Linux x64 distribution yet. The execution bridge, KernelSU, guest library patches, cloning and offline disk tools are unavailable.
+Linux Next launches Preview with `-no-window -no-qt`. To open an instance window from the manager or with `start 0 --window`, install Linux Fishtank and its bundled files including `lib64/` under `<root>/ui/fishtank/`. The `fishtank` file must be executable and X11 or XWayland must be available. A windowed start reports an error if the component is missing. You can still create instances and use `start 0 --headless`. If the instance is already running, `start 0 --window` opens or reuses its separate window. Run `info 0` to see the engine and window process IDs.
+
+To edit key mappings in the window, install the CLI from this build as `<root>/modavd` and keep it executable. Open the target app, press F10 or click the keyboard button in the title bar, add a control and choose Save and enable. Fishtank calls the manager to save the instance's `modavd-keymap.json`. Use `keymap get 0` to verify the result.
+
+There is no full Linux x64 distribution yet. The execution bridge, KernelSU, guest library patches, cloning and offline disk tools are unavailable.
 
 ## Building
 
