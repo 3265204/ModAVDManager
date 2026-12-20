@@ -455,9 +455,9 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 	stock := setupMode == engine.SetupStock
 	if stock {
 		refresh := func() {
-			// A running QEMU keeps its launch display mode. Its config.ini
-			// may already contain a different target for the next cold boot.
-			if mode != setupLaunched && !r.FirstBoot {
+			// Finish a cancelled cold boot, but leave ordinary adoption and
+			// guest-only reboots alone. Resumes read QEMU's hardware snapshot.
+			if mode != setupLaunched && mode != setupOwed && !r.FirstBoot {
 				return
 			}
 			if !m.guestTune().SyncRefresh(ctx, inst, mode == setupLaunched) && ctx.Err() == nil {

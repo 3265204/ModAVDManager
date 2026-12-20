@@ -17,6 +17,8 @@ import (
 	"time"
 
 	"modavd/internal/adb"
+	"modavd/internal/emu/boot"
+	"modavd/internal/emu/watch"
 	"modavd/internal/host"
 	"modavd/internal/root"
 )
@@ -105,13 +107,35 @@ func TestMain(m *testing.M) {
 		case strings.Contains(args, "getprop sys.boot_completed"):
 			fmt.Println("1")
 			if strings.Contains(args, "boot_id") {
-				fmt.Println("6ed16d5f-1444-40ad-a42e-b0f2b84420ad")
+				if id, err := os.ReadFile(filepath.Join(dir, "guest-boot-id")); err == nil {
+					fmt.Println(string(id))
+				} else {
+					fmt.Println("6ed16d5f-1444-40ad-a42e-b0f2b84420ad")
+				}
 			}
 		case strings.HasSuffix(args, "settings --user 0 get secure modavd_refresh_rate_backup"):
 			if err := os.WriteFile(filepath.Join(dir, "refresh"), nil, 0600); err != nil {
 				panic(err)
 			}
-			fmt.Println("null")
+			if _, err := os.Stat(filepath.Join(dir, "refresh-backup")); err == nil {
+				fmt.Println("null:null")
+			} else {
+				fmt.Println("null")
+			}
+		case strings.HasSuffix(args, "settings --user 0 get system min_refresh_rate"):
+			if _, err := os.Stat(filepath.Join(dir, "refresh-restored")); err == nil {
+				fmt.Println("null\nnull")
+			} else {
+				fmt.Println("144.0\n144.0")
+			}
+		case strings.HasSuffix(args, "settings --user 0 delete system peak_refresh_rate && settings --user 0 delete system min_refresh_rate"):
+			if err := os.WriteFile(filepath.Join(dir, "refresh-restored"), nil, 0600); err != nil {
+				panic(err)
+			}
+		case strings.HasSuffix(args, "settings --user 0 delete secure modavd_refresh_rate_backup"):
+			if err := os.Remove(filepath.Join(dir, "refresh-backup")); err != nil {
+				panic(err)
+			}
 		case strings.HasSuffix(args, "shell sync"):
 			os.WriteFile(filepath.Join(dir, "synced"), nil, 0600)
 		case strings.HasSuffix(args, "svc power shutdown"):
@@ -335,6 +359,53 @@ func TestLinuxNextLifecycle(t *testing.T) {
 	run(true, "set", "0", "--fps", "144")
 	if start := run(true, "start", "0", "--headless"); start["launched"] != false {
 		t.Fatalf("adopt: %+v", start)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "refresh")); !os.IsNotExist(err) {
+		t.Fatalf("ordinary adoption touched refresh settings: %v", err)
+	}
+	// Model the marker left by a cancelled cold boot on an initialized
+	// instance. Android still has 144 Hz settings, QEMU started at 60 Hz,
+	// and config.ini already requests 144 Hz again for the following boot.
+	store := boot.SetupStore{Root: r}
+	marker, err := json.Marshal(boot.SetupMarker{
+		QemuPID: q.PID, QemuCreated: q.Created, ValidUntil: time.Now().Add(time.Minute).Unix(),
+		Orientation: "landscape",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(store.Path(0), marker)
+	write(filepath.Join(r.AvdHome(), "mas_0.avd", "hardware-qemu.ini"), []byte("hw.lcd.vsync = 60\n"))
+	write(filepath.Join(dir, "refresh-backup"), nil)
+	if start := run(true, "start", "0", "--headless"); start["launched"] != false {
+		t.Fatalf("resuming setup relaunched QEMU: %+v", start)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "refresh-restored")); err != nil {
+		t.Fatalf("resumed cold boot did not restore Android refresh settings: %v", err)
+	}
+	for _, path := range []string{store.Path(0), filepath.Join(dir, "refresh-backup")} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("resumed setup left %s: %v", path, err)
+		}
+	}
+	if err := os.Remove(filepath.Join(dir, "refresh")); err != nil {
+		t.Fatal(err)
+	}
+	// A guest-only reboot also owes setup, but the display never restarted.
+	records := watch.Service{Root: r}
+	const nextID = "51aa2091-98e2-4526-a624-d0f0c379ad43"
+	if before, ok := records.ReadBootRecord(0); !ok || !before.GuestRebooted(q, nextID) {
+		t.Fatalf("missing previous boot identity: %+v", before)
+	}
+	write(filepath.Join(dir, "guest-boot-id"), []byte(nextID))
+	if start := run(true, "start", "0", "--headless"); start["launched"] != false {
+		t.Fatalf("guest reboot relaunched QEMU: %+v", start)
+	}
+	if after, ok := records.ReadBootRecord(0); !ok || !after.Names(q) || after.BootID != nextID {
+		t.Fatalf("guest reboot not recorded: %+v", after)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "refresh")); !os.IsNotExist(err) {
+		t.Fatalf("guest reboot touched refresh settings: %v", err)
 	}
 	run(false, "start", "0", "--window")
 	layout := r.WindowProgramLayout()

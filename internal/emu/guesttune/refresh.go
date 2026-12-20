@@ -24,7 +24,7 @@ var refreshPair = regexp.MustCompile(`^(null|[0-9]{1,6}(\.[0-9]+)?):(null|[0-9]{
 func (m Service) SyncRefresh(ctx context.Context, inst *avd.Instance, launched bool) bool {
 	hz := inst.FPS()
 	if !launched {
-		// Resuming first-time setup: config.ini may already describe the
+		// Resuming setup: config.ini may already describe the
 		// next cold boot. Only use the running engine's hardware snapshot.
 		hw, err := avd.ReadIni(filepath.Join(inst.Dir, "hardware-qemu.ini"))
 		if err != nil || hw.Value("hw.lcd.vsync") == "" {
