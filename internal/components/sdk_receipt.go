@@ -257,6 +257,9 @@ type sdkComponentSummary struct {
 // Runtime readiness remains independent of receipts from the acquisition step.
 func VerifyMacOSSDK(ctx context.Context, sdk, licenses string) (map[string]sdkComponentSummary, error) {
 	result := make(map[string]sdkComponentSummary)
+	if licenses == "" {
+		return nil, fmt.Errorf("missing bundled license directory")
+	}
 	for _, c := range root.DarwinComponents() {
 		if err := verifySDKComponent(ctx, c, sdk, licenses); err != nil {
 			return nil, fmt.Errorf("SDK component %s: %w", c.ID, err)
@@ -266,6 +269,35 @@ func VerifyMacOSSDK(ctx context.Context, sdk, licenses string) (map[string]sdkCo
 	return result, nil
 }
 
+// finishPlayStore publishes a flat set of pinned files plus metadata. There
+// is no archive receipt for these files. Check the exact directory instead.
+func workspaceStoreComplete(ctx context.Context, c root.SDKComponent, dir string) bool {
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != len(c.KeyHashes)+1 || len(c.KeyHashes) != len(c.KeyFiles) {
+		return false
+	}
+	for _, entry := range entries {
+		info, err := entry.Info()
+		if err != nil || !info.Mode().IsRegular() || info.Size() == 0 || ctx.Err() != nil {
+			return false
+		}
+		if entry.Name() == "source.properties" {
+			continue
+		}
+		want, ok := c.KeyHashes[entry.Name()]
+		if !ok {
+			return false
+		}
+		sum, err := hashSDKFile(ctx, filepath.Join(dir, entry.Name()), info)
+		if err != nil || !strings.EqualFold(sum, want) {
+			return false
+		}
+	}
+	return c.MetadataMatches(dir)
+}
+
+// Workspaces use receipts from the local SDK fetch. Only copied package
+// SDKs have a separate bundle of license text to compare against them.
 func verifySDKComponent(ctx context.Context, c root.SDKComponent, sdk, licenses string) error {
 	dir := sdk
 	for _, part := range append([]string{""}, strings.Split(filepath.ToSlash(c.Target), "/")...) {
@@ -283,9 +315,11 @@ func verifySDKComponent(ctx context.Context, c root.SDKComponent, sdk, licenses 
 		receipt.Revision != c.Version || receipt.Archive != sdkArchiveFor(c) || !receipt.License.matches(c) {
 		return fmt.Errorf("receipt does not match the pinned component or accepted license")
 	}
-	license, err := os.ReadFile(filepath.Join(licenses, c.LicenseID+".txt"))
-	if err != nil || LicenseSHA256(string(license)) != receipt.License.SHA256 {
-		return fmt.Errorf("bundled license text does not match the receipt: %s", c.LicenseID)
+	if licenses != "" {
+		license, err := os.ReadFile(filepath.Join(licenses, c.LicenseID+".txt"))
+		if err != nil || LicenseSHA256(string(license)) != receipt.License.SHA256 {
+			return fmt.Errorf("bundled license text does not match the receipt: %s", c.LicenseID)
+		}
 	}
 	actualFiles, err := sdkFiles(ctx, dir)
 	if err != nil {
