@@ -107,6 +107,7 @@ type ArgsOptions struct {
 	NextRamdisk         string
 	NextServiceID       string
 	NextDeviceProfile   string
+	NextLinkerAlias     bool
 	NextHostComposerOff bool   // opt out of gfxstream composition on this Next boot
 	NextBalloon         bool   // enable free page reporting on this Next boot
 	Headless            bool   // no window
@@ -160,6 +161,9 @@ func NextArgs(avdName string, console, memoryMB int, o ArgsOptions, qemuExtra ..
 		if o.NextRamdisk != "" {
 			if profile, ok := avd.LookupDeviceProfile(o.NextDeviceProfile); ok {
 				args[len(args)-1] += " " + avd.DeviceProfileBootArg + profile.ID
+			}
+			if o.NextLinkerAlias {
+				args[len(args)-1] += " " + contract.NextLinkerBootArg
 			}
 			if emubridge.IsDigest(o.NextServiceID) {
 				args[len(args)-1] += " " + contract.NextServiceBootArg + o.NextServiceID

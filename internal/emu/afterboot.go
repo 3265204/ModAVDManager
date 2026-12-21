@@ -17,6 +17,7 @@ import (
 	"modavd/internal/adb"
 	"modavd/internal/avd"
 	"modavd/internal/engine"
+	"modavd/internal/errs"
 	"modavd/internal/guest"
 	"modavd/internal/host"
 	"modavd/internal/instsettings"
@@ -235,19 +236,36 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 		return r, err
 	}
 
-	// Install only on a cold boot we launched with an explicit preset. Never
-	// restart an adopted VM because its settings changed while it was running.
-	if mode == setupLaunched && launchWithProfile(inst, settings) {
-		if !running || m.bootStopped(i, p) {
+	// Stage both optional modules before the one allowed cold restart.
+	// Never install on an adopted VM based on a change to its settings.
+	if mode == setupLaunched && setupMode == engine.SetupStock {
+		profile, linker := launchWithProfile(inst, settings), launchWithLinker(inst, settings)
+		if (profile || linker) && (!running || m.bootStopped(i, p)) {
 			return r, errBootStopped
 		}
-		restart, err := m.prepareStockProfile(ctx, inst)
-		if err != nil {
-			return r, err
+		if profile {
+			restart, err := m.prepareStockProfile(ctx, inst)
+			if err != nil {
+				return r, err
+			}
+			if restart {
+				r.nextRestart = true
+				r.bootTraceReason = profileRestartReason
+			}
 		}
-		if restart {
-			r.nextRestart = true
-			r.bootTraceReason = profileRestartReason
+		if linker {
+			restart, err := m.ksuService().EnsureStockLinker(ctx, inst)
+			if err != nil {
+				return r, errs.Wrap(errs.LaunchFailed, err, "新引擎 linker64 符号别名初始化失败："+err.Error())
+			}
+			if restart {
+				r.nextRestart = true
+				r.bootTraceReason = linkerRestartReason
+			} else {
+				m.Log.Infof("实例 %d 已在 zygote64 中验证 linker64 符号别名", i)
+			}
+		}
+		if r.nextRestart {
 			return r, nil
 		}
 	}
