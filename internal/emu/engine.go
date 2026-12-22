@@ -109,7 +109,7 @@ func requireBootableEngine(in *avd.Instance) error {
 		return err
 	}
 	if !in.VisibleOnHost() {
-		return errs.New(errs.Unsupported, avd.LinuxNextOnly)
+		return errs.New(errs.Unsupported, avd.NextOnlyAdvice())
 	}
 	// Preview uses userdata.img. Opening an SDK AVD as Next would
 	// silently create a second data disk next to the user's original.
@@ -268,7 +268,8 @@ func claimProcess(r *root.Root, i int, p host.Process) bool {
 // Windows Next uses per-root registrations. Linux Preview and the other
 // SDK launchers use the host discovery directory.
 func discoveryDirFor(r *root.Root, k engine.Kind) string {
-	if k.Runtime().Launch == engine.LaunchPackage && !root.CurrentPlatform().Linux() {
+	switch k.Runtime().Process {
+	case engine.WindowsNextProcess, engine.DarwinNextProcess:
 		return adb.NextDiscoveryDir(r)
 	}
 	return adb.EmulatorDiscoveryDir()
@@ -305,9 +306,7 @@ func requireWindows() error {
 // must fail before creating instance metadata or partial initialization state.
 func requireLifecycle() error {
 	p := root.CurrentPlatform()
-	// This stage only supports inspecting and installing the Mac SDK.
-	// The packaged Next process adapter cannot own a headless Mac instance.
-	if p.Supported() && adb.OwnershipSupported && engine.Next.Runtime().Window != engine.WindowNone {
+	if p.Supported() && adb.OwnershipSupported {
 		return nil
 	}
 	return errs.New(errs.Unsupported, "当前平台暂不支持实例管理")

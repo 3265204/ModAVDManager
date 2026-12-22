@@ -204,6 +204,14 @@ func init() {
 		"退出码：没同意许可协议是 2（license_declined），路径有中文、空间不够、不是 ModAVD 的文件夹是 4，" +
 		"正在补全是 5，下不成是 9（components_unavailable），下载或解压后没通过校验、导入的文件被拒收也是 9（components_rejected，" +
 		"--json 的 error.details.reason 是 unknown_file、mismatch 或 incomplete）。"
+	var macDetails string
+	if engine.Next.Runtime().Process == engine.DarwinNextProcess {
+		optHeadless.help = "无头启动（默认）"
+		macDetails = "status（默认）检查 Next、SDK 工具、adb 和 Android 17 Google Play arm64-v8a 镜像。fetch 按 Google 许可协议补齐 adb 和镜像（约 2.2 GB），不下载引擎。" +
+			"source 查看或修改记住的下载源（auto、googledownloads_cn、tencent、google）；--mirror 或 --mirror-url 可覆盖本次选择。" +
+			"--json 时必须给 --accept-license（仅 fetch），表示已同意待下载组件的全部许可协议。" +
+			"退出码：未同意许可是 2（license_declined），未就绪或预检失败是 4，SDK 使用中或正在补全是 5，下载不可用或校验失败是 9。"
+	}
 	createEngineDetails := ""
 	createDefaults := "不给的选项用默认值：内存 6 GB、6 核、数据盘自动扩盘、60 帧、1080p（1920×1080 / DPI 280）。经典引擎的内存和核数只能取列出的档位，不会自动凑整。"
 	createSetup := "做完开机设置、宿主输入法、首次初始化和 arm64 执行桥（只对内置名单里的游戏生效，"
@@ -257,11 +265,12 @@ func init() {
 	}
 	componentSummary := "查看或补全 Google 组件（adb 和系统镜像，可选的 Google Play 商店和 KernelSU）"
 	componentActions := "status、source、fetch、prune-legacy、import-playstore 或 import-ksu"
-	if engine.Next.Runtime().Window == engine.WindowNone {
+	if macDetails != "" {
+		componentDetails = macDetails
+		componentsArgs, componentFlags = macComponentsHelp(componentFlags)
 		componentSummary = "查看或补全 adb 和 Android 17 Google Play 系统镜像"
 		componentActions = "status、source 或 fetch"
 		createSetup = "做完开机设置和首次初始化，"
-		componentsArgs, componentDetails, componentFlags = macComponentsHelp(componentFlags)
 		createArgs = strings.Replace(createArgs, " [--data-encryption none]", "", 1)
 	}
 	commands = []*command{
@@ -1660,7 +1669,7 @@ func runComponents(c *cmdCtx) (any, error) {
 		}
 		res := &ComponentsStatusResult{Root: r.Dir, Components: emu.ComponentStatuses(r.Components()),
 			KernelSU: components.KernelSUState(r)}
-		if root.CurrentPlatform().ManualSDKAdvice() != "" || engine.Next.Runtime().Window == engine.WindowNone {
+		if root.CurrentPlatform().ManualSDKAdvice() != "" || engine.Next.Runtime().Process == engine.DarwinNextProcess {
 			res.PlayStore = components.BuiltInPlayStore(r)
 			return res, nil
 		}
@@ -1784,7 +1793,7 @@ func fetchOptions(c *cmdCtx) (components.Options, error) {
 	if _, err := avd.NewInstanceSpec(kind); err != nil {
 		return o, err
 	}
-	if o.PlayStore && engine.Next.Runtime().Window == engine.WindowNone {
+	if o.PlayStore && engine.Next.Runtime().Process == engine.DarwinNextProcess {
 		return o, errs.New(errs.Usage, "Android 17 镜像已包含 Google Play 商店")
 	}
 	if o.PlayStore && root.CurrentPlatform().Windows() {
@@ -2457,11 +2466,6 @@ const globalUsage = "modavd [--root <目录>] [--json] [--quiet] [--verbose] <�
 func entryOf(c *command) HelpEntry {
 	e := HelpEntry{Name: c.name, Usage: c.usage(), Summary: c.summary, Details: c.details, Options: []HelpOption{}}
 	for _, f := range c.flags {
-		// Retain parsing for useful validation errors without listing unavailable features.
-		if engine.Next.Runtime().Window == engine.WindowNone &&
-			((c.name == "create" && f.name == "data-encryption") || (c.name == "components" && f.name == "play-store")) {
-			continue
-		}
 		if f.name == optEngine.name {
 			if _, ok := engine.For(engine.Next); !ok {
 				continue // the new engine cannot run here: its option stays out of help
@@ -2472,6 +2476,9 @@ func entryOf(c *command) HelpEntry {
 			flag += " " + f.arg
 		}
 		e.Options = append(e.Options, HelpOption{Flag: flag, Help: f.help})
+	}
+	if engine.Next.Runtime().Process == engine.DarwinNextProcess {
+		macHeadlessHelp(&e)
 	}
 	return e
 }

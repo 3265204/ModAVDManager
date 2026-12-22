@@ -82,6 +82,26 @@ func TestMacDigestCacheDetectsChanges(t *testing.T) {
 	}
 }
 
+func TestMacOSComponentAdvice(t *testing.T) {
+	const next = "Android Emulator Preview " + StockPreviewVersion
+	const sdk = "Android Emulator SDK 37.3.10"
+	for _, tc := range []struct {
+		missing []string
+		want    string
+	}{
+		{[]string{next}, MacOSNextProgramAdvice},
+		{[]string{sdk}, MacOSSDKToolsAdvice},
+		{[]string{PlatformToolsName}, macOSFetchAdvice},
+		{[]string{MacOSNextImageName}, macOSFetchAdvice},
+		{[]string{sdk, PlatformToolsName, MacOSNextImageName}, MacOSSDKToolsAdvice + "；" + macOSFetchAdvice},
+		{[]string{sdk, next}, MacOSNextProgramAdvice + "；" + MacOSSDKToolsAdvice},
+	} {
+		if got := macOSMissingAdvice(tc.missing); got != tc.want || strings.Contains(got, ".exe") {
+			t.Fatalf("missing %v, advice %q, want %q", tc.missing, got, tc.want)
+		}
+	}
+}
+
 func TestDarwinImageStatusIsNotLaunchVerification(t *testing.T) {
 	c := DarwinNextImage()
 	dir := t.TempDir()
