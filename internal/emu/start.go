@@ -2,6 +2,7 @@ package emu
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	emuboot "modavd/internal/emu/boot"
 	emubridge "modavd/internal/emu/bridge"
@@ -70,13 +71,36 @@ func (m *Manager) Start(ctx context.Context, i int, opt StartOptions) (*StartRes
 		opt.Launch = &target
 		opt.prefetchPackage = target.Package
 	}
-	res, err := startBootedStep(m, ctx, i, opt)
-	m.countBoot(i, res, err)
+	if opt.WaitGame && !opt.Game || opt.Game && (!opt.Window || opt.Headless || opt.Launch == nil) {
+		return nil, errs.New(errs.InvalidArgument, "游戏会话需要带窗口启动并指定应用")
+	}
+	if opt.Game {
+		if !GameSessionsSupported() {
+			return nil, errs.New(errs.Unsupported, "当前环境不支持带窗口启动游戏")
+		}
+		return m.startGame(ctx, i, opt)
+	}
+	res, err := m.bootAndCount(ctx, i, opt)
 	if err != nil || opt.Launch == nil || res == nil {
 		return res, err
 	}
 	res.App = m.openApp(ctx, i, *opt.Launch)
 	return res, nil
+}
+
+// Failure to present a window says nothing about whether Android booted.
+// Keep the public launch_failed code without reporting a failed boot.
+var errGameWindow = errors.New("game window unavailable")
+
+func gameWindowError() error {
+	return errs.Wrap(errs.LaunchFailed, errGameWindow, "未能确认模拟器窗口，未启动游戏")
+}
+
+// Count before opening an app or waiting for its exit on either path.
+func (m *Manager) bootAndCount(ctx context.Context, i int, opt StartOptions) (*StartResult, error) {
+	res, err := startBootedStep(m, ctx, i, opt)
+	m.countBoot(i, res, err)
+	return res, err
 }
 
 // startBootedStep is the boot part of Start; a test replaces it.
@@ -396,7 +420,9 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 				if rt.Window == engine.WindowManager && opt.Window && !windowed {
 					// The new engine's window is a separate program: it can be added to a
 					// running headless instance, no restart needed.
-					m.attachWindow(ctx, inst, p)
+					if _, ok := m.attachWindow(ctx, inst, p); opt.Game && !ok {
+						return emuboot.Attempt{}, gameWindowError()
+					}
 				} else if err := emuwindow.AdoptionConflict(i, emuwindow.ModeRequest{Window: opt.Window, Headless: opt.Headless}, windowed); err != nil {
 					return emuboot.Attempt{}, err
 				}
@@ -529,7 +555,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 
 		// Preserve the outer boot lock and the optional live USB probe during this wait.
 		outcome, err := emuboot.WaitPinned(ctx, emuboot.WaitEffects{
-			Observe: func(q host.Process, changed bool) {
+			Observe: func(q host.Process, changed bool) error {
 				if q.PID != 0 && q.Created != 0 {
 					res.qemu = q
 				}
@@ -543,8 +569,11 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 				// The Linux launcher owns the console. Only its QEMU child
 				// publishes gRPC, and Fishtank must track that exact process.
 				if changed && res.launchWindow && rt.Window == engine.WindowManager && root.CurrentPlatform().Linux() {
-					m.startWindowProgram(ctx, inst, q)
+					if _, ok := m.startWindowProgram(ctx, inst, q); opt.Game && !ok {
+						return gameWindowError()
+					}
 				}
+				return nil
 			},
 			Watch: func(ctx context.Context, q host.Process, cancel context.CancelCauseFunc) {
 				m.watchBootProcess(ctx, i, q, cancel, false)
@@ -587,7 +616,8 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			i, adopted.PID)
 	})
 	if err != nil {
-		if !attempt.Waited {
+		if !attempt.Waited || errors.Is(err, errGameWindow) {
+			// The guest can continue booting. Keep its setup marker for adoption.
 			return launchedResult(res), err
 		}
 		switch err {
@@ -890,6 +920,13 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 		startCtx = ctx
 	}
 	res.Instance = m.instanceInfoAfterStart(startCtx, inst, &qemu)
+	if opt.Game {
+		if isUUID(bootID) {
+			res.gameBootID = bootID
+		}
+		// Recheck the recorded Fishtank against this exact QEMU after setup.
+		_, res.gameWindowReady = m.windowProgramOf(i, &qemu)
+	}
 	res.TotalSeconds = time.Since(t0).Seconds()
 	res.qemu = qemu
 	if opt.bridgeRecovery {
