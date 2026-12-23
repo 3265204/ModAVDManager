@@ -1,4 +1,7 @@
 {
+  "linker64 模块版本不支持或已停用": "The linker64 module is disabled or has an unsupported version",
+  "待生效的 linker64 模块与当前镜像不匹配": "The pending linker64 module does not match the current image",
+  "zygote64 未加载预期的 linker64 符号别名": "zygote64 did not load the expected linker64 symbol aliases",
   "实例 %d 的独立窗口已退出，未能清理窗口记录": "The display for instance %d exited, but its window record could not be removed.",
   "等待 macOS 独立窗口响应超时": "Timed out waiting for the macOS display to respond.",
   "未绑定 NextDisplay.app 或签名校验失败，请检查窗口程序和本地签名配置": "NextDisplay.app is not configured or its signature could not be verified. Check the app and the local signing configuration.",
