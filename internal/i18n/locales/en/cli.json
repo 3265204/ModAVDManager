@@ -723,7 +723,7 @@
   "宿主补帧倍率：2-6 倍，取决于所选后端和 GPU 支持。": "Host frame generation multiplier: 2-6, subject to selected backend and GPU capability.",
   "宿主补帧可用": "Host frame generation available",
   "宿主补帧后端": "Host frame generation backend",
-  "宿主补帧：默认 off，下次打开窗口生效，仅支持兼容 Windows 新引擎窗口组件。": "Host frame generation: off by default; takes effect the next time the window opens, and requires a compatible Windows Next window component.",
+  "宿主补帧：默认 off，下次打开窗口生效，仅支持兼容 Windows 或 Linux 新引擎窗口组件。": "Host frame generation: off by default; takes effect the next time the window opens, and requires a compatible Windows or Linux Next window component.",
   "宿主超分辨率": "Host super resolution",
   "宿主超分辨率 %v": "Host super resolution %v",
   "宿主超分辨率下次打开窗口生效": "Host super resolution takes effect the next time the window opens",

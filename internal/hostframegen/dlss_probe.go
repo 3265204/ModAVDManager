@@ -28,6 +28,8 @@ type backendCapability struct {
 	DynamicSupported bool   `json:"dynamic_supported"`
 }
 type probeResponse struct {
+	FSR    backendCapability  `json:"fsr,omitempty"`
+	FSR1   bool               `json:"fsr1,omitempty"`
 	Schema int                `json:"schema"`
 	DLSS   backendCapability  `json:"dlss"`
 	XeSS   *backendCapability `json:"xess,omitempty"`
@@ -169,6 +171,11 @@ func snapshotFingerprint(exe string, m marker) string {
 	h := sha256.New()
 	declared, _ := json.Marshal(m)
 	fmt.Fprintf(h, "%s\x00%s\x00", exe, declared)
+	if m.Backend == vulkanBackend {
+		for _, k := range []string{"VK_DRIVER_FILES", "VK_ICD_FILENAMES", "DRI_PRIME", "__NV_PRIME_RENDER_OFFLOAD"} {
+			fmt.Fprintf(h, "%s=%s\x00", k, os.Getenv(k))
+		}
+	}
 	seen := map[string]bool{}
 	groups := [][]artifact{artifacts(exe, m, FSR), artifacts(exe, m, XeSS), artifacts(exe, m, DLSS), dynamicProbeArtifacts(exe, m)}
 	for _, files := range groups {
@@ -230,7 +237,7 @@ func saveReceipt(path string, r probeReceipt) {
 func measureSnapshot(ctx context.Context, exe string, m marker, key string) (probeReceipt, bool) {
 	r := probeReceipt{Fingerprint: key, Verified: map[string]bool{}, Response: probeResponse{Schema: 1}}
 	memo := map[artifact]bool{}
-	dynamic := m.DLSSSupported || m.XeSSCapabilitiesQuery
+	dynamic := m.DLSSSupported || m.XeSSCapabilitiesQuery || m.Backend == vulkanBackend
 	for _, b := range []string{FSR, XeSS, DLSS} {
 		if ctx.Err() != nil {
 			return probeReceipt{}, false
@@ -246,6 +253,10 @@ func measureSnapshot(ctx context.Context, exe string, m marker, key string) (pro
 	attempted := false
 	if ctx.Err() != nil {
 		return probeReceipt{}, false
+	}
+	if runtime.GOOS == "linux" && m.Backend == vulkanBackend && r.Verified[FSR] {
+		attempted = true
+		r.Response = queryCapabilities(ctx, exe)
 	}
 	if runtime.GOOS == "windows" && (r.Verified[DLSS] || (m.XeSSCapabilitiesQuery && r.Verified[XeSS])) {
 		if safeCombinedProbe(exe, m, memo) && ctx.Err() == nil {
@@ -273,9 +284,14 @@ func capabilitySnapshot(exe string, m marker) probeReceipt {
 // caller of Options. A background worker never queues behind a CLI probe.
 func Warm(ctx context.Context, exe string) {
 	m, ok := readMarker(exe)
-	if ok && runtime.GOOS == "windows" && (m.DLSSSupported || m.XeSSCapabilitiesQuery) {
+	if ok && needsNativeProbe(m) {
 		_ = capabilitySnapshotMode(ctx, exe, m, true)
 	}
+}
+
+func needsNativeProbe(m marker) bool {
+	return (runtime.GOOS == "linux" && m.Backend == vulkanBackend) ||
+		(runtime.GOOS == "windows" && (m.DLSSSupported || m.XeSSCapabilitiesQuery))
 }
 
 func capabilitySnapshotMode(ctx context.Context, exe string, m marker, refresh bool) probeReceipt {
@@ -283,7 +299,7 @@ func capabilitySnapshotMode(ctx context.Context, exe string, m marker, refresh b
 		return probeReceipt{}
 	}
 	key := snapshotFingerprint(exe, m)
-	if runtime.GOOS != "windows" || (!m.DLSSSupported && !m.XeSSCapabilitiesQuery) {
+	if !needsNativeProbe(m) {
 		// Fixed-multiplier legacy windows need no SDK startup or disk receipt.
 		r, _ := measureSnapshot(ctx, exe, m, key)
 		return r

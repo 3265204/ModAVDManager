@@ -433,6 +433,7 @@ func TestSummary(t *testing.T) {
 		"emulator.sync_io = auto（开）",
 		"host.qos_boost = 固定为 false（modavd.toml 第 6 行）",
 		"host.data_prefetch = auto（开）",
+		"host.frame_generation = auto（关）",
 		"guest.download_disk = 固定为 true（环境变量 MODAVD_DL_DISK）",
 		"guest.resource_watch = 固定为 false（环境变量 MODAVD_RES_WATCH）",
 		"guest.bridge_games = auto（阴阳师（7 个渠道包）、如鸢国服）",

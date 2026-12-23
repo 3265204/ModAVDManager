@@ -62,6 +62,7 @@ const (
 	KeyNextHostComposer  = "emulator.next_host_composer"
 	KeySyncIO            = "emulator.sync_io"
 	KeyQoSBoost          = "host.qos_boost"
+	KeyFrameGeneration   = "host.frame_generation"
 	KeyDataPrefetch      = "host.data_prefetch"
 	KeyDownloadDisk      = "guest.download_disk"
 	KeyResourceWatch     = "guest.resource_watch"
@@ -137,6 +138,7 @@ type Settings struct {
 	WHPXKernelIRQChip string // auto | on | off (auto is resolved by EmulatorEnv)
 	SyncIO            bool
 	QoSBoost          bool
+	FrameGeneration   bool
 	DataPrefetch      bool
 	DownloadDisk      bool
 	ResourceWatch     bool
@@ -268,6 +270,12 @@ var options = []option{
 		nextZh: "新引擎开机时在后台顺序读取 userdata.img.qcow2 的前 2 GB，放进 Windows 文件缓存。可用内存不到 4 GB 时跳过。新建过程中的立即重启默认跳过，设为 true 可保留。设为 false 关闭预读。",
 		nextEn: "At startup, the new engine reads the first 2 GB of userdata.img.qcow2 sequentially into the Windows file cache in the background. Skipped when less than 4 GB of memory is available. The immediate restart during creation skips this by default. Set true to keep it or false to disable prefetch.",
 		field:  func(s *Settings) any { return &s.DataPrefetch },
+	},
+	{
+		key: KeyFrameGeneration, auto: "false",
+		zh:    "兼容旧版 Linux Next 的 FSR 补帧开关。管理器保存的帧生成选项优先。",
+		en:    "Legacy Linux Next FSR setting. The frame generation preference saved by Manager takes precedence.",
+		field: func(s *Settings) any { return &s.FrameGeneration },
 	},
 	{
 		key: KeyDownloadDisk, env: "MODAVD_DL_DISK", auto: "true",
@@ -1059,7 +1067,7 @@ func Template(k engine.Kind) []byte {
 
 // Only the new engine's template lists its KernelSU, balloon and app root switches.
 func inTemplate(o option, k engine.Kind) bool {
-	if o.key == KeyNextTranslator {
+	if o.key == KeyNextTranslator || o.key == KeyFrameGeneration {
 		return k == engine.Next && k.Runtime().Process == engine.LinuxNextProcess
 	}
 	return (o.key != KeyNextKernelSU && o.key != KeyNextBalloon && o.key != KeyNextAppRoot && o.key != KeyNextHostComposer) || k == engine.Next

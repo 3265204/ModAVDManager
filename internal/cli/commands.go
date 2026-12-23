@@ -136,7 +136,7 @@ var (
 	optUpdateSource                  = flagSpec{"source", kindString, "github|mirrorchyan", "这次用的更新源，盖过「设置」里的，不保存；recover 不用"}
 	optHostSuperResolution           = flagSpec{"host-super-resolution", kindString, "off|1080p|1440p|2160p", "宿主超分辨率：下次打开窗口生效，不修改 Android 分辨率。"}
 	optHostFrameGenerationMultiplier = flagSpec{"host-frame-generation-multiplier", kindInt, "2-6", "宿主补帧倍率：2-6 倍，取决于所选后端和 GPU 支持。"}
-	optHostFrameGeneration           = flagSpec{"host-frame-generation", kindString, "on|off|fsr|xess|dlss", "宿主补帧：默认 off，下次打开窗口生效，仅支持兼容 Windows 新引擎窗口组件。"}
+	optHostFrameGeneration           = flagSpec{"host-frame-generation", kindString, "on|off|fsr|xess|dlss", "宿主补帧：默认 off，下次打开窗口生效，仅支持兼容 Windows 或 Linux 新引擎窗口组件。"}
 	optCDKDPAPI                      = flagSpec{"cdk-dpapi", kindString, "BASE64",
 		"这次用的 Mirror 酱 CDK，不保存：调用方用 Windows DPAPI（CryptProtectData，不带 entropy）加密 UTF-8 的 CDK 后的 base64；" +
 			"空串（或只有空白）表示这次不用 CDK；只在 Windows 上可用，recover 不用"}
