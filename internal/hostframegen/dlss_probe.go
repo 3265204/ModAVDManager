@@ -28,6 +28,7 @@ type backendCapability struct {
 	DynamicSupported bool   `json:"dynamic_supported"`
 }
 type probeResponse struct {
+	NVOF   backendCapability  `json:"nvof,omitempty"`
 	FSR    backendCapability  `json:"fsr,omitempty"`
 	FSR1   bool               `json:"fsr1,omitempty"`
 	Schema int                `json:"schema"`
@@ -70,9 +71,12 @@ func (b *limitedOutput) Write(p []byte) (int, error) {
 }
 
 func queryCapabilities(parent context.Context, exe string) probeResponse {
+	return queryWindow(parent, exe, "--host-fg-capabilities-json")
+}
+func queryWindow(parent context.Context, exe, option string) probeResponse {
 	ctx, cancel := context.WithTimeout(parent, probeTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, exe, "--host-fg-capabilities-json")
+	cmd := exec.CommandContext(ctx, exe, option)
 	cmd.Dir = filepath.Dir(exe)
 	// The query must not inherit any live window/game overrides.
 	cmd.Env = hostsuperres.Strip(Strip(os.Environ()))
@@ -172,12 +176,12 @@ func snapshotFingerprint(exe string, m marker) string {
 	declared, _ := json.Marshal(m)
 	fmt.Fprintf(h, "%s\x00%s\x00", exe, declared)
 	if m.Backend == vulkanBackend {
-		for _, k := range []string{"VK_DRIVER_FILES", "VK_ICD_FILENAMES", "DRI_PRIME", "__NV_PRIME_RENDER_OFFLOAD"} {
+		for _, k := range []string{"CUDA_VISIBLE_DEVICES", "CUDA_DEVICE_ORDER", "VK_DRIVER_FILES", "VK_ICD_FILENAMES", "DRI_PRIME", "__NV_PRIME_RENDER_OFFLOAD"} {
 			fmt.Fprintf(h, "%s=%s\x00", k, os.Getenv(k))
 		}
 	}
 	seen := map[string]bool{}
-	groups := [][]artifact{artifacts(exe, m, FSR), artifacts(exe, m, XeSS), artifacts(exe, m, DLSS), dynamicProbeArtifacts(exe, m)}
+	groups := [][]artifact{artifacts(exe, m, NVOF), artifacts(exe, m, FSR), artifacts(exe, m, XeSS), artifacts(exe, m, DLSS), dynamicProbeArtifacts(exe, m)}
 	for _, files := range groups {
 		for _, f := range files {
 			if seen[f.path] {
@@ -254,9 +258,12 @@ func measureSnapshot(ctx context.Context, exe string, m marker, key string) (pro
 	if ctx.Err() != nil {
 		return probeReceipt{}, false
 	}
-	if runtime.GOOS == "linux" && m.Backend == vulkanBackend && r.Verified[FSR] {
-		attempted = true
-		r.Response = queryCapabilities(ctx, exe)
+	if runtime.GOOS == "linux" && m.Backend == vulkanBackend {
+		// Separate helper processes ensure a missing driver or unverified library cannot
+		// be reached from the other backend's probe.
+		r.Verified[NVOF] = verifyBackendOnce(exe, m, NVOF, memo)
+		attempted = r.Verified[FSR] || r.Verified[NVOF]
+		r.Response = linuxProbe(ctx, exe, r.Verified[FSR], r.Verified[NVOF])
 	}
 	if runtime.GOOS == "windows" && (r.Verified[DLSS] || (m.XeSSCapabilitiesQuery && r.Verified[XeSS])) {
 		if safeCombinedProbe(exe, m, memo) && ctx.Err() == nil {

@@ -106,4 +106,41 @@ func TestLinuxVulkanDisplay(t *testing.T) {
 	update(UpdateRequest{HostFrameGenerationBackend: &off, HostSuperResolution: &off})
 	write(lib, "plugin")
 	check(false, false)
+	// The optical flow module is optional. One broken plugin cannot hide the
+	// other backend or cause it to be selected in place of an explicit setting.
+	optical := filepath.Join(layout.Dir, "lib64", "libmodavd-nvof.so")
+	write(optical, "optical")
+	both := "#!/bin/sh\nif [ \"$1\" = --host-nvof-capabilities-json ]; then\nprintf '%s\\n' '{\"schema\":1,\"nvof\":{\"available\":true,\"max_multiplier\":6}}'\nexit 0\nfi\n" + probe
+	write(layout.Exe(), both)
+	write(filepath.Join(layout.Dir, hostframegen.MarkerName), fmt.Sprintf(`{"schema":1,"feature":"host-frame-generation","backend":"fsr3.1.6-vulkan","sha256":"%x","fsr_vulkan_sha256":"%x","nvof_sha256":"%x"}`, sha256.Sum256([]byte(both)), sha256.Sum256([]byte("plugin")), sha256.Sum256([]byte("optical"))))
+	cfg, _ = m.instanceConfig(in)
+	if !slices.Equal(cfg.HostFrameGenerationBackends, []string{"fsr", "nvof"}) ||
+		!slices.Equal(cfg.HostFrameGenerationMultipliersByBackend["nvof"], []int{2, 3, 4, 5, 6}) {
+		t.Fatalf("missing optical flow caps %+v", cfg)
+	}
+	nvof := "nvof"
+	update(UpdateRequest{HostFrameGenerationBackend: &nvof, HostFrameGenerationMultiplier: &six, HostSuperResolution: &sr})
+	checkOptical := func(active, scaled bool) {
+		t.Helper()
+		env, _, err := proc.Environment(i)
+		if err != nil || slices.Contains(env, "MODAVD_HOST_FRAME_GENERATION_FSR=1") ||
+			slices.Contains(env, "MODAVD_HOST_FRAME_GENERATION_NVOF=1") != active ||
+			slices.Contains(env, "MODAVD_HOST_FRAME_GENERATION_MULTIPLIER=6") != active ||
+			slices.Contains(env, "MODAVD_HOST_SUPER_RESOLUTION=1440p") != scaled {
+			t.Fatalf("optical env %v %v", env, err)
+		}
+	}
+	checkOptical(true, true)
+	write(lib, "wrong Vulkan plugin")
+	checkOptical(true, false)
+	write(lib, "plugin")
+	write(optical, "wrong optical flow plugin")
+	checkOptical(false, true)
+	cfg, _ = m.instanceConfig(in)
+	if !slices.Equal(cfg.HostFrameGenerationBackends, []string{"fsr"}) || cfg.HostFrameGenerationBackend != "nvof" {
+		t.Fatalf("explicit optical flow preference changed %+v", cfg)
+	}
+	write(optical, "optical")
+	update(UpdateRequest{HostFrameGenerationBackend: &fsr, HostFrameGenerationMultiplier: &two})
+	check(true, true)
 }

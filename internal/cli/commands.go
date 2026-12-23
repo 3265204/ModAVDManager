@@ -136,7 +136,7 @@ var (
 	optUpdateSource                  = flagSpec{"source", kindString, "github|mirrorchyan", "这次用的更新源，盖过「设置」里的，不保存；recover 不用"}
 	optHostSuperResolution           = flagSpec{"host-super-resolution", kindString, "off|1080p|1440p|2160p", "宿主超分辨率：下次打开窗口生效，不修改 Android 分辨率。"}
 	optHostFrameGenerationMultiplier = flagSpec{"host-frame-generation-multiplier", kindInt, "2-6", "宿主补帧倍率：2-6 倍，取决于所选后端和 GPU 支持。"}
-	optHostFrameGeneration           = flagSpec{"host-frame-generation", kindString, "on|off|fsr|xess|dlss", "宿主补帧：默认 off，下次打开窗口生效，仅支持兼容 Windows 或 Linux 新引擎窗口组件。"}
+	optHostFrameGeneration           = flagSpec{"host-frame-generation", kindString, "on|off|fsr|nvof|xess|dlss", "宿主补帧：默认 off，下次打开窗口生效，仅支持兼容 Windows 或 Linux 新引擎窗口组件。"}
 	optCDKDPAPI                      = flagSpec{"cdk-dpapi", kindString, "BASE64",
 		"这次用的 Mirror 酱 CDK，不保存：调用方用 Windows DPAPI（CryptProtectData，不带 entropy）加密 UTF-8 的 CDK 后的 base64；" +
 			"空串（或只有空白）表示这次不用 CDK；只在 Windows 上可用，recover 不用"}
@@ -317,7 +317,7 @@ func init() {
 			run:   runCreate, human: humanCreate, exit: exitBatch,
 		},
 		{
-			name: "set", args: "<i> [--title T] [--memory M] [--cpu N] [--fps F] [--resolution 1080|720] [--dpi auto|N] [--orientation landscape|portrait] [--data-gb auto|N] [--language host|preserve|语言] [--timezone host|preserve|IANA] [--diagnostics on|off] [--sound always|window|off] [--app-keepalive on|off] [--boss-key 组合|none] [--host-frame-generation on|off|fsr|xess|dlss] [--host-super-resolution off|1080p|1440p|2160p] [--host-frame-generation-multiplier 2-6]",
+			name: "set", args: "<i> [--title T] [--memory M] [--cpu N] [--fps F] [--resolution 1080|720] [--dpi auto|N] [--orientation landscape|portrait] [--data-gb auto|N] [--language host|preserve|语言] [--timezone host|preserve|IANA] [--diagnostics on|off] [--sound always|window|off] [--app-keepalive on|off] [--boss-key 组合|none] [--host-frame-generation on|off|fsr|nvof|xess|dlss] [--host-super-resolution off|1080p|1440p|2160p] [--host-frame-generation-multiplier 2-6]",
 			summary: "修改实例设置、诊断模式和老板键",
 			details: "至少给一个选项。诊断模式和老板键立即生效；宿主补帧下次打开窗口生效；其它改动下次开机生效。诊断模式最多多用约 4 GiB 磁盘和 48 MiB 客体内存，日志可能含账号信息，只存本机；关闭立即删回平常保留规则。" +
 				dataDiskHelp + "数据盘只能改大，游戏数据不动：下次开机时模拟器（0.36 起）扩大磁盘镜像，开机后再在线扩大文件系统。" +
@@ -925,7 +925,7 @@ func buildUpdateRequest(inv *invocation) (emu.UpdateRequest, error) {
 	if inv.isSet("host-frame-generation") {
 		value := strings.ToLower(inv.strOpt("host-frame-generation"))
 		if value != "on" && !hostframegen.ValidBackend(value) {
-			return req, errs.New(errs.InvalidArgument, "--host-frame-generation 只能是 on、off、fsr、xess 或 dlss")
+			return req, errs.New(errs.InvalidArgument, "--host-frame-generation 只能是 on、off、fsr、nvof、xess 或 dlss")
 		}
 		on := value != "off"
 		req.HostFrameGeneration = &on

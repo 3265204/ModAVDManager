@@ -55,7 +55,7 @@ func (m *Manager) Update(ctx context.Context, i int, req UpdateRequest) (*Update
 	if req.HostFrameGenerationBackend != nil {
 		b := *req.HostFrameGenerationBackend
 		if !hostframegen.ValidBackend(b) {
-			return nil, errs.New(errs.InvalidArgument, "invalid host frame generation backend: use off, fsr, xess or dlss")
+			return nil, errs.New(errs.InvalidArgument, "invalid host frame generation backend: use off, fsr, nvof, xess or dlss")
 		}
 		enabled := b != hostframegen.Off
 		if req.HostFrameGeneration != nil && *req.HostFrameGeneration != enabled {
@@ -69,7 +69,7 @@ func (m *Manager) Update(ctx context.Context, i int, req UpdateRequest) (*Update
 			return hostframegen.Supports(backends, *req.HostFrameGenerationBackend)
 		}
 		preference := hostframegen.Requested(meta)
-		if preference == hostframegen.FSR || preference == hostframegen.XeSS || preference == hostframegen.DLSS {
+		if preference == hostframegen.FSR || preference == hostframegen.XeSS || preference == hostframegen.DLSS || preference == hostframegen.NVOF {
 			return hostframegen.Supports(backends, preference)
 		}
 		return len(backends) > 0

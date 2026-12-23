@@ -4,6 +4,7 @@ import (
 	"context"
 	"runtime"
 	"slices"
+	"strconv"
 
 	"modavd/internal/hostsuperres"
 	"modavd/internal/instsettings"
@@ -32,58 +33,86 @@ func LinuxPreference(meta *jsonord.Obj, dir string) *jsonord.Obj {
 	return view
 }
 
-// Both features use the same Vulkan library. A successful spatial probe
-// does not imply support for optical flow or any particular multiplier.
-func vulkanCapabilities(exe string, fresh bool) (bool, []string) {
-	empty := []string{}
-	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
-		return false, empty
-	}
-	m, ok := readMarker(exe)
-	if !ok || m.Backend != vulkanBackend {
-		return false, empty
-	}
-	var response probeResponse
-	if fresh {
-		if !verifyBackend(exe, m, FSR) {
-			return false, empty
+func linuxProbe(ctx context.Context, exe string, fsr, optical bool) probeResponse {
+	var out probeResponse
+	if fsr {
+		if p := queryCapabilities(ctx, exe); p.Schema == 1 {
+			out.Schema = 1
+			out.FSR = p.FSR
+			out.FSR1 = p.FSR1
 		}
-		response = queryCapabilities(context.Background(), exe)
+	}
+	if optical && ctx.Err() == nil {
+		if p := queryWindow(ctx, exe, "--host-nvof-capabilities-json"); p.Schema == 1 {
+			out.Schema = 1
+			out.NVOF = p.NVOF
+		}
+	}
+	return out
+}
+
+// Recheck only selected libraries on launch. An explicit backend never silently
+// switches to another one after a device change or failed probe.
+func linuxOptions(exe string, fresh, fsr, optical bool) ([]string, map[string][]int, []string) {
+	backends := []string{}
+	options := map[string][]int{}
+	targets := []string{}
+	m, ok := readMarker(exe)
+	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" || !ok || m.Backend != vulkanBackend {
+		return backends, options, targets
+	}
+	var p probeResponse
+	if fresh {
+		memo := map[artifact]bool{}
+		fsr = fsr && verifyBackendOnce(exe, m, FSR, memo)
+		optical = optical && verifyBackendOnce(exe, m, NVOF, memo)
+		p = linuxProbe(context.Background(), exe, fsr, optical)
 	} else {
 		r := capabilitySnapshot(exe, m)
-		if !r.Verified[FSR] {
-			return false, empty
+		fsr, optical = r.Verified[FSR], r.Verified[NVOF]
+		p = r.Response
+	}
+	if p.Schema != 1 {
+		return backends, options, targets
+	}
+	if fsr && p.FSR1 {
+		targets = []string{"1080p", "1440p", "2160p"}
+	}
+	if fsr && p.FSR.Available && p.FSR.MaxMultiplier == DefaultMultiplier {
+		backends = append(backends, FSR)
+		options[FSR] = []int{DefaultMultiplier}
+	}
+	if optical && p.NVOF.Available && ValidMultiplier(p.NVOF.MaxMultiplier) {
+		backends = append(backends, NVOF)
+		for n := DefaultMultiplier; n <= p.NVOF.MaxMultiplier; n++ {
+			options[NVOF] = append(options[NVOF], n)
 		}
-		response = r.Response
 	}
-	if response.Schema != 1 {
-		return false, empty
-	}
-	if response.FSR1 {
-		empty = []string{"1080p", "1440p", "2160p"}
-	}
-	return response.FSR.Available && response.FSR.MaxMultiplier == DefaultMultiplier, empty
+	return backends, options, targets
 }
 
 func LinuxOptions(exe string) ([]string, map[string][]int, []string) {
-	ok, targets := vulkanCapabilities(exe, false)
-	if !ok {
-		return []string{}, map[string][]int{}, targets
-	}
-	return []string{FSR}, map[string][]int{FSR: {DefaultMultiplier}}, targets
+	return linuxOptions(exe, false, true, true)
 }
 
 func LinuxEnvironment(env []string, meta *jsonord.Obj, exe string) []string {
 	out := hostsuperres.Strip(Strip(env))
-	requested := Requested(meta)
-	fg := (requested == FSR || requested == "auto") && RequestedMultiplier(meta) == DefaultMultiplier
+	backend := Requested(meta)
+	if backend == "auto" {
+		backend = FSR
+	}
+	factor := RequestedMultiplier(meta)
 	target := hostsuperres.Requested(meta)
-	if !fg && target == hostsuperres.Off {
+	if backend != FSR && backend != NVOF && target == hostsuperres.Off {
 		return out
 	}
-	available, targets := vulkanCapabilities(exe, true)
-	if fg && available {
-		out = append(out, envPrefix+"=1", envPrefix+"_FSR=1", envPrefix+"_MULTIPLIER=2")
+	_, options, targets := linuxOptions(exe, true, backend == FSR || target != hostsuperres.Off, backend == NVOF)
+	if slices.Contains(options[backend], factor) {
+		flag := "_FSR=1"
+		if backend == NVOF {
+			flag = "_NVOF=1"
+		}
+		out = append(out, envPrefix+"=1", envPrefix+flag, envPrefix+"_MULTIPLIER="+strconv.Itoa(factor))
 	}
 	if slices.Contains(targets, target) {
 		out = append(out, hostsuperres.EnvKey+"="+target)
