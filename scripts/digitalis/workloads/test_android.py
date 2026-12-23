@@ -18,6 +18,21 @@ def samples(arm_ns=40):
 
 
 class AndroidWorkloadsTest(unittest.TestCase):
+    def test_stock_baseline_still_requires_same_image(self):
+        def result(name, fingerprint="stock"):
+            guest = {"ro.dalvik.vm.native.bridge": name, "ro.build.fingerprint": fingerprint}
+            return bench.report(guest, "b" * 64, {}, samples())
+
+        candidate = result(bench.BRIDGES["digitalis"])
+        baseline = result(bench.BRIDGES["google"])
+        bench.compare(candidate, baseline)
+        with self.assertRaisesRegex(ValueError, "guest"):
+            bench.compare(candidate, result(bench.BRIDGES["google"], "different"))
+        with self.assertRaisesRegex(ValueError, "guest"):
+            bench.compare(candidate, result("unknown"))
+        with self.assertRaisesRegex(ValueError, "guest"):
+            bench.pool([candidate, baseline])
+
     def test_keeps_slow_timed_trials(self):
         raw = samples()
         raw["aarch64"][0][-1][0] = 120

@@ -500,8 +500,6 @@ ModAVD 的发布包里没有 adb（平台工具 37.0.1）和 Google 系统镜像
 
 给测试单独准备一个已存在、可写的根目录，在其 `sdk/` 下准备官方 Linux Emulator 37.3.10、platform-tools 和 Android 17（API 37）Google Play x86_64 镜像（路径为 `system-images/android-37.0/google_apis_playstore/x86_64/`），或在 `mas-avd.json` 里用 `sdkRoot` 指向该 SDK。需可读的 `/proc`、当前用户可用的 KVM 和足够的磁盘空间。强制终止进程还需要 `pidfd_open` 和 `pidfd_send_signal`（Linux 5.3 起，且系统策略允许）；不具备时拒绝强制终止，不会改用裸 PID。
 
-已有自行构建并签名的 Android 17 Digitalis 镜像时，可以在单独的 Linux SDK 下使用它。将整个镜像目录放在 `system-images/android-37.0/digitalis/x86_64/`。新建实例时，SDK 中已有的 `google_apis_playstore/` 目录优先。已有实例始终沿用自己的镜像。详见 [Digitalis 构建和实测](scripts/digitalis/README.md)。
-
 Linux Next 还需要官方 Linux x64 Android Emulator Preview 37.1.11（SDK 包 `emulators;17204250`，QEMU 11.0.2）。将预览包内 `emulator/` 的全部内容放入 `sdk/emulator/engine-next/`，保留目录结构和执行权限。使用 `sdkRoot` 时在它下面按相同结构安装。管理器只运行预览版引擎，常规 SDK 提供 `qemu-img` 等依赖。
 
 ```text
@@ -527,7 +525,11 @@ sdk/emulator/
 
 Linux Next 默认使用系统机型。实验性的机型选择仅在 Google Play 镜像、内核匹配且 KernelSU 组件通过校验时可用。当前匹配的组件为 `ksuinit`、`ksud` 和 `kernelsu.ko`，目录是 `<根目录>/sdk/emulator/engine-next/kernelsu/3.3.2/android16-6.12/`。机型功能不需要 `manager.apk`。
 
-请先备份实例，在该实例的 `modavd.toml` 的 `[guest]` 下明确设置 `next_kernelsu = "on"`，再从机型列表选择内置预设。首次启用会多一次冷启动。改回系统默认机型并重新开机就会使用原始启动镜像，已安装的客体文件会保留。选择预设时，KernelSU 会给客体 ADB shell 高权限，不给普通应用授权。游戏可能限制这类运行环境。机型只影响 Android 报告的制造商、品牌和型号，不会改变实际硬件或保证游戏开放高帧率。
+请先备份实例，在该实例的 `modavd.toml` 的 `[guest]` 下明确设置 `next_kernelsu = "on"`，再从机型列表选择内置预设。机型只影响 Android 报告的制造商、品牌和型号，不会改变实际硬件或保证游戏开放高帧率。
+
+Google Play 实例默认使用 Google 的 ARM64 转译器。要试用 [Digitalis](scripts/digitalis/README.md)，请在关机后安装校验通过的转译组件，并在同一节设置 `next_kernelsu = "on"` 和 `next_translator = "digitalis"`。改回 `"google"` 或 `"auto"` 后冷启动即可恢复 Google 转译器。无需更换系统镜像。
+
+机型预设和 Digitalis 首次安装时可共用一次额外的冷启动。两者都会让客体 ADB shell 获得 root 权限，普通应用默认没有授权。游戏可能限制这类环境。两项都恢复默认后，冷启动使用原始启动镜像，已安装的客体文件会保留。
 
 Linux Next 以 `-no-window -no-qt` 启动预览版引擎。要从管理器或用 `start 0 --window` 打开实例窗口，请把 Linux 版 Fishtank 和随附的 `lib64/` 等文件装到 `<根目录>/ui/fishtank/`，确保其中的 `fishtank` 可执行，并提供 X11 或 XWayland。窗口组件缺失时，带窗口启动会报错。创建实例和 `start 0 --headless` 无需安装该组件。实例已经在后台运行时，`start 0 --window` 只打开或复用独立窗口，`info 0` 可查看引擎和窗口各自的进程号。
 

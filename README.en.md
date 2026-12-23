@@ -497,8 +497,6 @@ Run `./build.sh` to build both the CLI and desktop manager. Only the desktop bui
 
 Use a separate, writable root directory that already exists. Under its `sdk/`, install the official Linux Emulator 37.3.10, platform-tools and the Android 17 (API 37) Google Play x86_64 system image at `system-images/android-37.0/google_apis_playstore/x86_64/`, or point `sdkRoot` in `mas-avd.json` at that SDK. You need readable `/proc`, KVM access and enough free disk space. Forced termination also requires `pidfd_open` and `pidfd_send_signal` (Linux 5.3 or later, permitted by system policy). Without them the manager refuses to force termination rather than signalling a numeric PID.
 
-You can use a locally built and signed Android 17 Digitalis image in a separate Linux SDK. Place the full image directory at `system-images/android-37.0/digitalis/x86_64/`. The `google_apis_playstore/` directory takes precedence for new instances when present. Existing instances keep their own image. See [building and testing Digitalis](scripts/digitalis/README.en.md).
-
 Linux Next also requires the official Linux x64 Android Emulator Preview 37.1.11 (SDK package `emulators;17204250`, QEMU 11.0.2). Copy the entire contents of the preview archive's `emulator/` directory into `sdk/emulator/engine-next/`, preserving the directory structure and executable permissions. Use the same layout under `sdkRoot` for an external SDK. The manager launches only Preview. The regular SDK supplies dependencies such as `qemu-img`.
 
 ```text
@@ -524,7 +522,11 @@ With the instance off, set `hw.gpu.mode=host` (default) or `hw.gpu.mode=software
 
 Linux Next uses the system model by default. Experimental device profiles require a Play image, a matching kernel and verified KernelSU files. Place `ksuinit`, `ksud` and `kernelsu.ko` in `<root>/sdk/emulator/engine-next/kernelsu/3.3.2/android16-6.12/` for the current profile. Device profiles do not require `manager.apk`.
 
-Back up the instance and explicitly set `next_kernelsu = "on"` under `[guest]` in its `modavd.toml`, then choose a preset. First use takes one extra cold boot. Selecting the system default and cold booting restores the stock boot image and leaves installed guest files in place. With a preset active, KernelSU gives elevated access to the guest ADB shell only. Games may restrict this environment. A preset changes the reported Android manufacturer, brand and model. It cannot change hardware or guarantee higher frame rates.
+Back up the instance and explicitly set `next_kernelsu = "on"` under `[guest]` in its `modavd.toml`, then choose a preset. A preset changes the reported Android manufacturer, brand and model. It cannot change hardware or guarantee higher frame rates.
+
+Google Play instances use the Google ARM64 translator by default. To try [Digitalis](scripts/digitalis/README.en.md), stop the instance, install the verified translator files and set both `next_kernelsu = "on"` and `next_translator = "digitalis"` in the same section. Set the translator back to `"google"` or `"auto"` and cold boot to restore the Google translator. The system image stays intact.
+
+A preset and Digitalis can share one extra cold boot on first installation. Both give root access to the guest ADB shell. Apps have no grant by default. Games may restrict this environment. Returning both features to their defaults and cold booting restores the original boot image and leaves installed guest files in place.
 
 Linux Next launches Preview with `-no-window -no-qt`. To open an instance window from the manager or with `start 0 --window`, install Linux Fishtank and its bundled files including `lib64/` under `<root>/ui/fishtank/`. The `fishtank` file must be executable and X11 or XWayland must be available. A windowed start reports an error if the component is missing. You can still create instances and use `start 0 --headless`. If the instance is already running, `start 0 --window` opens or reuses its separate window. Run `info 0` to see the engine and window process IDs.
 

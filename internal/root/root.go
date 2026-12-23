@@ -959,35 +959,16 @@ func readProperties(path string) map[string]string {
 // vendor.img, kernel-ranchu, ramdisk.img); the emulator needs emulator.exe + qemu\windows-x86_64\qemu-system-x86_64.exe.
 // Launcher counts when the APK matches its packaged size and SHA-256; ime when components\modavd-ime.apk exists.
 func (r *Root) Components() []ComponentStatus {
-	return r.SDKComponentsForImage("")
-}
-
-// SDKComponentsForImage reports the components for an existing SDK AVD.
-// With no image path, use the same product selected for a new AVD.
-func (r *Root) SDKComponentsForImage(imageDir string) []ComponentStatus {
-	platform := CurrentPlatform()
 	sdk := r.RuntimeSDK()
 	local := r.LocalSDKRoot() != ""
 	google := map[string]SDKComponent{}
 	for _, c := range SDKComponents() {
-		if c.ID == "system-image" && platform.Linux() &&
-			(filepath.Clean(imageDir) == DigitalisImageDir || (imageDir == "" && r.UseDigitalis())) {
-			c.Target, c.Name = DigitalisImageDir, DigitalisImageName
-		}
 		google[c.ID] = c
 	}
 	sdkItem := func(id string) ComponentStatus {
 		c := google[id]
 		dir := c.Dir(sdk)
-		var installed bool
-		switch {
-		case c.Target == DigitalisImageDir:
-			installed = r.DigitalisInstalled()
-		case platform.Linux() && c.ID == "system-image":
-			installed = r.LinuxPlayImageInstalled()
-		default:
-			installed = c.Present(dir)
-		}
+		installed := c.Present(dir)
 		version := ""
 		if installed {
 			version = readProperties(filepath.Join(dir, "source.properties"))["Pkg.Revision"]
@@ -1006,12 +987,12 @@ func (r *Root) SDKComponentsForImage(imageDir string) []ComponentStatus {
 		emulator.Installed = true
 	}
 	var extra []ComponentStatus
-	if platform.SDKEngine() == NextEngineName {
+	if p := CurrentPlatform(); p.SDKEngine() == NextEngineName {
 		// Preview is the only launchable engine. Keep the SDK dependency
 		// and optional standalone window visible in components status.
 		emulator.ID, emulator.Name = "emulator-sdk", "Android Emulator SDK 37.3.10"
 		extra = []ComponentStatus{emulator}
-		if platform.Linux() {
+		if p.Linux() {
 			extra = append(extra, r.nextWindowStatus(r.WindowProgramLayout()))
 		} else {
 			extra[0].Installed = extra[0].Installed && darwinSDKTools(r.CoreDir())
@@ -1044,7 +1025,7 @@ func (r *Root) Missing() []string {
 
 // LinuxSDKAdvice points to the local SDK instead of the Windows package or a
 // component download not available on this host.
-const LinuxSDKAdvice = "请在 sdk 或 sdkRoot 目录准备 Linux x64 Emulator 37.3.10、platform-tools 和 Android 17 x86_64 镜像（Google Play 或独立构建的 Digitalis），并将 Preview 37.1.11（emulators;17204250）安装到 emulator/engine-next"
+const LinuxSDKAdvice = "请在 sdk 或 sdkRoot 目录准备 Linux x64 Emulator 37.3.10、platform-tools 和 Android 17 Google Play x86_64 镜像，并将 Preview 37.1.11（emulators;17204250）安装到 emulator/engine-next"
 
 // FetchAdvice is the component-download advice for this host: Windows downloads adb and the Android 17 image only.
 func FetchAdvice() string {
@@ -1066,10 +1047,6 @@ func (r *Root) MissingError(missing []string) *errs.Error {
 		return errs.New(errs.NotReady, "这个目录里的组件不全").WithAdvice(FetchAdvice())
 	}
 	if advice := CurrentPlatform().ManualSDKAdvice(); advice != "" {
-		if (slices.Contains(missing, DigitalisImageName) || slices.Contains(missing, NextSystemImageName)) && r.DigitalisConflict() {
-			return errs.New(errs.NotReady, "Digitalis 与 Google Play 共用同一个 system.img").
-				WithAdvice("请检查 SDK 中的路径和链接，分别安装 Digitalis 和 Google Play 镜像，确保各自使用独立的 system.img")
-		}
 		return errs.New(errs.NotReady, "这个目录里缺少："+strings.Join(missing, "、")).WithAdvice(advice)
 	}
 	if advice := platformComponentAdvice(missing); advice != "" {

@@ -1,7 +1,5 @@
 {
-  "Digitalis 镜像仅支持 Linux x64": "Digitalis images require Linux x64.",
-  "实例的系统镜像路径与 Digitalis 或 Google Play 配置不一致，请检查 config.ini 中的 image.sysdir.1 和原镜像设置": "The system image path conflicts with this instance's Digitalis or Google Play settings. Check image.sysdir.1 in config.ini against the original image settings.",
-  "Linux 仅支持 Android 17（API 37）x86_64 实例（Google Play 或 Digitalis）": "Linux supports only Android 17 (API 37) x86_64 instances with Google Play or Digitalis.",
+  "Linux 仅支持 Android 17（API 37）Google Play x86_64 实例": "Linux supports only Android 17 (API 37) Google Play x86_64 instances.",
   "请选择内置机型，或恢复系统默认机型": "Select a built-in device profile or restore the image default.",
   "%s 读不出：%s": "Cannot read %s: %s",
   "DPI 只能选 %s，或 0（跟随分辨率）": "DPI must be one of %s, or 0 (follow the resolution)",

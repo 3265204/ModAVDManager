@@ -58,16 +58,11 @@ func (r *Root) NextEngineAvailable() bool {
 func (r *Root) ImageChoice(available bool) ImageChoice {
 	sdk := r.RuntimeSDK()
 	c := ImageChoice{Available: available}
-	platform := CurrentPlatform()
-	if platform.Linux() {
-		c.Next = available && (r.LinuxPlayImageInstalled() || (r.UseDigitalis() && r.DigitalisInstalled()))
-		return c
-	}
 	for _, comp := range SDKComponents() {
-		if platform.MirrorOS == "macos" && comp.ID == "system-image" {
+		if p := CurrentPlatform(); p.MirrorOS == "macos" && comp.ID == "system-image" {
 			c.Next = available && comp.Present(comp.Dir(sdk))
 			return c
-		} else if platform.SDKEngine() == ClassicEngineName && comp.ID == "system-image" {
+		} else if p.SDKEngine() == ClassicEngineName && comp.ID == "system-image" {
 			c.Classic = comp.Present(comp.Dir(sdk))
 		}
 	}

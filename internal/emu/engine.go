@@ -108,8 +108,8 @@ func requireBootableEngine(in *avd.Instance) error {
 	if err != nil {
 		return err
 	}
-	if issue := in.HostImageIssue(); issue != "" {
-		return errs.New(errs.Unsupported, issue)
+	if !in.VisibleOnHost() {
+		return errs.New(errs.Unsupported, avd.NextOnlyAdvice())
 	}
 	// Preview uses userdata.img. Opening an SDK AVD as Next would
 	// silently create a second data disk next to the user's original.

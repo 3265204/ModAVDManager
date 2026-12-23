@@ -2,13 +2,13 @@
 
 [English](README.en.md)
 
-ARM64 到 x86-64 的转译优化由 [Digitalis PR #20](https://github.com/DigitalisX64/platform_frameworks_libs_binary_translation/pull/20) 提供。Linux x86-64 上可以构建两种产物。Bionic 版用于兼容的 Android 17 AOSP 产品，glibc 版用于独立的 Linux 测试。[管理器 PR #551](https://github.com/ModAVD/ModAVDManager/pull/551) 默认的 Google Play 镜像自带另一套转译器。只编译管理器不会启用这些优化，脚本不改变管理器默认值和 Windows 路径。
+Linux Next 的 Android 17 Google Play x86_64 实例可以通过 KernelSU 试用 Digitalis。默认使用 Google 转译器。测试前请备份实例，避免使用有个人数据或已登录账号的实例。开启 KernelSU 会给 ADB shell 提供 root 权限，默认不给应用授权。部分游戏可能限制这种环境。
 
-[revisions.sh](revisions.sh) 固定了两种构建共用的原版和优化版提交。原版已包含上游的寄存器重命名与地址计算优化。优化版直接取自 Digitalis 的 PR 提交，不跟随分支变动。两级 JIT 减少了链表和状态机循环里的地址掩码、寄存器拷贝和标志读写，也优化了 NEON 与单精度融合乘加。
+[revisions.sh](revisions.sh) 固定了原版 Digitalis `1f1efae` 和已包含 [Digitalis #20](https://github.com/DigitalisX64/platform_frameworks_libs_binary_translation/pull/20) 的候选版 `2938070`。管理器只使用 Android 的 Bionic 构建。文末的 glibc 构建用于独立测试。
 
 ## 构建 Android 17 原生桥
 
-在 Linux x86-64 上从管理器仓库根目录执行。需要 Git、Bash、Python 3、GNU coreutils、debugfs、fsck.erofs 及常规 AOSP 编译工具。为精简的 AOSP 源码、两份构建目录和镜像下载预留磁盘空间。路径不能包含空白字符。上游下载命令需要数 GB 流量，后续可以复用未修改的源码目录和两份依赖库目录。
+在 Linux x86-64 上从管理器仓库根目录执行。需要 Git、Bash、Python 3、patch、GNU coreutils、debugfs、fsck.erofs 及常规 AOSP 编译工具。为精简的 AOSP 源码、两份构建目录和镜像下载预留磁盘空间。路径不能包含空白字符。上游下载命令需要数 GB 流量，后续可以复用未修改的源码目录和两份依赖库目录。
 
 ```sh
 set -eu
@@ -31,48 +31,48 @@ candidate=$(echo "$work"/digitalis-candidate.*)
 
 两次构建复用同一份精简 AOSP 源码。优化版通过上游下载工具单独拉取固定版本的转译器，只替换工作目录中的副本。每次构建都执行上游宿主测试，然后将 74 项产物打包到 `bundle/` 并校验。包内的 `SOURCES.json` 记录了转译器提交号、打包工具版本和输入库的哈希。脚本不会刷机或改写现有镜像。
 
-分别把两个构建目录中 `bundle/digitalis-prebuilts/` 的内容放到对应 AOSP 产品源码的 `vendor/digitalis/prebuilts/`。按照 [Digitalis 集成说明](https://github.com/DigitalisX64/digitalis_prebuilts/tree/631dc9b3fae1a55bff2aa9f67bc546a09c3365fc#integrating-into-an-x86_64-aosp-product) 在 `BoardConfig.mk` 里声明客体 ABI。
+Android 候选版还应用 [lite-fp32.patch](lite-fp32.patch)。它让轻量 JIT 在支持 FMA3 的宿主上也使用 Digitalis 已有的单精度融合乘加实现，处理舍入、下溢和异常标志。补丁仅影响轻量 JIT 的四处指令选择。高级优化器和 glibc 构建保持上游行为。打包时在 `SOURCES.json` 记录补丁哈希。
 
-```makefile
-TARGET_NATIVE_BRIDGE_ARCH := arm64
-TARGET_NATIVE_BRIDGE_ARCH_VARIANT := armv8-a
-TARGET_NATIVE_BRIDGE_CPU_VARIANT := generic
-TARGET_NATIVE_BRIDGE_ABI := arm64-v8a
-```
+## 在原版 Google Play 实例上试用
 
-在产品的 makefile 中，继承 `runtime_libart.mk` 之后加入 `$(call inherit-product, vendor/digitalis/prebuilts/digitalis-prebuilts.mk)`。按产品原有流程构建并签名。两个版本保持相同的基础镜像、CPU、内存、显示、GPU 和转译选项。
-
-## 在 Linux 管理器中使用独立镜像
-
-准备一个专用的 ModAVD 根目录，在其 `sdk/` 下安装官方 Linux Emulator 37.3.10 和 platform-tools。还需将 Preview 37.1.11（`emulators;17204250`）包内 `emulator/` 的全部内容放到 `sdk/emulator/engine-next/`，保留执行权限。把已集成 Digitalis 的 AOSP x86_64 产品导出为模拟器 SDK 镜像，将完整目录放到 `sdk/system-images/android-37.0/digitalis/x86_64/`。前面构建的 `bundle/` 是产品构建的输入，还需由产品的构建流程生成系统分区、内核、ramdisk 和启动验证数据。
-
-目录中应有同一版本的 `system.img`、`vendor.img`、`ramdisk.img`、`kernel-ranchu`、`encryptionkey.img`、`source.properties`、`build.prop` 和产品所需的其他文件。管理器核对 API 37、x86_64、AOSP 的 `default` 标签、`libberberis_arm64.so`、ARM64 到 x86_64 的指令集映射和 ABI 列表。属性文件必须反映实际产品。开机后，测量脚本还会核对实例里转译库的 SHA-256。
-
-在仓库根目录执行以下命令，`MODAVD_TEST_ROOT` 指向专用目录。
+按[管理器的 Linux 说明](../../README.md#linux-x64实验性)准备专用根目录和 Google Play 实例，关机后安装与内核匹配的三个 KernelSU 文件。以下命令假设 `MODAVD_TEST_ROOT` 指向该根目录，SDK 位于其 `sdk/` 下。若单独配置了 SDK，请改用实际路径。先确认 `engine-next/digitalis` 不存在。
 
 ```sh
-./build.sh cli
-cli=out/linux-x64/modavd
-"$cli" --root "$MODAVD_TEST_ROOT" check
-"$cli" --root "$MODAVD_TEST_ROOT" create --index 0 --engine next \
-    --memory 4G --cpu 4 --data-gb 16 --resolution 720 --dpi 240 --fps 60
-"$cli" --root "$MODAVD_TEST_ROOT" start 0 --headless
-"$cli" --root "$MODAVD_TEST_ROOT" status 0
+engine="$MODAVD_TEST_ROOT/sdk/emulator/engine-next"
+bundle="$candidate/bundle/digitalis-prebuilts"
+echo "39caef3285e822be6681b736c2ad24470e4b8516ba85f14e48a82364254f344c  $bundle/SHA256SUMS" | sha256sum -c -
+(cd "$bundle" && sha256sum -c SHA256SUMS)
+mkdir "$engine/digitalis"
+cp -a "$bundle/." "$engine/digitalis/"
 ```
 
-先确认 `check` 报告 Digitalis 镜像可用。创建实例时，若同一 SDK 的 `system-images/android-37.0/google_apis_playstore/` 已存在，管理器仍选 Google Play，包括该目录安装不完整时。重启已有实例会检查它原来的路径，缺失时不会改用另一个镜像。不要覆盖正在使用的系统镜像。
+在该实例 `modavd.toml` 已有的 `[guest]` 下设置以下两项。保留默认机型也能使用。无需安装 KernelSU 管理应用。
+
+```toml
+[guest]
+next_kernelsu = "on"
+next_translator = "digitalis"
+```
+
+用管理器冷启动实例。首次加载前会检查固定的 `SHA256SUMS` 和 74 个文件，仅将清单内的文件打入 `modavd_digitalis` 模块。首次安装会自动再冷启动一次。每次启用都要验证开机参数和客体文件，挂载只读的库、ARM64 链接器配置和程序加载器。管理器核对 `zygote64` 加载的库和程序加载器的哈希。Linux 的这一模式不安装执行桥或 Google 转译器补丁。
+
+如果校验失败，请检查构建和组件目录。不要覆盖已禁用、待删除或版本不匹配的模块。改回 `next_translator = "google"` 或 `"auto"` 并冷启动即可恢复 Google。即使因机型预设继续加载 KernelSU，Digitalis 也不会生效。要恢复原始启动镜像，另将机型改回默认并将 `next_kernelsu` 设为 `"off"`。保留的客体模块不会修改系统镜像。
 
 ## 测量 Android 上的 CPU 性能
 
-使用隔离的 x86-64 API 37 测试实例。把 `PRIVATE_ADB_PORT` 设为专用 ADB 服务端口，`BASE_SERIAL` 和 `CANDIDATE_SERIAL` 分别设为两台测试模拟器的序列号。脚本核验转译库和测试程序的哈希，在临时目录中交替运行两种架构，结束后删除测试程序。复测时使用新的输出文件，跨冷启动轮换版本顺序。
+同一实例、同一镜像，保持 CPU、内存、分辨率和 GPU 设置不变。先用 Google 冷启动。将 `PRIVATE_ADB_PORT` 设为专用 ADB 服务端口，`SERIAL` 设为该服务实际列出的模拟器序列号或本地回环地址。脚本拒绝默认端口 5037。
 
 ```sh
 bridge=bundle/digitalis-prebuilts/system/lib64/libberberis_arm64.so
 python3 -I "$d/workloads/android.py" --bin-dir "$work/cpu" --processes 7 \
-    -P "$PRIVATE_ADB_PORT" -s "$BASE_SERIAL" --bridge "$base/$bridge" \
-    --output "$work/base.json"
+    -P "$PRIVATE_ADB_PORT" -s "$SERIAL" --translator google --output "$work/base.json"
+```
+
+切到 Digitalis 并冷启动。脚本先核对转译库和测试程序的哈希，再在临时目录中交替运行两种架构。
+
+```sh
 python3 -I "$d/workloads/android.py" --bin-dir "$work/cpu" --processes 7 \
-    -P "$PRIVATE_ADB_PORT" -s "$CANDIDATE_SERIAL" --bridge "$candidate/$bridge" \
+    -P "$PRIVATE_ADB_PORT" -s "$SERIAL" --translator digitalis --bridge "$candidate/$bridge" \
     --baseline "$work/base.json" --output "$work/candidate.json"
 python3 -B -I "$d/workloads/test_android.py"
 ```
@@ -95,7 +95,7 @@ python3 -I "$d/workloads/android.py" --merge "$work"/candidate-[0-9]*.json \
 ```sh
 QEMU_AARCH64=qemu-aarch64-static ADB=adb \
     "$d/workloads/check-fma.sh" "$candidate/aosp" "$candidate/$bridge" \
-    "$PRIVATE_ADB_PORT" "$CANDIDATE_SERIAL"
+    "$PRIVATE_ADB_PORT" "$SERIAL"
 ```
 
 ## 复测 Linux 版本
@@ -124,7 +124,7 @@ python3 -B "$d/workloads/run.py" "$work" --runs 11
 
 ## 混合整数负载
 
-[CoreMark](https://github.com/eembc/coremark#run-rules) 在同一个程序里测试链表、矩阵、状态机和校验。接续前面的构建步骤，使用 Zig 0.13.0 生成两个架构的二进制。下面各执行一次性能和验证种子。确认每次输出 `Correct operation validated` 且耗时至少 10 秒。正式比较时，将性能种子的执行顺序轮换三次，按 `Iterations/Sec` 取中位数。默认构建的基线为未打补丁的 Digitalis。要单独测量 0004 的贡献，使用应用前三份补丁的构建产物作为对照。
+[CoreMark](https://github.com/eembc/coremark#run-rules) 在同一个程序里测试链表、矩阵、状态机和校验。接续前面的构建步骤，使用 Zig 0.13.0 生成两个架构的二进制。下面各执行一次性能和验证种子。确认每次输出 `Correct operation validated` 且耗时至少 10 秒。正式比较时，将性能种子的执行顺序轮换三次，按 `Iterations/Sec` 取中位数。基线为未修改的 Digitalis。
 
 ```sh
 git clone https://github.com/eembc/coremark.git "$tmp/coremark"

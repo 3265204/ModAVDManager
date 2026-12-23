@@ -1,5 +1,4 @@
 {
-  "Digitalis 与 Google Play 共用同一个 system.img": "Digitalis and Google Play point to the same system.img.",
   "%s 不是 JSON 对象": "%s is not a JSON object",
   "%s 读不出：%s": "Cannot read %s: %s",
   "%s 读不出：%v": "%s cannot be read: %v",
@@ -55,11 +54,9 @@
   "窗口程序": "Window program",
   "系统镜像 Android 14 Google APIs x86_64": "System image Android 14 Google APIs x86_64",
   "系统镜像 Android 15 Google APIs arm64-v8a": "System image Android 15 Google APIs arm64-v8a",
-  "系统镜像 Android 37.0 Digitalis x86_64": "Android 37.0 Digitalis x86_64 system image",
   "系统镜像 Android 37.0 Google Play x86_64": "Android 37.0 Google Play x86_64 system image",
   "系统镜像（Android 37.0 Google Play x86_64）": "System image (Android 37.0 Google Play x86_64)",
-  "请在 sdk 或 sdkRoot 目录准备 Linux x64 Emulator 37.3.10、platform-tools 和 Android 17 x86_64 镜像（Google Play 或独立构建的 Digitalis），并将 Preview 37.1.11（emulators;17204250）安装到 emulator/engine-next": "Prepare Linux x64 Emulator 37.3.10, platform-tools and an Android 17 x86_64 image (Google Play or a separate Digitalis build) in sdk or sdkRoot. Install Preview 37.1.11 (emulators;17204250) under emulator/engine-next",
-  "请检查 SDK 中的路径和链接，分别安装 Digitalis 和 Google Play 镜像，确保各自使用独立的 system.img": "Check the paths and links in the SDK. Install Digitalis and Google Play separately so each uses its own system.img.",
+  "请在 sdk 或 sdkRoot 目录准备 Linux x64 Emulator 37.3.10、platform-tools 和 Android 17 Google Play x86_64 镜像，并将 Preview 37.1.11（emulators;17204250）安装到 emulator/engine-next": "Prepare Linux x64 Emulator 37.3.10, platform-tools and the Android 17 Google Play x86_64 image in sdk or sdkRoot. Install Preview 37.1.11 (emulators;17204250) under emulator/engine-next",
   "运行 SDK 路径必须是绝对路径": "The run SDK path must be absolute",
   "运行快照的 %s 不合规": "%s in the run snapshot is not allowed",
   "运行快照的两个 adb server 端口不能相同": "The two adb server ports in the run snapshot must differ",

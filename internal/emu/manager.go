@@ -128,13 +128,10 @@ func (m *Manager) instance(i int) (*avd.Instance, error) {
 		return m.macNextInstance(i)
 	}
 	in, err := avd.Get(m.Root, i)
-	if err != nil {
-		return nil, err
+	if err == nil && !in.VisibleOnHost() {
+		return nil, errs.New(errs.Unsupported, avd.LinuxNextOnly)
 	}
-	if issue := in.HostImageIssue(); issue != "" {
-		return nil, errs.New(errs.Unsupported, issue)
-	}
-	return in, nil
+	return in, err
 }
 
 // engineOptions are the engines beyond the classic one that the create form may

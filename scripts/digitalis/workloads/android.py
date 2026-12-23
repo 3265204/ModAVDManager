@@ -11,6 +11,7 @@ ARCH = ("aarch64", "x86_64")
 SCENES = ("deflate", "inflate", "fnmatch", "varint", "bfs")
 WARMUP = 2
 TRIALS = 10
+BRIDGES = {"digitalis": "libberberis_arm64.so", "google": "libndk_translation.so"}
 
 
 def parse(text):
@@ -61,16 +62,16 @@ def summarize(samples):
     return summary
 
 
-def measure(adb, bin_dir, processes, expected_bridge=None):
+def measure(adb, bin_dir, processes, expected_bridge=None, translator="digitalis"):
     props = {key: adb("shell", "getprop", key) for key in (
         "ro.product.cpu.abi", "ro.product.cpu.abilist64", "ro.dalvik.vm.native.bridge",
         "ro.build.version.sdk", "ro.build.fingerprint", "ro.berberis.version")}
     if (props["ro.product.cpu.abi"] != "x86_64"
             or "arm64-v8a" not in props["ro.product.cpu.abilist64"].split(",")
-            or props["ro.dalvik.vm.native.bridge"] != "libberberis_arm64.so"
+            or props["ro.dalvik.vm.native.bridge"] != BRIDGES[translator]
             or props["ro.build.version.sdk"] != "37"):
-        raise ValueError("expected API 37 x86_64 with Digitalis")
-    bridge = adb("shell", "sha256sum", "/system/lib64/libberberis_arm64.so").split()[0]
+        raise ValueError(f"expected API 37 x86_64 with {translator}")
+    bridge = adb("shell", "sha256sum", "/system/lib64/" + BRIDGES[translator]).split()[0]
     if not re.fullmatch(r"[a-f0-9]{64}", bridge):
         raise ValueError("missing native bridge digest")
     if expected_bridge and hashlib.sha256(expected_bridge.read_bytes()).hexdigest() != bridge:
@@ -143,7 +144,12 @@ def pool(runs):
 
 
 def compare(result, baseline):
-    if any(result[k] != baseline[k] for k in ("columns", "sha256", "warmup", "guest")):
+    guest = result["guest"].copy()
+    original = baseline["guest"].copy()
+    key = "ro.dalvik.vm.native.bridge"
+    if guest.get(key) == BRIDGES["digitalis"] and original.get(key) == BRIDGES["google"]:
+        del guest[key], original[key]
+    if guest != original or any(result[k] != baseline[k] for k in ("columns", "sha256", "warmup")):
         raise ValueError("different guest, binaries, workloads or warmup policy")
     if checks(result["samples"]["x86_64"][0]) != checks(baseline["samples"]["x86_64"][0]):
         raise ValueError("output changed since baseline")
@@ -167,15 +173,16 @@ def main():
     p.add_argument("--processes", type=int, default=5)
     p.add_argument("--output", type=Path, required=True)
     p.add_argument("--baseline", type=Path)
+    p.add_argument("--translator", choices=BRIDGES)
     p.add_argument("--bridge", type=Path, help="check the installed library against this built .so")
     args = p.parse_args()
     if args.merge:
-        if args.P is not None or args.s is not None or args.bridge is not None:
+        if any(value is not None for value in (args.P, args.s, args.bridge, args.translator)):
             p.error("--merge reads existing results without a device or bridge")
         if duplicate_inputs(args.merge):
             p.error("a result file was listed twice")
     elif (args.P is None or not 1024 <= args.P <= 65535 or args.P == 5037
-          or not re.fullmatch(r"emulator-[0-9]{4,5}", args.s or "")):
+          or not re.fullmatch(r"(?:emulator-|127\.0\.0\.1:)[0-9]{4,5}", args.s or "")):
         p.error("specify a private adb port and emulator serial")
     if args.processes < 1:
         p.error("at least one process per ABI is required")
@@ -190,7 +197,7 @@ def main():
     if args.merge:
         result = pool([json.loads(path.read_text()) for path in args.merge])
     else:
-        result = measure(adb, args.bin_dir, args.processes, args.bridge)
+        result = measure(adb, args.bin_dir, args.processes, args.bridge, args.translator or "digitalis")
     if baseline is not None:
         compare(result, baseline)
     with args.output.open("x") as out:

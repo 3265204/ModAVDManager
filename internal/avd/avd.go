@@ -182,14 +182,7 @@ func imageDirectory(path string) string {
 }
 
 func nextImageTag(cfg *Ini) string {
-	return imagePathTag(cfg.Value("image.sysdir.1"))
-}
-
-func imagePathTag(path string) string {
-	if path == "" {
-		return ""
-	}
-	dir := imageDirectory(path)
+	dir := imageDirectory(cfg.Value("image.sysdir.1"))
 	parts := strings.Split(strings.ToLower(dir), "/")
 	n := len(parts)
 	if n < 3 || parts[n-3] != "android-37.0" || parts[n-1] != "x86_64" {
@@ -200,13 +193,6 @@ func imagePathTag(path string) string {
 
 func (in *Instance) NextPlay() bool   { return in.nextImageTag() == "google_apis_playstore" }
 func (in *Instance) LegacyNext() bool { return in.nextImageTag() == "google_apis" }
-
-// Digitalis identifies the image of this instance even when a later SDK
-// install has changed which image new instances will use.
-func (in *Instance) Digitalis() bool {
-	return in != nil && in.Engine.Runtime().Process == engine.LinuxNextProcess &&
-		in.Config != nil && filepath.Clean(in.Config.Value("image.sysdir.1")) == root.DigitalisImageDir
-}
 
 // nowISO stamps createdAt; a variable so tests can compare with Python byte for byte.
 var nowISO = root.NowISO
@@ -1007,58 +993,19 @@ func NewInstanceSpec(k engine.Kind) (engine.Spec, error) {
 	return checkedEngineSpec(k, spec, reason)
 }
 
-const LinuxNextOnly = "Linux 仅支持 Android 17（API 37）x86_64 实例（Google Play 或 Digitalis）"
+const LinuxNextOnly = "Linux 仅支持 Android 17（API 37）Google Play x86_64 实例"
 
 // VisibleOnHost applies the same image policy to the list, lookup and boot.
 // A Next-only host must not claim a foreign package or a legacy image.
-func (in *Instance) VisibleOnHost() bool { return in.HostImageIssue() == "" }
-
-// HostImageIssue also handles absolute SDK paths in imported AVDs.
-func (in *Instance) HostImageIssue() string {
+func (in *Instance) VisibleOnHost() bool {
 	if !engine.NextOnlyHost() {
-		if in != nil && in.Config != nil && (nextImageTag(in.Config) == "digitalis" ||
-			imagePathTag(in.Config.Value("image.sysdir.2")) == "digitalis") {
-			return "Digitalis 镜像仅支持 Linux x64"
-		}
-		return ""
+		return true
 	}
 	p := root.CurrentPlatform()
-	if in == nil || in.Engine != engine.Next || in.Config == nil ||
-		in.Config.Value("target") != p.TargetAPI || in.Config.Value("trampoline.force_version") != "" {
-		return NextOnlyAdvice()
-	}
-	path := in.Config.Value("image.sysdir.1")
-	if !p.Linux() {
-		if filepath.Clean(path) != p.SystemImageDir {
-			return NextOnlyAdvice()
-		}
-		return ""
-	}
-	const conflict = "实例的系统镜像路径与 Digitalis 或 Google Play 配置不一致，请检查 config.ini 中的 image.sysdir.1 和原镜像设置"
-	fallback := in.Config.Value("image.sysdir.2")
-	// A symlink followed by ".." can take the emulator to a different
-	// image than filepath.Clean implies, for either product.
-	if slices.Contains(strings.Split(path, "/"), "..") || slices.Contains(strings.Split(fallback, "/"), "..") {
-		return conflict
-	}
-	switch filepath.Clean(path) {
-	case p.SystemImageDir:
-		// Older Play AVDs may have the Play UI disabled. Only the paired
-		// AOSP settings identify a Digitalis configuration with a changed path.
-		aosp := in.Config.Value("tag.id") == "default" && in.Config.Value("PlayStore.enabled") == "no"
-		if aosp || imagePathTag(fallback) == "digitalis" {
-			return conflict
-		}
-	case root.DigitalisImageDir:
-		if fallback != "" ||
-			in.Config.Value("tag.id") != "default" || in.Config.Value("abi.type") != "x86_64" ||
-			in.Config.Value("hw.cpu.arch") != "x86_64" || in.Config.Value("PlayStore.enabled") != "no" {
-			return conflict
-		}
-	default:
-		return LinuxNextOnly
-	}
-	return ""
+	return in != nil && in.Engine == engine.Next && in.Config != nil &&
+		in.Config.Value("target") == p.TargetAPI &&
+		filepath.Clean(in.Config.Value("image.sysdir.1")) == p.SystemImageDir &&
+		in.Config.Value("trampoline.force_version") == ""
 }
 
 // CreateSpec resolves low-level SDK creation. CLI, GUI and MCP apply
@@ -1167,11 +1114,6 @@ func Create(r *root.Root, i int, opt CreateOptions) (*Instance, error) {
 	if err != nil {
 		return nil, err
 	}
-	if spec.Process == engine.LinuxNextProcess && r.UseDigitalis() {
-		spec.ImageSysdir = root.DigitalisImageDir + string(filepath.Separator)
-		spec.ImageName = root.DigitalisImageName
-		spec.ConfigKeys = map[string]string{"PlayStore.enabled": "no", "tag.id": "default", "tag.display": "Default"}
-	}
 	if opt.DataEncryption, err = NormalizeDataEncryption(opt.DataEncryption); err != nil {
 		return nil, err
 	}
@@ -1213,13 +1155,6 @@ func Create(r *root.Root, i int, opt CreateOptions) (*Instance, error) {
 	if spec.Setup == engine.SetupModules {
 		if err := requireNextParts(r, spec); err != nil {
 			return nil, err
-		}
-	}
-	// Resume preserves the image path. Never persist an incomplete Digitalis
-	// product or an ambiguous partition. Keep ordinary Play setup unchanged.
-	if opt.Creating && spec.Process == engine.LinuxNextProcess {
-		if r.DigitalisConflict() || (filepath.Clean(spec.ImageSysdir) == root.DigitalisImageDir && !r.DigitalisInstalled()) {
-			return nil, r.MissingError([]string{spec.ImageName})
 		}
 	}
 

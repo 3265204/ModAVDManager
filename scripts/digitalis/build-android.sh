@@ -29,6 +29,9 @@ echo "Working directory: $work"
 top="$work/aosp"
 tools="$work/packaging/scripts"
 mkdir -p "$top" "$work/packaging" "$work/home"
+if [[ $mode == candidate ]]; then
+    cp "$here/lite-fp32.patch" "$work/"
+fi
 # Extract only the pinned tools, including when the provided checkout is dirty.
 git -C "$1" archive "$packaging" | tar -xf - -C "$work/packaging"
 export PYTHONDONTWRITEBYTECODE=1
@@ -67,6 +70,9 @@ for directory, libs, arch, dest in ((framework, FRAMEWORK_LIBS, 62, 'framework')
         (work / dest / name).write_bytes(data)
         inputs[f'{dest}/{name}'] = hashlib.sha256(data).hexdigest()
 manifest['modavd'] = dict(mode=mode, packaging=tools, libraries=inputs)
+if mode == 'candidate':
+    patch = work / 'lite-fp32.patch'
+    manifest['modavd']['lite_fp32_patch_sha256'] = hashlib.sha256(patch.read_bytes()).hexdigest()
 (work / 'sources.json').write_text(json.dumps(manifest, indent=2) + '\n')
 PY
 
@@ -79,9 +85,13 @@ if [[ -d "$work/override" ]]; then
     mv "$translation" "$work/input-translation"
     mv "$work/override/frameworks/libs/binary_translation" "$translation"
 fi
+if [[ $mode == candidate ]]; then
+    patch --batch --forward --fuzz=0 -d "$translation" -p1 < "$work/lite-fp32.patch"
+fi
 
 # Isolate Soong from any parent go.mod. Limit build parallelism on large hosts.
 export HOME="$work/home" GOWORK=off GOTOOLCHAIN=local LANG=C.UTF-8 LC_ALL=C.UTF-8
+export BUILD_HOSTNAME=local-build BUILD_USERNAME=digitalis-ci
 export GOMAXPROCS="${JOBS:-4}" GOMEMLIMIT="${GOMEMLIMIT:-4GiB}"
 [[ $GOMAXPROCS =~ ^[1-9][0-9]*$ ]] || exit 2
 printf 'module local.digitalis.build\n\ngo 1.25\n' > "$top/go.mod"

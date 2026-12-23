@@ -7,7 +7,7 @@ if (( $# != 4 )); then
 fi
 here=$(cd -- "$(dirname -- "$0")" && pwd -P)
 aosp=$(cd -- "$1" && pwd -P)
-if [[ ! -f $2 || ! $3 =~ ^[1-9][0-9]{3,4}$ || ! $4 =~ ^emulator-[0-9]{4,5}$ ]] ||
+if [[ ! -f $2 || ! $3 =~ ^[1-9][0-9]{3,4}$ || ! $4 =~ ^(emulator-|127\.0\.0\.1:)[0-9]{4,5}$ ]] ||
         (( $3 < 1024 || $3 > 65535 || $3 == 5037 )); then
     echo "provide the bridge library, a private adb port and an emulator serial" >&2
     exit 2

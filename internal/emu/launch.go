@@ -7,6 +7,7 @@ import (
 	emuboot "modavd/internal/emu/boot"
 	"modavd/internal/emu/contract"
 	"modavd/internal/emu/hostlaunch"
+	"modavd/internal/emu/ksu"
 	"slices"
 	"strconv"
 	"strings"
@@ -34,14 +35,6 @@ type launchPlan struct {
 	nextServices *nextServiceExpect // snapshot of the rooted Next launch, not its later settings
 }
 
-// A new product in the SDK must not change which image an existing AVD needs.
-func (m *Manager) launchComponents(inst *avd.Instance) []root.ComponentStatus {
-	if inst.Engine.Runtime().Process == engine.LinuxNextProcess && inst.Config != nil {
-		return m.Root.SDKComponentsForImage(inst.Config.Value("image.sysdir.1"))
-	}
-	return precheck.ComponentsFor(m.Root, inst.Engine)
-}
-
 // prepareLaunch is AUTO-MAS _launch up to the Popen: the root's ports, components, another root's instance on our
 // ports, host checks against the memory -memory will get, then launchPlanFor. Errors stop the start.
 func (m *Manager) prepareLaunch(ctx context.Context, inst *avd.Instance, settings instsettings.Settings, window bool,
@@ -63,8 +56,7 @@ func (m *Manager) prepareLaunch(ctx context.Context, inst *avd.Instance, setting
 	if err := m.prepareBridgeBackings(ctx, inst); err != nil {
 		return nil, err
 	}
-	comps := m.launchComponents(inst)
-	if missing := precheck.MissingComponents(comps); len(missing) > 0 {
+	if missing := precheck.MissingFor(m.Root, k); len(missing) > 0 {
 		return nil, m.Root.MissingErrorFor(string(k), missing)
 	}
 	ports := m.Root.Ports()
@@ -75,7 +67,7 @@ func (m *Manager) prepareLaunch(ctx context.Context, inst *avd.Instance, setting
 		return nil, emuboot.OtherRootBusy(i, p, where)
 	}
 	nextGrow := k == engine.Next && inst.NextPlay() && settings.NextKernelSU != "off" && spec.Disk.Grow
-	if err := m.precheckBeforeLaunch(ctx, k, comps, func() CheckItem {
+	if err := m.precheckBeforeLaunch(ctx, k, func() CheckItem {
 		return m.launchDiskItem(inst, spec)
 	}); err != nil {
 		return nil, err
@@ -187,7 +179,16 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 			nextServices = &expect
 		}
 	}
-	if (modules && settings.NextKernelSU != "off") || launchWithProfile(inst, settings) {
+	digitalis := launchWithDigitalis(inst, settings)
+	if !digitalis && settings.NextTranslator == "digitalis" && spec.Process == engine.LinuxNextProcess {
+		m.Log.Warnf("实例 %d 未启用 Digitalis，请使用 Google Play 镜像并在 modavd.toml 中显式开启 KernelSU", i)
+	}
+	if digitalis {
+		if err := ksu.CheckDigitalis(m.Root.EngineEmulatorDir()); err != nil {
+			return nil, errs.Wrap(errs.NotReady, err, "Digitalis 组件校验失败："+err.Error()).WithAdvice(digitalisAdvice)
+		}
+	}
+	if (modules && settings.NextKernelSU != "off") || launchWithProfile(inst, settings) || digitalis {
 		ramdisk, err = m.nextRamdisk()
 		if err != nil {
 			return nil, err
@@ -222,6 +223,9 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 	o.NextRamdisk = ramdisk
 	o.NextServiceID = serviceID
 	o.NextDeviceProfile = inst.DeviceProfile()
+	if digitalis {
+		o.NextDigitalis = ksu.DigitalisDigest
+	}
 	o.NextHostComposerOff = settings.NextHostComposer == "off"
 	span := bootTiming(ctx).Begin("balloon-launch-plan")
 	o.NextBalloon = m.nextBalloonEnabled(settings, ramdisk)

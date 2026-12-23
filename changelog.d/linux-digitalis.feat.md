@@ -1,2 +1,2 @@
-Linux x64 支持 Android 17 Digitalis 镜像，Google Play 实例沿用原镜像。
-Linux x64 supports custom Android 17 Digitalis images. Existing Google Play instances keep their original image.
+Linux 新引擎的 Google Play 实例可通过 KernelSU 试用 Digitalis ARM64 转译器。默认仍使用 Google 转译器。
+Google Play instances on the new Linux engine can try the Digitalis ARM64 translator through KernelSU. The Google translator remains the default.

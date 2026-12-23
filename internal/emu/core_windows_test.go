@@ -6260,30 +6260,6 @@ func TestNextPlayOff(t *testing.T) {
 	}
 }
 
-func TestWindowsRefusesDigitalisImages(t *testing.T) {
-	in := &avd.Instance{Engine: engine.Next, Config: avd.NewIni()}
-	for _, dir := range []string{
-		root.DigitalisImageDir + "/",
-		`system-images\android-37.0\digitalis\x86_64\`,
-		`C:\sdk\system-images\Android-37.0\Digitalis\x86_64`,
-	} {
-		in.Config.Set("image.sysdir.1", dir)
-		err := requireBootableEngine(in)
-		if in.VisibleOnHost() || errs.CodeOf(err) != errs.Unsupported || !strings.Contains(err.Error(), "Linux x64") {
-			t.Fatalf("unexpected result for %q: %v", dir, err)
-		}
-	}
-	in.Config.Set("image.sysdir.1", root.NextSystemImageTarget())
-	in.Config.Set("image.sysdir.2", root.DigitalisImageDir)
-	if in.VisibleOnHost() {
-		t.Fatal("accepted Digitalis as a fallback image")
-	}
-	in.Config.Set("image.sysdir.2", "")
-	if !in.VisibleOnHost() || requireBootableEngine(in) != nil {
-		t.Fatal("Windows Play image affected")
-	}
-}
-
 func TestNextLegacyRefusesStart(t *testing.T) {
 	m, _ := opsTestManager(t)
 	i := legacyNextInstance(t, m)
@@ -7513,7 +7489,7 @@ func TestOpsCheckOnEmptyRoot(t *testing.T) {
 	}
 	t.Logf("check: %s", b)
 
-	err = m.precheckBeforeLaunch(ctx, engine.Classic, m.Root.Components(), m.diskItemNow)
+	err = m.precheckBeforeLaunch(ctx, engine.Classic, m.diskItemNow)
 	if errs.CodeOf(err) != errs.NotReady {
 		t.Fatalf("precheck on an empty root: %v (%s)", err, errs.CodeOf(err))
 	}

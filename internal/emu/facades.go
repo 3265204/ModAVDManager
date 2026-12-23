@@ -1257,8 +1257,8 @@ func (m *Manager) Check(ctx context.Context, opt CheckOptions) (*CheckResult, er
 	return m.prechecker().Check(ctx, opt)
 }
 
-func (m *Manager) precheckBeforeLaunch(ctx context.Context, k engine.Kind, comps []root.ComponentStatus, launchDisk func() CheckItem) error {
-	return m.prechecker().BeforeLaunch(ctx, k, comps, launchDisk)
+func (m *Manager) precheckBeforeLaunch(ctx context.Context, k engine.Kind, launchDisk func() CheckItem) error {
+	return m.prechecker().BeforeLaunch(ctx, k, launchDisk)
 }
 
 // launchDiskItem is called only on a cold launch with the instance's start
@@ -3349,21 +3349,14 @@ func (m *Manager) setupOrientation(ctx context.Context, inst *avd.Instance, orie
 }
 
 // firstBootInit binds the SDK initialization to the already selected guest.
-func (m *Manager) firstBootInit(ctx context.Context, inst *avd.Instance, gpuMode string) {
-	i := inst.Index
+func (m *Manager) firstBootInit(ctx context.Context, i int, gpuMode string) {
 	emuboot.InitializeSDK(ctx, m.Root, i, gpuMode, m.Log, emuboot.ClassicInitialization{
 		Basic: func() adb.Result {
 			return m.shell(ctx, i, "svc bluetooth disable ; settings put secure immersive_mode_confirmations confirmed", 0)
 		},
-		DisablePreinstalled: func() string {
-			// The AOSP image ships none of the Google apps on this list.
-			if inst.Digitalis() {
-				return ""
-			}
-			return m.guestTune().DisableClassicPreinstalled(ctx, i)
-		},
-		Launcher: func() string { return m.guestHome().Install(ctx, i, engine.Classic, true) },
-		Renderer: func(mode string) (string, bool, bool) { return m.guestTune().RendererState(ctx, i, mode) },
+		DisablePreinstalled: func() string { return m.guestTune().DisableClassicPreinstalled(ctx, i) },
+		Launcher:            func() string { return m.guestHome().Install(ctx, i, engine.Classic, true) },
+		Renderer:            func(mode string) (string, bool, bool) { return m.guestTune().RendererState(ctx, i, mode) },
 	})
 }
 

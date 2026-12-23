@@ -73,10 +73,6 @@ func systemImageFiles() []string {
 	return []string{"system.img", "vendor.img", "kernel-ranchu", "ramdisk.img"}
 }
 
-func linuxPreviewImageFiles() []string {
-	return append(systemImageFiles(), "encryptionkey.img")
-}
-
 // platformToolsComponent is Google's adb for Windows, the same entry in the
 // classic and the new engine's table.
 func platformToolsComponent() SDKComponent {
@@ -157,7 +153,7 @@ func SDKComponents() []SDKComponent {
 	imageFiles := systemImageFiles()
 	if p.Linux() {
 		// Preview creates a key overlay backed by the SDK image.
-		imageFiles = linuxPreviewImageFiles()
+		imageFiles = append(imageFiles, "encryptionkey.img")
 	}
 	return []SDKComponent{
 		{ID: "platform-tools", Name: PlatformToolsName, FetchName: PlatformToolsName, Target: "platform-tools",

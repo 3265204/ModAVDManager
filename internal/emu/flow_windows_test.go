@@ -2481,11 +2481,7 @@ func TestClassicFirstBootNoNextDebloatPackages(t *testing.T) {
 		commands = append(commands, strings.Join(args, " "))
 		return 0
 	}
-	inst, err := m.instance(i)
-	if err != nil {
-		t.Fatal(err)
-	}
-	m.firstBootInit(context.Background(), inst, "")
+	m.firstBootInit(context.Background(), i, "")
 	joined := strings.Join(commands, "\n")
 	for _, pkg := range []string{"com.google.android.apps.bard", "com.google.android.apps.safetyhub"} {
 		if strings.Contains(joined, pkg) {

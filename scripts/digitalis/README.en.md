@@ -2,13 +2,13 @@
 
 [简体中文](README.md)
 
-[Digitalis PR #20](https://github.com/DigitalisX64/platform_frameworks_libs_binary_translation/pull/20) provides the ARM64 to x86-64 translation changes. Build the Bionic bundle on Linux x86-64 for a compatible Android 17 AOSP product, or build the glibc runner for standalone Linux tests. The Google Play image used by [manager PR #551](https://github.com/ModAVD/ModAVDManager/pull/551) ships a different translator. Building the manager alone does not enable these changes. The scripts leave Windows and the manager defaults untouched.
+Linux Next can run Digitalis through KernelSU on an Android 17 Google Play x86_64 instance. The Google translator is the default. Back up the instance and use a test device without personal data or signed-in accounts. KernelSU grants root to ADB shell. Apps have no grant by default. Some games may restrict this environment.
 
-[revisions.sh](revisions.sh) pins the baseline and candidate commits for both builds. The baseline already includes upstream register renaming and address folding. The candidate uses a specific Digitalis PR commit and does not track a moving branch. The JITs reduce address masking, register copies and flag handling in pointer walks and state machines. Other changes optimize NEON and single-precision fused multiply-add.
+[revisions.sh](revisions.sh) pins Digitalis baseline `1f1efae` and candidate `2938070`, which includes [Digitalis #20](https://github.com/DigitalisX64/platform_frameworks_libs_binary_translation/pull/20). The manager uses the Android Bionic build. The glibc build at the end is for standalone testing.
 
 ## Build the Android 17 Native Bridge
 
-Run from the manager repository root on Linux x86-64. Use Git, Bash, Python 3, GNU coreutils, debugfs, fsck.erofs and the usual AOSP host build tools. Use a filesystem with space for the reduced AOSP source, two builds and the image downloads. Paths must have no whitespace. The upstream fetch commands download several gigabytes. Reuse the unmodified source tree and the two library directories in subsequent runs.
+Run from the manager repository root on Linux x86-64. Use Git, Bash, Python 3, patch, GNU coreutils, debugfs, fsck.erofs and the usual AOSP host build tools. Use a filesystem with space for the reduced AOSP source, two builds and the image downloads. Paths must have no whitespace. The upstream fetch commands download several gigabytes. Reuse the unmodified source tree and the two library directories in subsequent runs.
 
 ```sh
 set -eu
@@ -31,48 +31,48 @@ candidate=$(echo "$work"/digitalis-candidate.*)
 
 Both builds reuse one reduced AOSP source tree. The candidate uses the upstream fetcher to download only the pinned translator and replace its private copy. Each build runs the upstream host tests, then packages and verifies 74 artifacts under `bundle/`. The bundled `SOURCES.json` records the translator commit, packaging revision and input library hashes. The scripts neither flash a device nor replace files in an existing image.
 
-For each image, put the contents of `bundle/digitalis-prebuilts/` in `vendor/digitalis/prebuilts/` in a separate, matching AOSP product tree. Follow the [Digitalis integration instructions](https://github.com/DigitalisX64/digitalis_prebuilts/tree/631dc9b3fae1a55bff2aa9f67bc546a09c3365fc#integrating-into-an-x86_64-aosp-product). Declare the guest ABI in `BoardConfig.mk`.
+The Android candidate also applies [lite-fp32.patch](lite-fp32.patch). It selects the existing Digitalis single-precision fused multiply-add implementation on FMA3 hosts to handle rounding, underflow and exception flags. The patch changes four instruction choices in the lite JIT. The heavy optimizer and the glibc build retain upstream behavior. Packaging records the patch hash in `SOURCES.json`.
 
-```makefile
-TARGET_NATIVE_BRIDGE_ARCH := arm64
-TARGET_NATIVE_BRIDGE_ARCH_VARIANT := armv8-a
-TARGET_NATIVE_BRIDGE_CPU_VARIANT := generic
-TARGET_NATIVE_BRIDGE_ABI := arm64-v8a
-```
+## Try Digitalis on a stock Google Play instance
 
-After `runtime_libart.mk`, inherit `$(call inherit-product, vendor/digitalis/prebuilts/digitalis-prebuilts.mk)` in the product makefile. Build and sign the product using its normal process. Keep the base image, CPU, memory, display, GPU and translator options identical between the two builds.
-
-## Use a separate image with the Linux manager
-
-Install the official Linux Emulator 37.3.10 and platform-tools under `sdk/` in a dedicated ModAVD root. Also copy the contents of the Preview 37.1.11 (`emulators;17204250`) archive's `emulator/` directory into `sdk/emulator/engine-next/`, preserving executable permissions. Export your AOSP x86_64 product with Digitalis as an emulator SDK image and place the complete directory at `sdk/system-images/android-37.0/digitalis/x86_64/`. The `bundle/` built above is an input to the product build, which produces the system partitions, kernel, ramdisk and verified boot data.
-
-Keep `system.img`, `vendor.img`, `ramdisk.img`, `kernel-ranchu`, `encryptionkey.img`, `source.properties`, `build.prop` and any other required product files together from the same build. The manager checks API 37, x86_64, the AOSP `default` tag, `libberberis_arm64.so`, the ARM64 to x86_64 instruction set mapping and the ABI list. The property files must describe the actual product. After boot, the measurement script also checks the SHA-256 digest of the translator inside the emulator.
-
-Set `MODAVD_TEST_ROOT` to the dedicated directory and run these commands from the repository root.
+Follow the [Linux setup instructions](../../README.en.md) to prepare a dedicated root and a Google Play instance. Shut it down and install the three KernelSU files matching its kernel. Set `MODAVD_TEST_ROOT` to this root. Adjust the SDK path if it lives outside `sdk/`. Start with no existing `engine-next/digitalis` directory.
 
 ```sh
-./build.sh cli
-cli=out/linux-x64/modavd
-"$cli" --root "$MODAVD_TEST_ROOT" check
-"$cli" --root "$MODAVD_TEST_ROOT" create --index 0 --engine next \
-    --memory 4G --cpu 4 --data-gb 16 --resolution 720 --dpi 240 --fps 60
-"$cli" --root "$MODAVD_TEST_ROOT" start 0 --headless
-"$cli" --root "$MODAVD_TEST_ROOT" status 0
+engine="$MODAVD_TEST_ROOT/sdk/emulator/engine-next"
+bundle="$candidate/bundle/digitalis-prebuilts"
+echo "39caef3285e822be6681b736c2ad24470e4b8516ba85f14e48a82364254f344c  $bundle/SHA256SUMS" | sha256sum -c -
+(cd "$bundle" && sha256sum -c SHA256SUMS)
+mkdir "$engine/digitalis"
+cp -a "$bundle/." "$engine/digitalis/"
 ```
 
-Verify that `check` reports Digitalis as installed before creating an instance. An existing `system-images/android-37.0/google_apis_playstore/` directory in the same SDK retains priority for new instances, even during a partial installation. Existing instances always check their original paths and cannot switch to a different image if the original is missing. Keep images in use intact.
+Set both options under the existing `[guest]` section of the instance's `modavd.toml`. The default device profile works. No KernelSU Manager app is needed.
+
+```toml
+[guest]
+next_kernelsu = "on"
+next_translator = "digitalis"
+```
+
+Cold boot through the manager. It checks the pinned `SHA256SUMS` and all 74 files and packages only listed files in the `modavd_digitalis` module. First installation triggers one extra cold boot. Each activation checks the boot argument and guest files before mounting read-only libraries, ARM64 linker configuration and the program runner. The manager checks the library loaded by `zygote64` and the runner against the expected hashes. This Linux mode omits the execution bridge and Google translator patches.
+
+If verification fails, check the build and component directory. Leave disabled, pending-removal or mismatched modules intact. Set `next_translator = "google"` or `"auto"` and cold boot to restore Google, even if a device profile still requires KernelSU. To restore the stock boot image, also select the default device profile and set `next_kernelsu = "off"`. The retained guest module leaves the system image intact.
 
 ## Measure Android CPU performance
 
-Use isolated x86-64 API 37 emulators. Set `PRIVATE_ADB_PORT` to their private ADB server port and `BASE_SERIAL` and `CANDIDATE_SERIAL` to the respective emulator serials. The runner checks the bridge and executable hashes, runs both architectures alternately in a temporary directory, then removes the test binaries. Use a new output path on each run. Alternate the order across cold boots.
+Use the same instance, image, CPU, memory, resolution and GPU settings for both runs. Cold boot with Google first. Set `PRIVATE_ADB_PORT` to the private ADB server port and `SERIAL` to the emulator serial or loopback address listed by that server. The script rejects port 5037.
 
 ```sh
 bridge=bundle/digitalis-prebuilts/system/lib64/libberberis_arm64.so
 python3 -I "$d/workloads/android.py" --bin-dir "$work/cpu" --processes 7 \
-    -P "$PRIVATE_ADB_PORT" -s "$BASE_SERIAL" --bridge "$base/$bridge" \
-    --output "$work/base.json"
+    -P "$PRIVATE_ADB_PORT" -s "$SERIAL" --translator google --output "$work/base.json"
+```
+
+Switch to Digitalis and cold boot. The runner checks the translator and test binary hashes before alternating both architectures in a temporary directory.
+
+```sh
 python3 -I "$d/workloads/android.py" --bin-dir "$work/cpu" --processes 7 \
-    -P "$PRIVATE_ADB_PORT" -s "$CANDIDATE_SERIAL" --bridge "$candidate/$bridge" \
+    -P "$PRIVATE_ADB_PORT" -s "$SERIAL" --translator digitalis --bridge "$candidate/$bridge" \
     --baseline "$work/base.json" --output "$work/candidate.json"
 python3 -B -I "$d/workloads/test_android.py"
 ```
@@ -95,7 +95,7 @@ Install a static AArch64 user-mode QEMU and adb on Linux. Use the same candidate
 ```sh
 QEMU_AARCH64=qemu-aarch64-static ADB=adb \
     "$d/workloads/check-fma.sh" "$candidate/aosp" "$candidate/$bridge" \
-    "$PRIVATE_ADB_PORT" "$CANDIDATE_SERIAL"
+    "$PRIVATE_ADB_PORT" "$SERIAL"
 ```
 
 ## Reproduce on Linux
@@ -124,7 +124,7 @@ For full host tests run `baseline/bin/berberis_arm64_host_tests` and `candidate/
 
 ## Mixed integer workload
 
-[CoreMark](https://github.com/eembc/coremark#run-rules) combines list traversal, matrices, state transitions and checksums. After the build above, use Zig 0.13.0 to compile for both architectures. The example runs the performance and validation seeds once each. Check each run for `Correct operation validated` and a duration of at least 10 seconds. For a comparison, rotate the order over three performance runs and take the median of `Iterations/Sec`. The default baseline is unmodified Digitalis. To isolate 0004, compare against a build with the first three patches applied.
+[CoreMark](https://github.com/eembc/coremark#run-rules) combines list traversal, matrices, state transitions and checksums. After the build above, use Zig 0.13.0 to compile for both architectures. The example runs the performance and validation seeds once each. Check each run for `Correct operation validated` and a duration of at least 10 seconds. For a comparison, rotate the order over three performance runs and take the median of `Iterations/Sec`. The baseline is unmodified Digitalis.
 
 ```sh
 git clone https://github.com/eembc/coremark.git "$tmp/coremark"
