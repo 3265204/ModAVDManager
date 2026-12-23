@@ -230,6 +230,12 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 	o.NextRamdisk = ramdisk
 	o.NextServiceID = serviceID
 	o.NextDeviceProfile = inst.DeviceProfile()
+	if launchWithProfile(inst, settings) && spec.Process == engine.LinuxNextProcess {
+		o.NextDeviceNames = inst.DeviceNames()
+		if err := o.NextDeviceNames.Validate(); err != nil {
+			return nil, err
+		}
+	}
 	if digitalis {
 		o.NextDigitalis = ksu.DigitalisDigest
 	} else if translator != nil && translator.component != nil {

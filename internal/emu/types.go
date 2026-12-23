@@ -37,6 +37,7 @@ type Screencap struct {
 }
 
 type InstanceConfig struct {
+	avd.DeviceNames
 	// NextTranslator is the ARM64 translator chosen in modavd.toml (auto, google or digitalis), Windows Next Play only.
 	NextTranslator  string `json:"next_translator,omitempty"`
 	ShowWindowFPS   bool   `json:"show_window_fps"`
@@ -250,6 +251,7 @@ type CreateRequest struct {
 }
 
 type UpdateRequest struct {
+	avd.DeviceNames
 	NextTranslator *string // auto, google or digitalis, from the next cold boot
 	ShowWindowFPS  *bool
 	DeviceProfile  *string

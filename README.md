@@ -527,11 +527,15 @@ sdk/emulator/
 
 Linux Next 默认使用系统机型。实验性的机型选择仅在 Google Play 镜像、内核匹配且 KernelSU 组件通过校验时可用。当前匹配的组件为 `ksuinit`、`ksud` 和 `kernelsu.ko`，目录是 `<根目录>/sdk/emulator/engine-next/kernelsu/3.3.2/android16-6.12/`。机型功能不需要 `manager.apk`。
 
-请先备份实例，在该实例的 `modavd.toml` 的 `[guest]` 下明确设置 `next_kernelsu = "on"`，再从机型列表选择内置预设。机型只影响 Android 报告的制造商、品牌和型号，不会改变实际硬件或保证游戏开放高帧率。
+请先备份实例，在该实例的 `modavd.toml` 的 `[guest]` 下明确设置 `next_kernelsu = "on"`，再从机型列表选择内置预设。机型预设会设置 Android 报告的制造商、品牌和型号。
+
+在机型下方填入所选机型的建议值，或分别编辑 CPU 和 GPU 名称。仅切换机型会保留手填值。空白项在下次冷启动时沿用镜像值。运行 `modavd --json device-options 2` 查看建议值，用 `modavd set 2 --device-profile oneplus-15 --soc-manufacturer QTI --soc-model SM8850 --gl-vendor Qualcomm --gl-renderer "Adreno (TM) 840"` 同时设置四项。用 `modavd set 2 --gl-renderer=` 只清空 GPU 名称。
+
+这些名称影响整个实例的 Android Build SoC 字段及 ANGLE 的 OpenGL ES 厂商和渲染器查询。CPU 架构、频率、温控和 Vulkan 设备保持原样。应用可能改变画质或出现渲染问题，无法保证提高帧率。名称会出现在实例配置和启动参数中，请勿填写隐私信息。
 
 Google Play 实例默认使用 Google 的 ARM64 转译器。要试用 [Digitalis](scripts/digitalis/README.md)，请在关机后安装校验通过的转译组件，并在同一节设置 `next_kernelsu = "on"` 和 `next_translator = "digitalis"`。改回 `"google"` 或 `"auto"` 后冷启动即可恢复 Google 转译器。无需更换系统镜像。
 
-机型预设和 Digitalis 首次安装时可共用一次额外的冷启动。两者都会让客体 ADB shell 获得 root 权限，普通应用默认没有授权。游戏可能限制这类环境。两项都恢复默认后，冷启动使用原始启动镜像，已安装的客体文件会保留。
+机型预设、自定义名称和 Digitalis 首次安装时可共用一次额外的冷启动。三者都会让客体 ADB shell 获得 root 权限，普通应用默认没有授权。游戏可能限制这类环境。三项都恢复默认后，冷启动使用原始启动镜像，已安装的客体文件会保留。
 
 Linux Next 以 `-no-window -no-qt` 启动预览版引擎。要从管理器或用 `start 0 --window` 打开实例窗口，请把 Linux 版 Fishtank 和随附的 `lib64/` 等文件装到 `<根目录>/ui/fishtank/`，确保其中的 `fishtank` 可执行，并提供 X11 或 XWayland。窗口组件缺失时，带窗口启动会报错。创建实例和 `start 0 --headless` 无需安装该组件。实例已经在后台运行时，`start 0 --window` 只打开或复用独立窗口，`info 0` 可查看引擎和窗口各自的进程号。
 

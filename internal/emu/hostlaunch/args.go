@@ -106,6 +106,7 @@ type ArgsOptions struct {
 	NextPlay            bool
 	NextRamdisk         string
 	NextServiceID       string
+	NextDeviceNames     avd.DeviceNames
 	NextDeviceProfile   string
 	NextDigitalis       string
 	NextHostComposerOff bool   // opt out of gfxstream composition on this Next boot
@@ -167,6 +168,9 @@ func nextArgsFor(process engine.ProcessModel, avdName string, console, memoryMB 
 	if o.NextPlay {
 		args = append(args, "-append", fmt.Sprintf("sysctl.vm.dirty_expire_centisecs=%d sysctl.vm.dirty_writeback_centisecs=%d", guesttune.DirtyExpireCs, guesttune.DirtyWritebackCs))
 		if o.NextRamdisk != "" {
+			if process == engine.LinuxNextProcess {
+				args[len(args)-1] += o.NextDeviceNames.BootArgs()
+			}
 			if profile, ok := avd.LookupDeviceProfile(o.NextDeviceProfile); ok {
 				args[len(args)-1] += " " + avd.DeviceProfileBootArg + profile.ID
 			}

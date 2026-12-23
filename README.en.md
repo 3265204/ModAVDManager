@@ -524,11 +524,15 @@ With the instance off, set `hw.gpu.mode=host` (default) or `hw.gpu.mode=software
 
 Linux Next uses the system model by default. Experimental device profiles require a Play image, a matching kernel and verified KernelSU files. Place `ksuinit`, `ksud` and `kernelsu.ko` in `<root>/sdk/emulator/engine-next/kernelsu/3.3.2/android16-6.12/` for the current profile. Device profiles do not require `manager.apk`.
 
-Back up the instance and explicitly set `next_kernelsu = "on"` under `[guest]` in its `modavd.toml`, then choose a preset. A preset changes the reported Android manufacturer, brand and model. It cannot change hardware or guarantee higher frame rates.
+Back up the instance and explicitly set `next_kernelsu = "on"` under `[guest]` in its `modavd.toml`, then choose a preset. The model preset sets the Android manufacturer, brand and model.
+
+Under **CPU and GPU names**, use the selected model's suggested names or enter each one independently. Changing only the device model preserves custom names. A blank field restores its image default on the next cold boot. Run `modavd --json device-options 2` for preset values, `modavd set 2 --device-profile oneplus-15 --soc-manufacturer QTI --soc-model SM8850 --gl-vendor Qualcomm --gl-renderer "Adreno (TM) 840"` to set all four, or `modavd set 2 --gl-renderer=` to clear only the GPU name.
+
+The names affect Android Build SoC fields and ANGLE OpenGL ES vendor and renderer queries across the instance. They do not change the CPU architecture, clocks, thermal controls or Vulkan device. Apps may pick different graphics settings or encounter rendering issues. Higher frame rates are not guaranteed. Names appear in the instance configuration and boot arguments. Do not enter private information.
 
 Google Play instances use the Google ARM64 translator by default. To try [Digitalis](scripts/digitalis/README.en.md), stop the instance, install the verified translator files and set both `next_kernelsu = "on"` and `next_translator = "digitalis"` in the same section. Set the translator back to `"google"` or `"auto"` and cold boot to restore the Google translator. The system image stays intact.
 
-A preset and Digitalis can share one extra cold boot on first installation. Both give root access to the guest ADB shell. Apps have no grant by default. Games may restrict this environment. Returning both features to their defaults and cold booting restores the original boot image and leaves installed guest files in place.
+Device profiles, custom names and Digitalis can share one extra cold boot on first installation. These features give root access to the guest ADB shell. Apps have no grant by default. Games may restrict this environment. Returning all three features to their defaults and cold booting restores the original boot image and leaves installed guest files in place.
 
 Linux Next launches Preview with `-no-window -no-qt`. To open an instance window from the manager or with `start 0 --window`, install Linux Fishtank and its bundled files including `lib64/` under `<root>/ui/fishtank/`. The `fishtank` file must be executable and X11 or XWayland must be available. A windowed start reports an error if the component is missing. You can still create instances and use `start 0 --headless`. If the instance is already running, `start 0 --window` opens or reuses its separate window. Run `info 0` to see the engine and window process IDs.
 

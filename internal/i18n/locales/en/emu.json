@@ -1,4 +1,6 @@
 {
+  "CPU 和 GPU 名称设置仅适用于 Linux 新引擎": "CPU and GPU names are only available on Linux Next.",
+  "实例 %d 未应用 CPU 或 GPU 名称，请检查 KernelSU 和 ANGLE，或清空名称后冷启动": "Instance %d did not apply the CPU or GPU names. Check KernelSU and ANGLE, or clear the names and cold boot.",
   "实例 %d 的独立窗口已退出，未能清理窗口记录": "The display for instance %d exited, but its window record could not be removed.",
   "等待 macOS 独立窗口响应超时": "Timed out waiting for the macOS display to respond.",
   "未绑定 NextDisplay.app 或签名校验失败，请检查窗口程序和本地签名配置": "NextDisplay.app is not configured or its signature could not be verified. Check the app and the local signing configuration.",

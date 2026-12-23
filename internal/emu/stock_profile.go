@@ -3,6 +3,7 @@ package emu
 import (
 	"context"
 	"os"
+	"strings"
 	"time"
 
 	"modavd/internal/avd"
@@ -10,6 +11,7 @@ import (
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/instsettings"
+	"modavd/internal/kernelsu"
 )
 
 // Auto means stock on Linux, even when the optional files have been installed.
@@ -24,7 +26,7 @@ func launchWithProfile(in *avd.Instance, settings instsettings.Settings) bool {
 		return false
 	}
 	_, known := avd.LookupDeviceProfile(in.DeviceProfile())
-	return known
+	return known || (in.Engine.Runtime().Process == engine.LinuxNextProcess && in.DeviceNames().HasValues())
 }
 
 func (m *Manager) deviceProfilesAvailable(in *avd.Instance) bool {
@@ -75,17 +77,39 @@ func (m *Manager) prepareStockModules(ctx context.Context, in *avd.Instance, set
 	if !launchWithProfile(in, settings) {
 		return restart, nil
 	}
-	profileRestart, err := ksu.EnsureStockProfile(guest, profile, dir, trace)
-	if err != nil {
-		return false, errs.WithBootResult(
-			errs.Wrap(errs.LaunchFailed, err, "新引擎 KernelSU 初始化失败："+err.Error()),
-			errs.BootResultKernelSUSetupFailed)
+	selected, ok := avd.LookupDeviceProfile(in.DeviceProfile())
+	var names avd.DeviceNames
+	if in.Engine.Runtime().Process == engine.LinuxNextProcess {
+		names = in.DeviceNames()
 	}
-	if profileRestart {
+	for _, module := range []struct {
+		enabled bool
+		ensure  func(ksu.GuestIO, kernelsu.Profile, string, ksu.Trace) (bool, error)
+	}{{ok, ksu.EnsureStockProfile}, {names.HasValues(), ksu.EnsureDeviceNames}} {
+		if !module.enabled {
+			continue
+		}
+		staged, err := module.ensure(guest, profile, dir, trace)
+		if err != nil {
+			return false, errs.WithBootResult(
+				errs.Wrap(errs.LaunchFailed, err, "新引擎 KernelSU 初始化失败："+err.Error()),
+				errs.BootResultKernelSUSetupFailed)
+		}
+		restart = restart || staged
+	}
+	if restart {
 		return true, nil
 	}
-	selected, ok := avd.LookupDeviceProfile(in.DeviceProfile())
-	if !ok || !m.bootModelMatches(ctx, in, selected) {
+	for _, field := range names.Fields() {
+		if field.Value == nil {
+			continue
+		}
+		r := m.shell(ctx, in.Index, "getprop "+field.Property, 0)
+		if r.Code != 0 || strings.TrimSpace(r.Out) != *field.Value {
+			return false, errs.WithBootResult(errs.Newf(errs.LaunchFailed, "实例 %d 未应用 CPU 或 GPU 名称，请检查 KernelSU 和 ANGLE，或清空名称后冷启动", in.Index), errs.BootResultKernelSUSetupFailed)
+		}
+	}
+	if ok && !m.bootModelMatches(ctx, in, selected) {
 		return false, errs.WithBootResult(
 			errs.Newf(errs.LaunchFailed, "实例 %d：Android 未应用所选机型 %s，请检查 KernelSU 或恢复默认后冷启动", in.Index, in.DeviceProfile()),
 			errs.BootResultKernelSUSetupFailed)

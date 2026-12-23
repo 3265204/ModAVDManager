@@ -1701,3 +1701,31 @@ test('a host with no creatable Next engine never claims the reminder even if it 
     assert.equal(m.dialogs.length, 0);
   }
 });
+
+test('Next hardware names can be filled, changed independently and cleared', async () => {
+  const next = settingsNextWithFPS(144);
+  const preset = { soc_manufacturer: 'QTI', soc_model: 'SM8850', gl_vendor: 'Qualcomm', gl_renderer: 'Adreno (TM) 840' };
+  const config = { ...next.config, device_profile: 'oneplus-15', soc_model: 'My CPU' };
+  const deviceOptions = { profile_available: true, device_profiles: [{ id: 'oneplus-15', model: 'CPH2747' }],
+    hardware_presets: { 'oneplus-15': preset } };
+  const open = async (options) => {
+    const s = await settings({ ...next, config }, { deviceOptions: options });
+    await turns();
+    return s;
+  };
+  const manual = await open(deviceOptions);
+  assert.equal(manual.control('s-soc_model').value, 'My CPU');
+  manual.control('s-gl_renderer').value = 'My GPU';
+  await manual.dlg.form.dispatch('input');
+  await manual.dlg.options.onSubmit();
+  assert.deepEqual(manual.patches[0].body, { gl_renderer: 'My GPU' });
+  const filled = await open(deviceOptions);
+  await filled.control('s-fill-names').dispatch('click');
+  await filled.dlg.options.onSubmit();
+  assert.deepEqual(filled.patches[0].body, preset);
+  const reset = await open({ ...deviceOptions, profile_available: false });
+  assert.equal(reset.control('s-fill-names').disabled, true);
+  await reset.control('s-clear-names').dispatch('click');
+  await reset.dlg.options.onSubmit();
+  assert.deepEqual(reset.patches[0].body, { soc_model: '' });
+});

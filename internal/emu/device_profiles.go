@@ -11,8 +11,9 @@ import (
 )
 
 type DeviceOptions struct {
-	DeviceProfiles   []avd.DeviceProfile `json:"device_profiles"`
-	ProfileAvailable bool                `json:"profile_available"`
+	HardwarePresets  map[string]avd.DeviceNames `json:"hardware_presets,omitempty"`
+	DeviceProfiles   []avd.DeviceProfile        `json:"device_profiles"`
+	ProfileAvailable bool                       `json:"profile_available"`
 }
 
 func (m *Manager) DeviceOptions(_ context.Context, i int) (*DeviceOptions, error) {
@@ -23,7 +24,11 @@ func (m *Manager) DeviceOptions(_ context.Context, i int) (*DeviceOptions, error
 	if in.Engine != engine.Next {
 		return nil, errs.New(errs.Unsupported, "机型预设仅适用于新引擎")
 	}
-	return &DeviceOptions{DeviceProfiles: avd.DeviceProfiles(), ProfileAvailable: m.deviceProfilesAvailable(in)}, nil
+	opts := &DeviceOptions{DeviceProfiles: avd.DeviceProfiles(), ProfileAvailable: m.deviceProfilesAvailable(in)}
+	if in.Engine.Runtime().Process == engine.LinuxNextProcess {
+		opts.HardwarePresets = avd.DeviceNamePresets()
+	}
+	return opts, nil
 }
 
 // A successful module install does not imply its early boot hook ran.

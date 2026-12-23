@@ -44,7 +44,7 @@ func (m *Manager) Update(ctx context.Context, i int, req UpdateRequest) (*Update
 	diskChange := req.DataPartitionGB != nil || req.DataDiskAuto
 	serviceChange := req.AppKeepalive != nil || req.Diagnostics != nil
 	var growSpec engine.Spec
-	if serviceChange || diskChange || req.SmartMemoryOptimization != nil || req.DeviceProfile != nil || req.ShowWindowFPS != nil || req.NextTranslator != nil {
+	if serviceChange || diskChange || req.SmartMemoryOptimization != nil || req.DeviceNames.Changed() || req.DeviceProfile != nil || req.ShowWindowFPS != nil || req.NextTranslator != nil {
 		spec, err := strictEngineAt(m, i, "没有修改")
 		if err != nil {
 			return nil, err
@@ -61,10 +61,18 @@ func (m *Manager) Update(ctx context.Context, i int, req UpdateRequest) (*Update
 		if req.ShowWindowFPS != nil && spec.Kind != engine.Next {
 			return nil, errs.New(errs.Unsupported, "Android 帧率显示仅适用于新引擎")
 		}
+		if req.DeviceNames.Changed() {
+			if spec.Kind != engine.Next || spec.Kind != in.Engine || spec.Process != engine.LinuxNextProcess {
+				return nil, errs.New(errs.Unsupported, "CPU 和 GPU 名称设置仅适用于 Linux 新引擎")
+			}
+			if err := req.DeviceNames.Validate(); err != nil {
+				return nil, err
+			}
+		}
 		if req.DeviceProfile != nil && (spec.Kind != engine.Next || spec.Kind != in.Engine) {
 			return nil, errs.New(errs.Unsupported, "机型预设仅适用于新引擎")
 		}
-		if req.DeviceProfile != nil && *req.DeviceProfile != avd.DefaultDeviceProfile && !m.deviceProfilesAvailable(in) {
+		if (req.DeviceNames.HasValues() || (req.DeviceProfile != nil && *req.DeviceProfile != avd.DefaultDeviceProfile)) && !m.deviceProfilesAvailable(in) {
 			return nil, errs.New(errs.Unsupported, "机型预设需要 Google Play 镜像和 KernelSU")
 		}
 		if req.SmartMemoryOptimization != nil && *req.SmartMemoryOptimization && (spec.Kind != engine.Next || !smartMemorySupported(in)) {
@@ -118,11 +126,11 @@ func (m *Manager) Update(ctx context.Context, i int, req UpdateRequest) (*Update
 		}
 	}
 	if req.Title != nil || req.MemoryMB != nil || req.CPU != nil || req.FPS != nil || req.Resolution != nil || req.DPI != nil ||
-		req.Orientation != nil || req.DataPartitionGB != nil || req.DataDiskAuto || req.Sound != nil || req.DeviceProfile != nil {
+		req.Orientation != nil || req.DataPartitionGB != nil || req.DataDiskAuto || req.Sound != nil || req.DeviceNames.Changed() || req.DeviceProfile != nil {
 		options := avd.UpdateOptions{
 			Title: req.Title, MemoryMB: req.MemoryMB, CPU: req.CPU, FPS: req.FPS, Resolution: req.Resolution,
 			DPI: req.DPI, Orientation: req.Orientation, DataPartitionGB: req.DataPartitionGB,
-			DataDiskAuto: req.DataDiskAuto, Sound: req.Sound, DeviceProfile: req.DeviceProfile,
+			DataDiskAuto: req.DataDiskAuto, Sound: req.Sound, DeviceProfile: req.DeviceProfile, DeviceNames: req.DeviceNames,
 		}
 		if growSpec.Kind == engine.Next {
 			applied, err = m.updateNextGrowth(ctx, i, growSpec, options)
@@ -281,6 +289,9 @@ func (m *Manager) instanceConfig(in *avd.Instance) (InstanceConfig, *jsonord.Obj
 	cfg := InstanceConfig{MemoryMB: avd.MemoryFor(m.Root, i), FPS: fps, FPSInvalid: fpsInvalid, Resolution: in.Resolution()}
 	if in.Engine == engine.Next {
 		cfg.DeviceProfile = in.DeviceProfile()
+		if in.Engine.Runtime().Process == engine.LinuxNextProcess {
+			cfg.DeviceNames = in.DeviceNames()
+		}
 	}
 	if n, ok := in.CPU(); ok {
 		cfg.CPU = n

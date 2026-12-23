@@ -1,4 +1,11 @@
 {
+  "新引擎：机型预设 ID": "Next device profile ID",
+  "Linux 新引擎的 SoC 厂商名称": "SoC manufacturer on Linux Next",
+  "Linux 新引擎的 SoC 型号": "SoC model on Linux Next",
+  "Linux 新引擎的 OpenGL ES 厂商名称": "OpenGL ES vendor on Linux Next",
+  "Linux 新引擎的 OpenGL ES 渲染器名称": "OpenGL ES renderer on Linux Next",
+  "查看实例可用的设备机型预设": "Show device profiles for an instance",
+  "机型预设可用：%s\n": "Device profiles available: %s\n",
   "需要先绑定 NextDisplay 独立窗口": "Requires a configured NextDisplay window",
   "当前仅可无头启动。绑定本机窗口程序并通过签名校验后才能使用此命令。": "Only headless startup is available. This command requires a local display app with a verified signature.",
   "modavd start <i> [--window | --headless] [--timeout 300] [--launch 包名[/Activity]]": "modavd start <i> [--window | --headless] [--timeout 300] [--launch package[/Activity]]",
@@ -720,8 +727,8 @@
   "Android 已重启，游戏启动已中断": "Android restarted while the game was opening.",
   "查看或补全 adb 和 Android 17 Google Play 系统镜像": "Check or install adb and the Android 17 Google Play system image",
   "status、source 或 fetch": "status, source or fetch",
-  "<i> [--title T] [--memory M] [--cpu N] [--fps F] [--resolution 1080|720] [--dpi auto|N] [--orientation landscape|portrait] [--data-gb auto|N] [--language host|preserve|语言] [--timezone host|preserve|IANA] [--diagnostics on|off] [--sound always|window|off] [--app-keepalive on|off] [--next-translator auto|google|digitalis] [--boss-key 组合|none]": "<i> [--title T] [--memory M] [--cpu N] [--fps F] [--resolution 1080|720] [--dpi auto|N] [--orientation landscape|portrait] [--data-gb auto|N] [--language host|preserve|language] [--timezone host|preserve|IANA] [--diagnostics on|off] [--sound always|window|off] [--app-keepalive on|off] [--next-translator auto|google|digitalis] [--boss-key combo|none]",
-  "没有要改的内容：至少给 --title、--memory、--cpu、--fps、--resolution、--dpi、--orientation、--data-gb、--language、--timezone、--diagnostics、--sound、--app-keepalive、--next-translator、--boss-key 中的一个": "Nothing to change: give at least one of --title, --memory, --cpu, --fps, --resolution, --dpi, --orientation, --data-gb, --language, --timezone, --diagnostics, --sound, --app-keepalive, --next-translator, --boss-key",
+  "<i> [--title T] [--memory M] [--cpu N] [--fps F] [--resolution 1080|720] [--dpi auto|N] [--orientation landscape|portrait] [--data-gb auto|N] [--language host|preserve|语言] [--timezone host|preserve|IANA] [--diagnostics on|off] [--sound always|window|off] [--app-keepalive on|off] [--next-translator auto|google|digitalis] [--boss-key 组合|none] [--device-profile ID] [--soc-manufacturer NAME] [--soc-model NAME] [--gl-vendor NAME] [--gl-renderer NAME]": "<i> [--title T] [--memory M] [--cpu N] [--fps F] [--resolution 1080|720] [--dpi auto|N] [--orientation landscape|portrait] [--data-gb auto|N] [--language host|preserve|language] [--timezone host|preserve|IANA] [--diagnostics on|off] [--sound always|window|off] [--app-keepalive on|off] [--next-translator auto|google|digitalis] [--boss-key combo|none] [--device-profile ID] [--soc-manufacturer NAME] [--soc-model NAME] [--gl-vendor NAME] [--gl-renderer NAME]",
+  "没有要改的内容：至少给 --title、--memory、--cpu、--fps、--resolution、--dpi、--orientation、--data-gb、--language、--timezone、--diagnostics、--sound、--app-keepalive、--next-translator、--boss-key、--device-profile、--soc-manufacturer、--soc-model、--gl-vendor、--gl-renderer 中的一个": "Nothing to change: give at least one of --title, --memory, --cpu, --fps, --resolution, --dpi, --orientation, --data-gb, --language, --timezone, --diagnostics, --sound, --app-keepalive, --next-translator, --boss-key, --device-profile, --soc-manufacturer, --soc-model, --gl-vendor, --gl-renderer",
   "ARM64 转译层（冷启动后生效）": "ARM64 translator (takes effect after a cold boot)",
   "转译层只能是 auto、google 或 digitalis": "The translator must be auto, google or digitalis",
   "ARM64 转译层": "ARM64 translator"

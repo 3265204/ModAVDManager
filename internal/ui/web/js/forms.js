@@ -27,6 +27,54 @@ export const hint = (text, id) => h('p', { class: 'f-hint', text, id });
 export const cell = (...kids) => h('div', { class: 'f-ctl' }, kids);
 export const inputRow = (text, el, ...more) => [h('label', { class: 'f-label', for: (el.id ? el : el.querySelector('input')).id, text }), cell(el, ...more)];
 
+// Model selection and the four optional names are independent. Loading a
+// profile or changing an unrelated setting must never overwrite a custom name.
+function deviceNamesEditor(profile, cfg, dirty) {
+  const labels = {
+    soc_manufacturer: t('SoC 厂商'), soc_model: t('CPU 型号（SoC）'),
+    gl_vendor: t('GPU 厂商'), gl_renderer: t('GPU 名称（OpenGL ES）'),
+  };
+  const fields = Object.keys(labels).map((key) => {
+    const original = cfg[key] || '';
+    const el = h('input', { id: 's-' + key, class: 'input', type: 'text', maxlength: '63',
+      value: original, placeholder: t('沿用镜像值'), autocomplete: 'off' });
+    return { key, original, el };
+  });
+  let presets;
+  const apply = (values) => {
+    for (const { key, el } of fields) el.value = values?.[key] || '';
+    dirty();
+  };
+  const fill = btn('btn', t('填入所选机型的名称'), () => apply(presets[profile.value]), { id: 's-fill-names' });
+  const reset = btn('btn', t('清空名称'), () => apply(null), { id: 's-clear-names' });
+  const rows = [
+    ...fields.flatMap(({ key, el }) => inputRow(labels[key], el)),
+    h('span'), cell(h('div', { class: 'flex' }, fill, reset),
+      hint(t('只更改应用读取的名称。留空恢复镜像值，冷启动后生效。不会改变频率、温控或 Vulkan 设备。'), 's-names-h')),
+  ];
+  for (const el of rows) el.hidden = true;
+  return {
+    rows,
+    load(data) {
+      const saved = fields.some(({ original }) => original);
+      if (!data.hardware_presets || (!data.profile_available && !saved)) return;
+      presets = data.hardware_presets;
+      for (const el of rows) el.hidden = false;
+      for (const { el } of fields) el.readOnly = !data.profile_available;
+      const refresh = () => { fill.disabled = !data.profile_available || !Object.hasOwn(presets, profile.value); };
+      profile.addEventListener('change', refresh);
+      refresh();
+    },
+    changes() {
+      const out = {};
+      if (presets) for (const { key, el, original } of fields) {
+        if (el.value.trim() !== original) out[key] = el.value.trim();
+      }
+      return out;
+    },
+  };
+}
+
 function selectField(id, name, text, options, current) {
   const el = h('select', { class: 'select', id, name },
     options.map(([value, text]) => h('option', { value: String(value), text })));
@@ -532,6 +580,7 @@ export function openSettings(i, field) {
     disabled: true,
   }, h('option', { value: profile0, text: t('正在读取机型…') })) : null;
   const profileRow = profile && inputRow(t('机型'), profile);
+  const names = profile ? deviceNamesEditor(profile, cfg, dirty) : null;
   const initSound = SOUND.some(([v]) => v === cfg.sound) ? cfg.sound : 'off';
   const sound = h('select', { class: 'select', id: 's-sound', name: 'sound', 'aria-describedby': 's-sound-h' },
     SOUND.map(([value, text]) => h('option', { value, text })));
@@ -575,7 +624,7 @@ export function openSettings(i, field) {
         keepaliveRow,
         windowFpsRow,
         smartMemoryRow,
-        profileRow,
+        profileRow, names?.rows,
         translatorRow,
         diagnosticsRow,
         boss.row),
@@ -594,6 +643,7 @@ export function openSettings(i, field) {
     if (smartMemory && smartMemory.checked !== initSmartMemory) out.smart_memory_optimization = smartMemory.checked;
     if (windowFps && windowFps.checked !== initWindowFps) out.show_window_fps = windowFps.checked;
     if (translator && translator.value !== cfg.next_translator) out.next_translator = translator.value;
+    if (profileLoaded) Object.assign(out, names.changes());
     if (profileLoaded && !profile.disabled && profile.value && profile.value !== profile0) out.device_profile = profile.value;
     if (sound.value !== initSound) out.sound = sound.value;
     if (boss.changed()) out.boss_key = boss.value();
@@ -627,6 +677,7 @@ export function openSettings(i, field) {
       }
       profile.replaceChildren(...items);
       profile.value = profile0;
+      names.load(data);
       profileLoaded = true;
       profile.disabled = data.profile_available !== true && profile0 === 'default';
       dirty();
