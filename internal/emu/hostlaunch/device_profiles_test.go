@@ -1,9 +1,11 @@
 package hostlaunch
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
+	"modavd/internal/emu/contract"
 	"modavd/internal/engine"
 )
 
@@ -25,17 +27,30 @@ func TestNextDeviceProfileBootArgs(t *testing.T) {
 }
 
 func TestNextLinkerBootArgs(t *testing.T) {
+	digest := strings.Repeat("a", 64)
 	for _, enabled := range []bool{false, true} {
 		for _, disk := range []string{"", "mod.img"} {
 			for _, play := range []bool{true, false} {
-				args, err := nextArgsFor(engine.LinuxNextProcess, "mas_1", 23010, 4096, ArgsOptions{NextPlay: play, NextRamdisk: disk, NextLinkerAlias: enabled, NextDeviceProfile: "xiaomi-14", GPUMode: "host"})
+				args, err := nextArgsFor(engine.LinuxNextProcess, "mas_1", 23010, 4096, ArgsOptions{
+					GPUMode: "host", NextPlay: play, NextRamdisk: disk,
+					NextLinkerAlias: enabled, NextDeviceProfile: "xiaomi-14", NextDigitalis: digest,
+				})
 				if err != nil {
 					t.Fatal(err)
 				}
-				line := strings.Join(args, " ")
+				var boot []string
+				if i := slices.Index(args, "-append"); i >= 0 {
+					if i+1 >= len(args) || slices.Contains(args[i+1:], "-append") {
+						t.Fatalf("expected a single -append value: %q", args)
+					}
+					boot = strings.Fields(args[i+1])
+				}
 				ksu := play && disk != ""
-				if strings.Contains(line, "modavd.linker_alias=1") != (ksu && enabled) || strings.Contains(line, "modavd.model=xiaomi-14") != ksu {
-					t.Fatalf("play=%v disk=%q enabled=%v args=%v", play, disk, enabled, args)
+				if !slices.Contains(args, "-grpc-use-token") ||
+					slices.Contains(boot, contract.NextLinkerBootArg) != (ksu && enabled) ||
+					slices.Contains(boot, "modavd.model=xiaomi-14") != ksu ||
+					slices.Contains(boot, contract.NextDigitalisBootArg+digest) != ksu {
+					t.Fatalf("play=%v disk=%q enabled=%v args=%q", play, disk, enabled, args)
 				}
 			}
 		}

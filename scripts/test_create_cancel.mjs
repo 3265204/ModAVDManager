@@ -403,6 +403,18 @@ test('keep background apps defaults to off and sends a settings patch', async ()
   assert.deepEqual(h.requests, [{ method: 'PATCH', path: '/api/instances/3', body: { app_keepalive: true } }]);
 });
 
+test('the translator drop-down appears where the instance has the choice and patches it', async () => {
+  const none = await settingsHarness();
+  assert.equal(none.control('s-next-translator'), null);
+  const h = await settingsHarness({ config: { next_translator: 'auto' } });
+  const control = h.control('s-next-translator');
+  assert.equal(control.value, 'auto');
+  control.value = 'google';
+  h.settings.form.dispatch('change');
+  await h.submit();
+  assert.deepEqual(h.requests, [{ method: 'PATCH', path: '/api/instances/3', body: { next_translator: 'google' } }]);
+});
+
 test('diagnostic save displays the external capture warning from its result', async () => {
   const h = await settingsHarness({ diagnostics: false, patch: async () => ({
     instance: { index: 3, diagnostics: true }, warnings: ['已有其它程序采集 logcat，诊断模式未接管宿主采集'],
@@ -1496,4 +1508,24 @@ test('create cards show only their own countdown and weighted bar, then hold at 
   assert.equal(a.lmsg.textContent, '新建中');
   assert.equal(a.progFill.style.width, '95.0%');
   assert.equal(a.lfill.style.width, '95.0%');
+});
+
+test('failed create cleanup ignores the old instance countdown on both cards', async () => {
+  const h = await settingsHarness();
+  let now = 10000;
+  h.context.Date = class extends Date { static now() { return now; } };
+  const progress = { step: 'create_stop', done: 320, total: 1000 };
+  h.state.jobs.set('j3', { id: 'j3', index: 3, kind: 'create', state: 'running', progress });
+  const card = h.makeCard({ ...h.inst, status: 'creating', create_eta: { end_ms: 15000, total_ms: 20000 } });
+  h.cardsMap().set(3, card);
+  assert.equal(card.progMsg.textContent, '新建中');
+  assert.equal(card.progFill.style.width, '32.0%');
+  now = 30000;
+  h.tickCards();
+  assert.equal(card.progFill.style.width, '32.0%');
+  assert.equal(card.lfill.style.width, '32.0%');
+  progress.create_eta = { end_ms: 33000, total_ms: 20000 };
+  h.tickCards();
+  assert.equal(card.progMsg.textContent, '新建中，约剩 3 秒');
+  assert.equal(card.progFill.style.width, '85.0%');
 });

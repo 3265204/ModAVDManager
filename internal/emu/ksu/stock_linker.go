@@ -14,7 +14,7 @@ const linkerSuffix = "_linker"
 const linkerVersion = "1"
 
 // KernelSU persists modules on /data. Require a fresh host request even if a
-// later boot still uses KernelSU for a device profile.
+// later boot still uses KernelSU for a device profile or Digitalis.
 const linkerBootGuard = `case " $(cat /proc/cmdline) " in
   *" ` + contract.NextLinkerBootArg + ` "*) ;;
   *) exit 0 ;;
