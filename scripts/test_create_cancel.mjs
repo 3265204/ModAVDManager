@@ -198,7 +198,7 @@ function descendants(root) {
   return root.childNodes.flatMap(x => x instanceof Element ? [x, ...descendants(x)] : []);
 }
 
-async function settingsHarness({ nextCaps, diagnostics = true, running = true, get, patch, config, bossKeys = { supported: true, taken: [] }, checkTaken = () => false, requestAnimationFrame = () => {}, markOf = () => null, openProxy = () => {}, openViewer = () => {}, start = () => {}, stop = () => {}, resumeCreate = () => {} } = {}) {
+async function settingsHarness({ nextCaps, diagnostics = true, running = true, get, post, onCreateBatch = () => {}, notifyJob = () => {}, patch, config, bossKeys = { supported: true, taken: [] }, checkTaken = () => false, requestAnimationFrame = () => {}, markOf = () => null, openProxy = () => {}, openViewer = () => {}, start = () => {}, stop = () => {}, resumeCreate = () => {} } = {}) {
   const requests = [], dialogs = [], toasts = [], errors = [], activity = [];
   const noop = () => {};
   const h = (tag, props, ...kids) => {
@@ -240,7 +240,7 @@ async function settingsHarness({ nextCaps, diagnostics = true, running = true, g
       },
       post: async (path, body) => {
         requests.push({ method: 'POST', path, body: JSON.parse(JSON.stringify(body)) });
-        return { key: body.key, taken: checkTaken(body.key) };
+        return post ? post(path, body) : { key: body.key, taken: checkTaken(body.key) };
       },
       patch: async (path, body) => {
         requests.push({ method: 'PATCH', path, body: JSON.parse(JSON.stringify(body)) });
@@ -258,7 +258,7 @@ async function settingsHarness({ nextCaps, diagnostics = true, running = true, g
       showError: (el, error) => { el.textContent = error.message; el.hidden = false; errors.push(error); },
     },
     'ui.js': { openDialog, toast: value => toasts.push(value), openMenu: noop },
-    'actions.js': { copy: noop, openFolder: noop, stop, start, resumeCreate, onJob: noop },
+    'actions.js': { copy: noop, openFolder: noop, stop, start, resumeCreate, onJob: noop, onCreateBatch, notifyJob },
     'proxy.js': { openProxy, markOf },
     'viewer.js': { openViewer, openLogs: noop },
     // where 问题反馈 is opened at: [job, inst] (a task id; an instance number for a 新建失败 with no task)
@@ -1376,6 +1376,54 @@ test('the new-instance dialog offers the performance presets and sends the selec
   assert.equal(post.body.resolution, 1080);
   assert.equal(post.body.dpi, 280);
 });
+
+test('a batch from the new-instance dialog keeps the result message of every member', async () => {
+  const batches = [];
+  const h = await settingsHarness({ running: false,
+    get: () => ({ engine: 'next', components: [
+      { id: 'platform-tools', installed: true }, { id: 'emulator', installed: true }, { id: 'system-image', installed: true }] }),
+    post: () => ({ batch_id: 'b1', jobs: [{ id: 'j1', index: 4 }, { id: 'j2', index: 5 }] }),
+    // members are watched before the batch is handed over: one may already have ended in this response
+    onCreateBatch: (v) => { batches.push([v.batch_id, [...h.state.watch]]); } });
+  h.forms.openCreate();
+  const create = h.dialogs.at(-1);
+  create.form.querySelector('#c-count').value = '2';
+  create.options.onSubmit();
+  await turn(); await turn(); await turn();
+  assert.equal(h.requests.find((x) => x.method === 'POST' && x.path === '/api/instances').body.count, 2);
+  assert.deepEqual(batches, [['b1', ['j1', 'j2']]]);
+});
+
+for (const terminal of ['done', 'failed']) {
+  test(`a batch reports each ${terminal} member once on either side of the submit response`, async () => {
+    const a = await harness();
+    const member = (id, index) => ({ id, index, kind: 'create', batch_id: 'b1', state: 'running', batch_stage: 'queued' });
+    const first = member('j1', 4), next = member('j2', 5);
+    const result = { ...first, state: terminal, batch_stage: 'active', error: terminal === 'failed' ? { message: 'space' } : undefined };
+    const f = await settingsHarness({ running: false,
+      get: () => ({ engine: 'next', components: ['platform-tools', 'emulator', 'system-image'].map(id => ({ id, installed: true })) }),
+      post: () => { a.actions.onJob(result); return { batch_id: 'b1', jobs: [first, next] }; },
+      onCreateBatch: a.actions.onCreateBatch, notifyJob: a.actions.notifyJob });
+    // The form and the event handler use one store in the real page.
+    f.state.jobs = a.state.jobs;
+    f.state.watch = a.state.watch;
+    f.forms.openCreate();
+    const d = f.dialogs.at(-1);
+    d.form.querySelector('#c-count').value = '2';
+    d.options.onSubmit();
+    await turn(); await turn(); await turn();
+    assert.equal(a.notices.length, 1);
+    if (terminal === 'failed') assert.equal(a.notices[0].text, 'space');
+    assert.equal(a.state.watch.has(first.id), false);
+    assert.equal(a.state.watch.has(next.id), true);
+    a.actions.onJob(result); // replayed after reconnect
+    a.actions.onJob({ ...result, id: 'other', batch_id: 'b2' }); // submitted from a different window
+    assert.equal(a.notices.length, 1);
+    a.actions.onJob({ ...next, state: terminal, batch_stage: 'active' }); // normal event after the POST
+    assert.equal(a.notices.length, 2);
+    assert.equal(a.state.watch.size, 0);
+  });
+}
 
 // The 数据盘加密 switch of the create form: only where the back end says the engine can leave /data plaintext, off by
 // default (nothing is sent, the back end default is plaintext), on sends data_encryption 'encrypted'.

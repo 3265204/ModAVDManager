@@ -1235,5 +1235,20 @@
   "游戏会话已中断": "Game session interrupted",
   "游戏窗口已绘制": "The game window has drawn a frame",
   "请先恢复执行桥": "Restore the execution bridge first",
-  "ARM64 转译层": "ARM64 translator"
+  "ARM64 转译层": "ARM64 translator",
+  "已完成的实例会保留，排队的实例不会开建。": "Completed instances are kept. Queued instances will not start.",
+  "正在读取批次详情…": "Loading batch details…",
+  "无法读取批次详情": "Could not load creation batch details",
+  "正在取消本批新建…": "Canceling this batch…",
+  "正在批量新建实例": "Creating a batch of instances",
+  "本批新建已结束": "Batch creation ended",
+  "已完成 {n} 台": "{n} completed",
+  "已取消 {n} 台": "{n} canceled",
+  "未开始 {n} 台": "{n} not started",
+  "正在新建 {n} 台": "{n} in progress",
+  "排队 {n} 台": "{n} queued",
+  "失败 {n} 台": "{n} failed",
+  "正在取消…": "Canceling…",
+  "取消本批新建": "Cancel this batch",
+  "实例列表上方可以查看批次进度或取消。关掉窗口也会在后台继续。": "See progress or cancel above the instance list. The batch keeps running if you close this window."
 }

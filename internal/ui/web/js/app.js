@@ -6,6 +6,7 @@ import { S, update, subscribe } from './store.js';
 import { api, connectEvents } from './api.js';
 import { initUI, toast, radioRow } from './ui.js';
 import { initGrid, renderGrid, summaryParts, setView } from './cards.js';
+import { renderCreateBatches } from './create-batches.js';
 import { setBootGateOpeners } from './bootgate.js';
 import { maybeShowClassicHint } from './classic-hint.js';
 import { openCreate, openSettings, openDelete, openDeleteMany } from './forms.js';
@@ -138,6 +139,7 @@ function render() {
   $('viewSeg').hidden = none || !!failed;
   $('summary').hidden = none;
   $('grid').hidden = !!failed || none;
+  renderCreateBatches($('createBatches'));
   renderGrid();
   if (failed && failBox.err !== S.loadError) {
     failBox.err = S.loadError;
@@ -177,7 +179,21 @@ update();
 setTimeout(update, 4100);
 
 // ---- data
-const loadJobs = () => api.get('/api/jobs').then((r) => { for (const j of r.jobs || []) A.onJob(j); }).catch(() => {});
+// A job created between the initial HTTP read and the first SSE subscription emits no event to this page.
+let jobRead = 0;
+let appliedJobRead = 0;
+const readingJobs = new Set();
+const loadJobs = () => {
+  const read = ++jobRead;
+  const streamed = new Set();
+  readingJobs.add(streamed);
+  return api.get('/api/jobs').then((r) => {
+    if (read < appliedJobRead) return;
+    appliedJobRead = read;
+    for (const j of r.jobs || []) if (!streamed.has(j.id)) A.onJob(j);
+    A.refreshCreateBatchReads();
+  }).catch(() => {}).finally(() => readingJobs.delete(streamed));
+};
 api.get('/api/info').then((info) => { S.info = info; update(); }).catch(() => {});
 A.loadInstances();
 loadJobs();
@@ -189,7 +205,8 @@ const probe = () => api.get('/api/info').then((info) => { S.info = info; }).catc
 let staleTimer = 0;
 const events = connectEvents({
   open() {
-    if (S.conn === 'lost' || S.conn === 'auth') { loadJobs(); loadUpdate(); } // changes while the stream was down
+    loadJobs(); // changes before the first subscription or while the stream was down
+    if (S.conn === 'lost' || S.conn === 'auth') loadUpdate();
     S.conn = 'open';
     S.lostAt = 0;
     clearTimeout(staleTimer);
@@ -211,7 +228,10 @@ const events = connectEvents({
     S.loadError = null;
     update();
   },
-  job: A.onJob,
+  job(j) {
+    if (j.kind === 'create' && j.batch_id) for (const read of readingJobs) read.add(j.id);
+    A.onJob(j);
+  },
   update: onUpdate,
   proxy(d) {
     S.proxyMarks = Object.fromEntries((d.marks || []).map((m) => [m.index, m]));
