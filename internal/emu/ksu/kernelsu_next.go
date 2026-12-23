@@ -69,8 +69,9 @@ const (
 
 // Each section returns independently. Check the underlying image as well as
 // the copy: after an image change the host must see the new original.
-const NextPostFS = `#!/system/bin/sh
-MODDIR=${0%/*}
+const NextPostFS = "#!/system/bin/sh\n" + nextLinkerPostFS + NextCPUInfo
+
+const nextLinkerPostFS = `MODDIR=${0%/*}
 
 # linker64
 bind_linker() {
@@ -91,7 +92,7 @@ bind_linker() {
   fi
 }
 bind_linker
-` + NextCPUInfo
+`
 
 // The API 37 Play image (r08) ships two identical records, numbered 0 and 1,
 // at the path libndk_translation.so uses. Classic's template and path differ.
