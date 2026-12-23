@@ -48,7 +48,7 @@ func (s Service) NextRamdisk() (string, error) {
 	}
 	advice := NextPackageAdvice
 	if root.CurrentPlatform().Linux() {
-		advice = "请检查 sdk/emulator/engine-next/kernelsu 下的机型组件，或恢复系统默认机型后冷启动"
+		advice = "请检查 sdk/emulator/engine-next/kernelsu 下的组件，或将 next_kernelsu 设为 off 后冷启动"
 	}
 	return "", errs.Wrap(errs.NotReady, err, "准备新引擎 KernelSU 启动镜像失败："+err.Error()).WithAdvice(advice)
 }

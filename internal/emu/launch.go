@@ -182,6 +182,10 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 			nextServices = &expect
 		}
 	}
+	linker := launchWithLinker(inst, settings)
+	if settings.NextLinkerAlias && !linker && spec.Process == engine.LinuxNextProcess {
+		m.Log.Warnf("实例 %d 已跳过 linker64 符号别名，需要 API 37 x86_64 Play 镜像并明确设置 next_kernelsu = \"on\"", i)
+	}
 	translator := translatorPlanOf(ctx)
 	if translator != nil && translator.err != nil {
 		return nil, translator.err
@@ -195,7 +199,7 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 			return nil, errs.Wrap(errs.NotReady, err, "Digitalis 组件校验失败："+err.Error()).WithAdvice(digitalisAdvice)
 		}
 	}
-	if (modules && settings.NextKernelSU != "off") || launchWithProfile(inst, settings) || digitalis {
+	if (modules && settings.NextKernelSU != "off") || launchWithProfile(inst, settings) || digitalis || linker {
 		ramdisk, err = m.nextRamdisk()
 		if err != nil {
 			return nil, err
@@ -230,6 +234,7 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 	o.NextRamdisk = ramdisk
 	o.NextServiceID = serviceID
 	o.NextDeviceProfile = inst.DeviceProfile()
+	o.NextLinkerAlias = linker
 	if digitalis {
 		o.NextDigitalis = ksu.DigitalisDigest
 	} else if translator != nil && translator.component != nil {

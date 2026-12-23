@@ -71,6 +71,7 @@ const (
 	KeyGfxWatchdogPatch  = "guest.gfx_watchdog_patch"
 	KeyNDKTablePatch     = "guest.ndk_table_patch"
 	KeyNextKernelSU      = "guest.next_kernelsu"
+	KeyNextLinkerAlias   = "guest.next_linker_alias"
 	KeyNextTranslator    = "guest.next_translator"
 	KeyNextBalloon       = "guest.next_balloon"
 	KeyNextMinitouch     = "guest.next_minitouch"
@@ -157,6 +158,7 @@ type Settings struct {
 	// LaunchPrefetch replays the last-played game's start-up reads into the guest page cache after a boot
 	LaunchPrefetch   bool
 	NextKernelSU     string
+	NextLinkerAlias  bool
 	NextTranslator   string
 	NextBalloon      string
 	NextMinitouch    string
@@ -378,6 +380,12 @@ var options = []option{
 		zh:    "新引擎 Google Play 镜像开机加载 KernelSU，允许 adb shell 使用 root，默认不给应用。改成 off 可用原版系统，跳过需要 root 的开机步骤。",
 		en:    "Load KernelSU on the next engine's Google Play image. The adb shell gets root access. Apps get none by default. Set off to boot the stock system and skip steps that require root.",
 		field: func(s *Settings) any { return &s.NextKernelSU },
+	},
+	{
+		key: KeyNextLinkerAlias, auto: "false",
+		zh:    `仅用于 Linux 新引擎的 Google Play 实例（API 37 x86_64）。设为 true 可为 linker64 添加兼容旧版的符号别名。还需显式设置 next_kernelsu = "on"，允许 adb shell 使用 root 权限。下次冷启动生效。`,
+		en:    `Only for Google Play instances on the Linux Next engine (API 37 x86_64). Set true to add legacy symbol aliases to linker64. You must also explicitly set next_kernelsu = "on" to allow root access from adb shell. Changes take effect on the next cold boot.`,
+		field: func(s *Settings) any { return &s.NextLinkerAlias },
 	},
 	{
 		key: KeyNextTranslator, values: []string{AutoValue, "google", "digitalis"},
@@ -1105,16 +1113,21 @@ func Template(k engine.Kind) []byte {
 	return []byte(b.String())
 }
 
-// Only the new engine's template lists its KernelSU, balloon, minitouch and app root switches, and only the classic
-// one's those the new engine does not read (classicOnly).
+// Filter the template by engine and host. Only Linux Next has a separate linker64 alias switch.
 func inTemplate(o option, k engine.Kind) bool {
 	if o.classicOnly && k == engine.Next {
 		return false
 	}
-	if o.key == KeyNextTranslator {
+	switch o.key {
+	case KeyNextLinkerAlias:
+		return k == engine.Next && k.Runtime().Process == engine.LinuxNextProcess
+	case KeyNextTranslator:
 		return k == engine.Next && k.Runtime().Process != engine.DarwinNextProcess
+	case KeyNextKernelSU, KeyNextBalloon, KeyNextMinitouch, KeyNextAppRoot, KeyNextHostComposer:
+		return k == engine.Next
+	default:
+		return true
 	}
-	return (o.key != KeyNextKernelSU && o.key != KeyNextBalloon && o.key != KeyNextMinitouch && o.key != KeyNextAppRoot && o.key != KeyNextHostComposer) || k == engine.Next
 }
 
 // writeOption writes one switch as the template does: its comment in both languages, what auto is now and how to pin

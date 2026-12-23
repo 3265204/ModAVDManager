@@ -107,6 +107,7 @@ type ArgsOptions struct {
 	NextRamdisk         string
 	NextServiceID       string
 	NextDeviceProfile   string
+	NextLinkerAlias     bool
 	NextDigitalis       string
 	NextHostComposerOff bool   // opt out of gfxstream composition on this Next boot
 	NextBalloon         bool   // enable free page reporting on this Next boot
@@ -177,6 +178,9 @@ func nextArgsFor(process engine.ProcessModel, avdName string, console, memoryMB 
 		if o.NextRamdisk != "" {
 			if profile, ok := avd.LookupDeviceProfile(o.NextDeviceProfile); ok {
 				boot = append(boot, avd.DeviceProfileBootArg+profile.ID)
+			}
+			if o.NextLinkerAlias && process == engine.LinuxNextProcess {
+				boot = append(boot, contract.NextLinkerBootArg)
 			}
 			if emubridge.IsDigest(o.NextServiceID) {
 				boot = append(boot, contract.NextServiceBootArg+o.NextServiceID)

@@ -288,6 +288,7 @@ Apple Silicon macOS 使用自带 Google Play 商店的 Android 17 ARM64 镜像�
 | `[guest] ndk_direct_chain` | 明日方舟官服、B 服 | `MODAVD_NDK_DIRECT_CHAIN=<包名>,<包名>`，`0` 表示一个都不要 | 名单里的游戏打开 ARM 转译层的直接链接（ModAVD/ModAVD#489），见下 |
 | `[guest] gfx_watchdog_patch` | 开 | `MODAVD_GFX_WD_PATCH=0` | 开机后给客体图形库 `/vendor/lib64/libandroidemu.so` 挂补丁：每个用 GL / Vulkan 的进程里不再起 gfxstream 的看门狗线程（它只在一次图形调用等宿主超过 5 秒时往客体日志写一行，上游已删掉），游戏少占 1–5 % 单核。补丁库照 Vulkan 驱动补丁的办法在本机从镜像自己的库生成，只认核对过的原库哈希 |
 | `[guest] ndk_table_patch` | 开 | `MODAVD_NDK_TABLE_PATCH=0` | ARM 二级翻译表按 4 字节对齐的地址索引。经典引擎每张表从 128 MiB 缩到 32 MiB。每个游戏进程的翻译表写脏内存，明日方舟到主页时从 150 MiB 降到 57 MiB，星铁从 381 MiB 降到 152 MiB。同一个位置挂的是另一份补丁库（缓存文件名、哈希都不同），开关改了下次开机就换过来。新引擎的 API 37 Play r08 镜像每张表从 64 MiB 缩到 16 MiB，实际内存收益待测；需开启 KernelSU，管理器更新模块后下次冷启动生效，不写共享系统盘。故意跳到不对齐地址的代码可能出错，游戏崩溃、卡住、算错时把它关掉：文件里写 `ndk_table_patch = false`，或者设 `MODAVD_NDK_TABLE_PATCH=0` |
+| `[guest] next_linker_alias` | 关 | — | 仅用于 Linux Next 的 API 37 x86_64 Google Play 实例。设置 `next_linker_alias = true` 和 `next_kernelsu = "on"` 后，冷启动时为该实例挂载带兼容符号别名的 `linker64` 副本。KernelSU 会让客体 ADB shell 获得 root 权限。 |
 | `[guest] next_translator` | Windows 是 Digitalis，Linux 是 Google | — | 新引擎 Google Play 实例的 ARM64 转译层，写 `"google"` 或 `"digitalis"` 固定，冷启动后生效，也能在实例设置里或用 `modavd set <编号> --next-translator` 改。Windows 上组件不对、没挂上、上次没开完机或开机后没核对到，都改用 Google 照常开机并给出原因；没挂上、没开完机、没核对到的那份组件不再自动重试，换了新组件或重新设置一次才再试。写死 `"digitalis"` 时用不了会报错。装了执行桥的实例继续用执行桥。用 Digitalis 时不挂 `ndk_table_patch`。`modavd info <编号> --json` 的 `translator` 是上次冷启动实际用的转译层 |
 | `[guest] next_balloon` | 开 | — | Windows 新引擎的 Google Play 实例空闲时把用不着的内存还给电脑。在 `[guest]` 下写 `next_balloon = "off"` 可单独关闭气球设备，KernelSU 照常运行。写 `"on"` 固定开启，写 `"auto"` 或不写则跟随推荐。改完下次冷启动生效。需要 KernelSU 和支持空闲页上报的 QEMU，缺少任一条件时三种设置都不加设备。已有实例首次更新模块后，驱动在下一次冷启动加载。 |
 | `[guest] next_minitouch` | 开 | — | Windows 新引擎的 Google Play 实例允许 `adb shell` 写入主屏触控设备（`virtio_input_multi_touch_1`），使 MAA / MaaFramework 的 `minitouch` 触控正常工作（ModAVD/ModAVD#333）。需要 KernelSU；通过专用 SELinux 类型（`modavd_touch_device`）仅放开主屏触控节点，SELinux 保持 Enforcing，普通应用、键盘、电源键及非主屏虚拟触控设备不受影响。在 `[guest]` 下写 `next_minitouch = "off"` 可恢复原版策略，KernelSU 照常运行；写 `"on"` 固定开启，写 `"auto"` 或不写则跟随推荐。改完下次冷启动生效；已有实例首次更新模块后在下一次冷启动生效。 |
@@ -531,7 +532,9 @@ Linux Next 默认使用系统机型。实验性的机型选择仅在 Google Play
 
 Google Play 实例默认使用 Google 的 ARM64 转译器。要试用 [Digitalis](scripts/digitalis/README.md)，请在关机后安装校验通过的转译组件，并在同一节设置 `next_kernelsu = "on"` 和 `next_translator = "digitalis"`。改回 `"google"` 或 `"auto"` 后冷启动即可恢复 Google 转译器。无需更换系统镜像。
 
-机型预设和 Digitalis 首次安装时可共用一次额外的冷启动。两者都会让客体 ADB shell 获得 root 权限，普通应用默认没有授权。游戏可能限制这类环境。两项都恢复默认后，冷启动使用原始启动镜像，已安装的客体文件会保留。
+在 Linux Next 的 Android 17 x86_64 Play 实例上，如果明日方舟停在启动画面，日志显示 `pool-3-thread-1` 在 `linker64` 的 `solist_get_head` 处发生段错误，可在同一节设置 `next_kernelsu = "on"` 和 `next_linker_alias = true`。符号别名默认关闭，使用上面的 KernelSU 组件，无需选择机型或安装 Digitalis。冷启动时仅为该实例挂载带兼容符号别名的 `linker64` 副本，共享系统镜像和游戏文件保持不变。设回 `next_linker_alias = false` 后冷启动即可恢复原版 `linker64`，机型预设和 Digitalis 可以继续使用。
+
+机型预设、Digitalis 和符号别名首次一起安装时，只会自动多重启一次。启用其中任一项都会让客体 ADB shell 获得 root 权限，普通应用默认没有授权。游戏可能限制这类环境。三项都恢复默认后，冷启动使用原始启动镜像，已安装的客体文件会保留。
 
 Linux Next 以 `-no-window -no-qt` 启动预览版引擎。要从管理器或用 `start 0 --window` 打开实例窗口，请把 Linux 版 Fishtank 和随附的 `lib64/` 等文件装到 `<根目录>/ui/fishtank/`，确保其中的 `fishtank` 可执行，并提供 X11 或 XWayland。窗口组件缺失时，带窗口启动会报错。创建实例和 `start 0 --headless` 无需安装该组件。实例已经在后台运行时，`start 0 --window` 只打开或复用独立窗口，`info 0` 可查看引擎和窗口各自的进程号。
 

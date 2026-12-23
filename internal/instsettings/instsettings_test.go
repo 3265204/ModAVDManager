@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -443,6 +444,7 @@ func TestSummary(t *testing.T) {
 		"guest.ndk_table_patch = auto（开）",
 		"emulator.next_host_composer = auto（开）",
 		"guest.next_kernelsu = auto（开）",
+		"guest.next_linker_alias = auto（关）",
 		"guest.next_translator = auto（" + translatorAuto.name + "）",
 		"guest.next_balloon = auto（开）",
 		"guest.next_minitouch = auto（开）",
@@ -1701,6 +1703,60 @@ func TestNextKernelSUSetting(t *testing.T) {
 	next := string(Template(engine.Next))
 	if strings.Contains(string(Template(engine.Classic)), "next_kernelsu") || !strings.Contains(next, `# next_kernelsu = "auto"   # auto | on | off`) || !strings.Contains(next, "加载 KernelSU") || !strings.Contains(next, "Load KernelSU") {
 		t.Fatal("wrong template")
+	}
+}
+
+func TestNextLinkerAliasSetting(t *testing.T) {
+	dir := t.TempDir()
+	if s, warnings := Load(dir, noEnv); s.NextLinkerAlias || s.Source(KeyNextLinkerAlias) != Auto || len(warnings) != 0 {
+		t.Fatalf("default: %+v %v", s, warnings)
+	}
+	for _, tc := range []struct {
+		value   string
+		want    bool
+		source  Source
+		invalid bool
+	}{
+		{`"auto"`, false, Auto, false},
+		{"true", true, File, false},
+		{"false", false, File, false},
+		{`"true"`, false, Auto, true},
+	} {
+		write(t, dir, "[guest]\nnext_linker_alias = "+tc.value+"\n")
+		s, warnings := Load(dir, noEnv)
+		if s.NextLinkerAlias != tc.want || s.Source(KeyNextLinkerAlias) != tc.source || s.Source(KeyNextKernelSU) != Auto ||
+			s.Invalid(KeyNextLinkerAlias) != tc.invalid || (len(warnings) > 0) != tc.invalid {
+			t.Errorf("%s: %+v %v", tc.value, s, warnings)
+		}
+	}
+}
+
+func TestNextLinkerAliasTemplate(t *testing.T) {
+	const line = `# next_linker_alias = "auto"`
+	for _, k := range []engine.Kind{engine.Classic, engine.Next} {
+		want := runtime.GOOS == "linux" && k == engine.Next
+		before, _, found := strings.Cut(string(Template(k)), line)
+		if found != want {
+			t.Errorf("unexpected linker alias template for %v", k)
+		}
+		if found {
+			comment := before[strings.LastIndex(before, "\n\n")+1:]
+			for _, hint := range []string{"Google Play", `next_kernelsu = "on"`, "adb shell", "root", "冷启动", "cold boot"} {
+				if !strings.Contains(comment, hint) {
+					t.Errorf("missing linker alias hint %q", hint)
+				}
+			}
+		}
+		dir := t.TempDir()
+		write(t, dir, "[guest]\nnext_kernelsu = \"on\"\nnext_translator = \"digitalis\"\n")
+		added, err := Complete(dir, k)
+		if err != nil || slices.Contains(added, KeyNextLinkerAlias) != want {
+			t.Fatalf("complete %v: added %q, error %v", k, added, err)
+		}
+		if s, w := Load(dir, noEnv); s.NextLinkerAlias || s.Source(KeyNextKernelSU) != File ||
+			s.NextTranslator != "digitalis" || s.Source(KeyNextTranslator) != File || len(w) != 0 {
+			t.Errorf("completion changed settings: %+v %v", s, w)
+		}
 	}
 }
 
