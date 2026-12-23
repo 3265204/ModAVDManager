@@ -953,7 +953,7 @@ func (c *collector) instanceFilesOf(avdDir string, ini fs.FileInfo, name string,
 	// report gets the tidied version (each known switch's value and where it came from, plus the warnings). Not in
 	// avdFiles, which also decide whether the instance is broken
 	if isFile(filepath.Join(dir, instsettings.FileName)) {
-		if err := writeLinesBOM(filepath.Join(outDir, instsettings.EffectiveFileName), instsettings.Summary(dir, os.Getenv)); err != nil {
+		if err := writeLinesBOM(filepath.Join(outDir, instsettings.EffectiveFileName), instsettings.Summary(dir, kind, os.Getenv)); err != nil {
 			c.L("  写 " + instsettings.EffectiveFileName + " 失败：" + errText(err))
 		}
 	}
@@ -998,6 +998,7 @@ func clocksourceLine(avdDir, name string) string {
 		X86         bool   `json:"x86"`
 		KernelLog   string `json:"kernel_log"`
 		Error       string `json:"error"`
+		Console     bool   `json:"console"`
 	}
 	if json.Unmarshal(b, &rec) != nil || rec.At == "" {
 		return ""
@@ -1007,6 +1008,9 @@ func clocksourceLine(avdDir, name string) string {
 		at = t.Local().Format("2006-01-02 15:04:05")
 	}
 	line := fmt.Sprintf("时钟源（最近一次开机，%s 读）：", at)
+	if rec.Console { // a new-engine guest that did not tell (no root): see emu/diag/clocksource.go
+		line = fmt.Sprintf("时钟源（最近一次开机，%s 取自模拟器日志里的内核输出）：", at)
+	}
 	switch {
 	case rec.Clocksource == "":
 		return line + "读不到"
