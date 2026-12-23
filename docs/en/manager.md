@@ -1,0 +1,154 @@
+# Graphical manager
+
+[简体中文](../zh/manager.md) | **English** · [Back to README](../../README.en.md) · [Documentation](README.md)
+
+The graphical manager runs a local server bound to `127.0.0.1` with all HTML, CSS and JS embedded in the binary. Opening the interface requires no network connection.
+
+## Windows
+
+Double-click `ModAVD.exe` in the package root. The window opens with the following fallback chain:
+
+1. **Wails native window** (preferred; requires WebView2 runtime ≥ `131.0.2903.40`).
+2. **Edge app window** (`msedge --app`, using an isolated profile per root folder).
+3. **Default browser** (if neither option above is available).
+
+> [!TIP]
+> Set `MODAVD_UI_WINDOW=edge` before launching `ModAVD.exe` to skip Wails and open an Edge app window directly.
+
+### Key features
+
+- **Instance cards and actions**: Live screen thumbnails when online, status, engine type, and creation/boot progress. Create, start, shut down (always windowed; headless start is CLI-only; no restart), configure and delete instances.
+- **Headless indicator**: Instances started headless via the CLI show "headless" in the card subtitle and can be shut down from the manager. Hiding a windowed instance does not make it headless.
+- **Screen viewer**: Click to tap; Back, Home and Recent tasks buttons are provided.
+- **Components and Problem reports**: **Components** combines system checks, required Google component fetching and optional components; the top-bar entry flashes red when instances cannot start. **Problem reports** exports logs and displays recent tasks and messages; it flashes red when a task fails and jumps directly to it.
+- **Utilities and appearance**: Install APKs, inspect logs, open instance or root folders, and switch between light, dark and system themes. UI languages include Chinese and English.
+
+### Boss keys and the system tray
+
+#### Boss keys (Windows only)
+
+Each instance can have a global shortcut to hide its emulator window and press again to restore it.
+
+- **Configuration**: In an instance's settings, click the boss key field and press the desired combination. It must include at least one of `Ctrl`, `Alt` or `Shift`; `Win` combinations are rejected. Clear the field to disable. Changes apply immediately without restarting the instance.
+- **Defaults and storage**: When unset, indices 0–9 default to `Ctrl+Alt+Shift+<digit>` (main digit row); indices above 9 have none. Stored as `instances.<i>.bossKey` in `mas-avd.json` (empty string means disabled), and editable via [`set <i> --boss-key`](cli.md#set).
+- **Shared keys**: Assigning the same shortcut to multiple instances is allowed. Pressing it hides all bound windows if any is currently visible, and shows them all if all are hidden. It checks current visibility, so windows hidden by AUTO-MAS or `modavd window hide` are restored as well.
+- **Scope and behavior**: Applies only to windowed instances. Hidden windows keep rendering, keep the screenshot channel working and leave no taskbar button; they reappear at the same position and size.
+- **Registration and conflicts**: Registered by the manager (remains active while the manager is in the tray), only while a windowed instance using that key is running. If another program holds the key, settings shows a warning icon with an explanation on hover.
+
+#### System tray (Windows only)
+
+Closing the manager window leaves it in the tray (if the tray icon cannot be created, the manager exits after running jobs finish):
+
+- **Single left click**: After the double-click interval, show the manager or open a new manager window. Use the corresponding boss key to restore hidden instance windows.
+- **Double click**: Hides or shows this root's manager windows while preserving page state, or opens one if none exists. When running in the default browser, double-clicking only opens the manager.
+- **Right click → Open manager**: Restores existing manager windows first.
+- **Right click → Exit**: Waits for running jobs to finish, closes this root's manager windows, and restores hidden instance windows.
+
+## macOS
+
+On Apple Silicon macOS, run the `ModAVD` manager:
+
+- Placing `ModAVD.app` in the package root locates that root automatically; `--root` overrides it.
+- Opens in the default browser by default. Pass `--chrome-window` to use a separate Chrome app window, falling back to the default browser if Chrome is unavailable.
+- State and the Chrome profile live under `~/Library/Application Support/ModAVD`. Folder buttons open Finder.
+- Launching again for the same root reopens the page. Closing the page exits once running jobs finish. Instance features remain subject to platform support limits.
+- Only Android 17 ARM64 Next is supported. Instances start headless by default. Bind a signature-verified NextDisplay app before using `--window` or `play`. Closing the separate window does not shut down the instance.
+
+## Linux
+
+Linux x64 provides separate GTK desktop and browser-only builds. See the [Linux x64 guide](linux.md) for dependencies, build commands, launch options and headless usage.
+
+## Local server and launch options
+
+### Security and isolation
+
+- Each launch generates a random token exchanged for a port-scoped HttpOnly cookie so managers for multiple roots never overwrite each other's session.
+- Validates `Host` (preventing DNS rebinding) and `Origin`, with a strict CSP.
+- One server runs per root folder; relaunching focuses or reopens the window. On Windows, state lives in `%LOCALAPPDATA%\ModAVD\` and logs are written to `<root>\logs\modavd-ui.log`.
+
+### Command-line options
+
+Use `ModAVD.exe` on Windows, `ModAVD` on macOS, or `modavd-gui` on Linux.
+
+| Flag | Platform | Description |
+| --- | --- | --- |
+| `--root <dir>` | All | Set the ModAVD root folder. |
+| `--port <port>` | All | Set the local listening port (`0` for random). |
+| `--no-window` | All | Start only the local server without opening a window or browser. |
+| `--dev` | All | Expose the mock backend under `/dev/` for UI styling. |
+| `--start <index>` | All | Start instance `index` with a window once ready (useful for desktop shortcuts). |
+| `--launch <pkg[/Activity]>` | All | Used with `--start` to open an app once the instance is ready. |
+| `--chrome-window` | macOS (arm64) | Open a separate Chrome app window, falling back to the default browser. |
+| `--browser` | Linux x64 | Skip the GTK desktop window and open in the default browser. |
+
+**`--start` behavior**:
+
+- If a manager for the same root is already running, no second server is started; the request is forwarded to the running instance.
+- Invalid instance indices or package names exit with code `2` without booting.
+- Refusals from the manager (such as a busy instance) exit with code `1`.
+- If the instance starts but the app is not installed or fails to launch, the failure appears only in the start job result (`app` field) and is not reflected in the exit code.
+- The HTTP endpoint `POST /api/instances/{i}/start` also accepts an optional `launch` field.
+
+**Windows output and exit codes**:
+
+`--help` exits `0`; invalid arguments exit `2`. Redirected stdout/stderr receive usage and error text directly; interactive terminal launches write to the terminal; double-clicks and shortcuts show a dialog. Because PowerShell does not wait for GUI binaries, redirect output with `Start-Process`:
+
+```powershell
+(Start-Process .\ModAVD.exe '--help' -Wait -PassThru -RedirectStandardOutput help.txt).ExitCode
+```
+
+For the HTTP API specification see [internal/ui/API.en.md](../../internal/ui/API.en.md). Web assets live in `internal/ui/web/`; icon licensing is described in [internal/ui/web/assets/README.md](../../internal/ui/web/assets/README.md) and [NOTICE](../../NOTICE).
+
+## Importing games
+
+Open **More actions → Import games from an emulator** on the target instance, then pick the source instance and games.
+
+- **Supported sources**: Local MuMu (`mumu`) and LDPlayer (`ldplayer`) emulators; when importing into a Windows Next engine instance, local Classic ModAVD instances (`modavd`) are also supported. When both LDPlayer 14 and 9 are installed, the list labels each instance with its version.
+- **What is copied**: Selecting a game copies its base APK, split APKs and public OBB files. Expanding `Android/data` lets you tick specific files or folders to copy verbatim (resources are usually under `files/`, and some games store saves there). Importing from a local Classic ModAVD instance transfers whole directories and does not take `--data` subpaths.
+- **What is not copied**: Login sessions and saves or settings stored in private app storage cannot be transferred; sign in again on the target.
+- **Preparation**: Exit the game on both instances during import. You can shut down the source afterward.
+
+**Conflict and overwrite rules**:
+
+- By default, identical APKs are reused, and the importer stops if APKs differ or a target resource file has different content.
+- To apply a game update, tick **Overwrite existing games** (CLI `--overwrite`). Android verifies signatures and versions before updating in place. Matching OBB and selected resource files are replaced (including saves inside selected folders); files existing only on the target are kept.
+- Retry with the same selection after cancellation or failure. Cancellation cleans up temporary files, though sudden power loss may leave `.modavd-import.*` staging folders on the target.
+
+CLI example (copying official Arknights resources from LDPlayer instance 1 to running ModAVD instance 2):
+
+```powershell
+.\tools\modavd.exe game-sources
+.\tools\modavd.exe import-game ldplayer 1 2 com.hypergryph.arknights --data files/Bundles
+```
+
+Use `index@installation` from `game-sources` to target a specific installation when multiple versions exist (with only a number, LDPlayer defaults to version 14). Keymap `--source-install` uses the same installation ID.
+
+## Diagnostic mode
+
+Diagnostic mode is available on supported platforms (Windows Classic and Next engines; not yet available on macOS). Toggle it in instance settings or via CLI:
+
+```powershell
+.\tools\modavd.exe set 0 --diagnostics on
+```
+
+> [!WARNING]
+> Diagnostic logs, crash dumps and failed-boot screenshots may contain account or device details. Everything stays local and is never uploaded automatically; inspect files before sharing.
+
+### While enabled
+
+- **Retention**: Emulator output, logcat and archived crash dumps are kept for 30 days, along with the latest 20 failed-boot snapshots, under a separate 4 GiB per-instance history limit (independent of the ordinary shared 1 GiB pool). Bridge logs are retained during diagnostics. Active files are excluded from deletion and limits; logcat still rotates at a newline after 256 MiB.
+- **Disk safety**: When free space drops below 20 GiB, cleanup falls back to ordinary rules and warns once, resuming when space recovers. Unreadable configuration skips deletion with a warning.
+- **Guest buffers and capture**: `main`, `system` and `kernel` buffers grow to 32 MiB each; others stay at 16 MiB (at most 48 MiB extra guest memory). Host capture adds `kernel` and `dmesg`. Running instances switch immediately; stopped instances apply it at next boot.
+- **External capture coexistence**: If AUTO-MAS or another tool already captures logcat for the same port and serial, the manager neither starts a duplicate capture nor kills the external process.
+- **Crash dump archiving**: Before each start, a background task copies new ModAVD crash dumps into `logs\mas_<i>-crashdumps\` without blocking startup. Because the shared crashpad database cannot attribute dumps precisely to one instance, archives may include dumps from other instances.
+- **Problem report scope**: `collect-info` collects up to 30 emulator logs and logcats per diagnostic instance (sharing a separate 1 GiB budget with archived dumps) plus up to 300 MiB of failed-boot snapshots. Running diagnostic instances also include all logcat buffers, `dmesg`, `meminfo` and `activity processes`. See [Checks and diagnostics](cli.md#checks-and-diagnostics).
+
+### Disabling diagnostic mode
+
+Running `modavd set <i> --diagnostics off` or turning it off in settings:
+
+- Immediately trims closed emulator logs, logcats and bridge logs to the latest 10 each, keeps 3 failed-boot snapshots and deletes the instance's dump archive.
+- Returns remaining files to the root's shared 1 GiB pool (which may evict older logs from other ordinary instances if over budget).
+- Restores guest buffers and host capture to ordinary settings. The CLI reports deleted item counts and bytes; rerun if interrupted. The manager previews cleanup counts and asks for confirmation first. On Windows, both Classic and Next keep collecting regular logs.
+
+The switch and first-enabled timestamp are stored in `mas-avd.json` under `instances.<i>.diagnostics` and `diagnosticsSince` (reenabling keeps the original timestamp).
