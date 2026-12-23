@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"modavd/internal/avd"
@@ -143,4 +144,19 @@ func TestLinuxVulkanDisplay(t *testing.T) {
 	write(optical, "optical")
 	update(UpdateRequest{HostFrameGenerationBackend: &fsr, HostFrameGenerationMultiplier: &two})
 	check(true, true)
+	// The fixture above intentionally exposes the legacy, fixed 2x path.
+	extended := strings.Replace(both, `"max_multiplier":2`, `"max_multiplier":6`, 1)
+	write(layout.Exe(), extended)
+	write(filepath.Join(layout.Dir, hostframegen.MarkerName), fmt.Sprintf(`{"schema":1,"feature":"host-frame-generation","backend":"fsr3.1.6-vulkan","sha256":"%x","fsr_vulkan_sha256":"%x","nvof_sha256":"%x"}`, sha256.Sum256([]byte(extended)), sha256.Sum256([]byte("plugin")), sha256.Sum256([]byte("optical"))))
+	cfg, _ = m.instanceConfig(in)
+	if !slices.Equal(cfg.HostFrameGenerationMultipliersByBackend["fsr"], []int{2, 3, 4, 5, 6}) {
+		t.Fatalf("multi-phase FSR caps %+v", cfg)
+	}
+	update(UpdateRequest{HostFrameGenerationBackend: &fsr, HostFrameGenerationMultiplier: &six})
+	env, _, err := proc.Environment(i)
+	if err != nil || !slices.Contains(env, "MODAVD_HOST_FRAME_GENERATION_FSR=1") ||
+		!slices.Contains(env, "MODAVD_HOST_FRAME_GENERATION_MULTIPLIER=6") ||
+		slices.Contains(env, "MODAVD_HOST_FRAME_GENERATION_NVOF=1") {
+		t.Fatalf("wrong multi-phase environment %v %v", env, err)
+	}
 }

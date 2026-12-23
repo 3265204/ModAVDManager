@@ -78,9 +78,13 @@ func linuxOptions(exe string, fresh, fsr, optical bool) ([]string, map[string][]
 	if fsr && p.FSR1 {
 		targets = []string{"1080p", "1440p", "2160p"}
 	}
-	if fsr && p.FSR.Available && p.FSR.MaxMultiplier == DefaultMultiplier {
+	if fsr && p.FSR.Available && ValidMultiplier(p.FSR.MaxMultiplier) {
 		backends = append(backends, FSR)
-		options[FSR] = []int{DefaultMultiplier}
+		// A legacy FSR plugin reports only the midpoint. Multi-phase output
+		// requires a successful window readback test for each build.
+		for n := DefaultMultiplier; n <= p.FSR.MaxMultiplier; n++ {
+			options[FSR] = append(options[FSR], n)
+		}
 	}
 	if optical && p.NVOF.Available && ValidMultiplier(p.NVOF.MaxMultiplier) {
 		backends = append(backends, NVOF)
