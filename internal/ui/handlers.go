@@ -395,7 +395,7 @@ func (s *server) handleStart(w http.ResponseWriter, r *http.Request) {
 // HeadlessHost reports whether the Linux manager has no display for either
 // the browser or the emulator. --no-window only suppresses the manager window.
 func HeadlessHost() bool {
-	return root.CurrentPlatform().Linux() && os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == ""
+	return root.CurrentPlatform().Headless()
 }
 
 func startOptions(launch *string, game, supported, headless bool) (emu.StartOptions, error) {
@@ -514,8 +514,14 @@ const homepageURL = "https://github.com/ModAVD/ModAVD"
 
 func (s *server) handleOpen(w http.ResponseWriter, r *http.Request) {
 	platform := root.CurrentPlatform()
-	if !platform.Windows() && platform.MirrorOS != "macos" {
-		writeError(w, errs.New(errs.Unsupported, "当前平台暂不支持打开目录"))
+	homepage := platform.HomepageSupported()
+	// macOS can open folders only. On Linux the same desktop helper handles both.
+	if !homepage && platform.MirrorOS != "macos" {
+		message := "当前平台暂不支持打开目录"
+		if platform.Linux() {
+			message = "在 Linux 上打开目录或主页需要桌面环境和 xdg-open"
+		}
+		writeError(w, errs.New(errs.Unsupported, message))
 		return
 	}
 	var body struct {
@@ -529,8 +535,8 @@ func (s *server) handleOpen(w http.ResponseWriter, r *http.Request) {
 	var dir string
 	switch body.What {
 	case "homepage":
-		// a fixed address, never one the page names; only Windows has a default-browser opener wired up
-		if !platform.Windows() {
+		// Only the fixed project URL may reach the default browser.
+		if !homepage {
 			writeError(w, errs.New(errs.Unsupported, "当前平台暂不支持在浏览器里打开主页"))
 			return
 		}
@@ -579,6 +585,8 @@ func (s *server) handleOpen(w http.ResponseWriter, r *http.Request) {
 		message := "在资源管理器里打开 "
 		if platform.MirrorOS == "macos" {
 			message = "在 Finder 里打开 "
+		} else if platform.Linux() {
+			message = "在文件管理器里打开 "
 		}
 		writeError(w, errs.Wrap(errs.Internal, err, message+dir+" 失败: "+err.Error()))
 		return

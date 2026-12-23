@@ -413,6 +413,11 @@ internal/update/updater.go	unsupportedUpdatePlatform	root.CurrentPlatform	2	2	2
 internal/macos/generation_darwin.go	OpenGenerationStore	posix/generation.OpenStore	1	0	0
 internal/macos/generation_darwin.go	import	modavd/internal/posix/generation	1	0	0
 
+[adapter] The Linux desktop opens manager-selected folders and the fixed project URL.
+internal/ui/open_linux.go	shellOpen	os/exec.Cmd.Start	0	1	0
+internal/ui/open_linux.go	shellOpen	os/exec.Cmd.Wait	0	1	0
+internal/ui/open_linux.go	shellOpen	os/exec.Command	0	1	0
+
 [adapter] Guest-side Linux proxy starts its daemon and applies routing rules.
 internal/appproxy/daemon_linux.go	cmdStart	os/exec.Cmd.Start	0	1	0
 internal/appproxy/daemon_linux.go	cmdStart	os/exec.Command	0	1	0
