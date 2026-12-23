@@ -29,7 +29,7 @@ internal/root/retained_classic.go	verifyRetainedClassic	root.CurrentPlatform	1	1
 internal/root/root.go	FetchAdvice	root.CurrentPlatform	1	1	1
 internal/root/root.go	OfficialEmulatorVersionSupported	root.CurrentPlatform	1	1	1
 internal/root/root.go	Root.AdbExe	root.CurrentPlatform	1	1	1
-internal/root/root.go	Root.Components	root.CurrentPlatform	1	1	1
+internal/root/root.go	Root.SDKComponentsForImage	root.CurrentPlatform	1	1	1
 internal/root/root.go	Root.EmulatorExe	root.CurrentPlatform	1	1	1
 internal/root/root.go	Root.EmulatorPresent	root.CurrentPlatform	1	1	1
 internal/root/root.go	Root.EmulatorSelfBuilt	root.CurrentPlatform	1	1	1
@@ -91,7 +91,7 @@ internal/emu/manager.go	Manager.RootInfo	root.CurrentPlatform	6	6	6
 internal/avd/avd.go	Create	root.CurrentPlatform	1	1	1
 internal/avd/avd.go	CreateSpec	root.CurrentPlatform	1	1	1
 internal/avd/avd.go	Delete	root.CurrentPlatform	1	1	1
-internal/avd/avd.go	Instance.VisibleOnHost	root.CurrentPlatform	1	1	1
+internal/avd/avd.go	Instance.HostImageIssue	root.CurrentPlatform	1	1	1
 internal/avd/avd.go	ValidateDataEncryption	root.CurrentPlatform	1	1	1
 internal/avd/registration.go	ManagedPathEqual	root.CurrentPlatform	1	1	1
 

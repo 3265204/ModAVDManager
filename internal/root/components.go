@@ -73,13 +73,8 @@ func systemImageFiles() []string {
 	return []string{"system.img", "vendor.img", "kernel-ranchu", "ramdisk.img"}
 }
 
-func nextImageStatusFiles() []string {
-	files := systemImageFiles()
-	if CurrentPlatform().Linux() {
-		// Preview creates a key overlay backed by the SDK image.
-		files = append(files, "encryptionkey.img")
-	}
-	return files
+func linuxPreviewImageFiles() []string {
+	return append(systemImageFiles(), "encryptionkey.img")
 }
 
 // platformToolsComponent is Google's adb for Windows, the same entry in the
@@ -159,11 +154,16 @@ func SDKComponents() []SDKComponent {
 		return DarwinComponents()
 	}
 	p := CurrentPlatform()
+	imageFiles := systemImageFiles()
+	if p.Linux() {
+		// Preview creates a key overlay backed by the SDK image.
+		imageFiles = linuxPreviewImageFiles()
+	}
 	return []SDKComponent{
 		{ID: "platform-tools", Name: PlatformToolsName, FetchName: PlatformToolsName, Target: "platform-tools",
 			StatusFiles: []string{p.ADB}},
 		{ID: "system-image", Name: p.SystemImageName, FetchName: p.SystemImageName, Target: p.SystemImageDir,
-			StatusFiles: nextImageStatusFiles()},
+			StatusFiles: imageFiles},
 	}
 }
 

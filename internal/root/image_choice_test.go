@@ -61,6 +61,12 @@ func TestImageChoiceReadsDisk(t *testing.T) {
 		t.Fatalf("empty root: %+v", got)
 	}
 	put(NextSystemImageComponent())
+	if CurrentPlatform().Linux() {
+		if r.ImageChoice(true).Satisfied() {
+			t.Fatal("Preview accepted a Play image without encryptionkey.img")
+		}
+		put(SDKComponent{Target: NextSystemImageTarget(), StatusFiles: []string{"encryptionkey.img"}})
+	}
 	if CurrentPlatform().MirrorOS == "macos" {
 		if r.ImageChoice(true).Satisfied() {
 			t.Fatal("x86_64 image must not satisfy a Mac root")

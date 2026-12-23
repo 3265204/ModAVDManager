@@ -92,7 +92,10 @@ func BuiltInPlayStore(r *root.Root) PlayStoreStatus {
 		c = root.DarwinNextImage()
 	}
 	dir := c.Dir(r.RuntimeSDK())
-	ready := c.Present(dir) && !r.DigitalisConflict()
+	ready := c.Present(dir)
+	if playStorePlatform.Linux() {
+		ready = r.LinuxPlayImageInstalled()
+	}
 	return PlayStoreStatus{Dir: dir, Ready: ready, Version: root.Revision(dir), Files: []PlayStoreFile{}, Archive: filepath.Base(c.URL), DownloadBytes: c.Size}
 }
 

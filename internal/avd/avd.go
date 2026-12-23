@@ -204,7 +204,7 @@ func (in *Instance) LegacyNext() bool { return in.nextImageTag() == "google_apis
 // Digitalis identifies the image of this instance even when a later SDK
 // install has changed which image new instances will use.
 func (in *Instance) Digitalis() bool {
-	return root.CurrentPlatform().Linux() && in != nil && in.Engine == engine.Next &&
+	return in != nil && in.Engine.Runtime().Process == engine.LinuxNextProcess &&
 		in.Config != nil && filepath.Clean(in.Config.Value("image.sysdir.1")) == root.DigitalisImageDir
 }
 
@@ -1167,7 +1167,7 @@ func Create(r *root.Root, i int, opt CreateOptions) (*Instance, error) {
 	if err != nil {
 		return nil, err
 	}
-	if spec.Kind == engine.Next && r.UseDigitalis() {
+	if spec.Process == engine.LinuxNextProcess && r.UseDigitalis() {
 		spec.ImageSysdir = root.DigitalisImageDir + string(filepath.Separator)
 		spec.ImageName = root.DigitalisImageName
 		spec.ConfigKeys = map[string]string{"PlayStore.enabled": "no", "tag.id": "default", "tag.display": "Default"}
@@ -1217,7 +1217,7 @@ func Create(r *root.Root, i int, opt CreateOptions) (*Instance, error) {
 	}
 	// Resume preserves the image path. Never persist an incomplete Digitalis
 	// product or an ambiguous partition. Keep ordinary Play setup unchanged.
-	if opt.Creating && root.CurrentPlatform().Linux() {
+	if opt.Creating && spec.Process == engine.LinuxNextProcess {
 		if r.DigitalisConflict() || (filepath.Clean(spec.ImageSysdir) == root.DigitalisImageDir && !r.DigitalisInstalled()) {
 			return nil, r.MissingError([]string{spec.ImageName})
 		}

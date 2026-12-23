@@ -246,7 +246,7 @@ func TestDigitalisDoesNotAliasPlay(t *testing.T) {
 	}
 	noSharedImage := func() {
 		t.Helper()
-		if r.UseDigitalis() || r.DigitalisInstalled() || r.PlayImageInstalled() ||
+		if r.UseDigitalis() || r.DigitalisInstalled() || r.LinuxPlayImageInstalled() ||
 			r.ImageChoice(true).Satisfied() || components.BuiltInPlayStore(r).Ready {
 			t.Fatal("shared system.img accepted as an installed product")
 		}
@@ -284,7 +284,7 @@ func TestDigitalisDoesNotAliasPlay(t *testing.T) {
 		t.Fatal(err)
 	}
 	putImageFiles(t, stock)
-	if !r.PlayImageInstalled() || !r.DigitalisInstalled() {
+	if !r.LinuxPlayImageInstalled() || !r.DigitalisInstalled() {
 		t.Fatal("distinct files with identical contents must remain usable")
 	}
 	system := filepath.Join(dir, "system.img")

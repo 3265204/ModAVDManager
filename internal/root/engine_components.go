@@ -79,7 +79,7 @@ func NextSystemImageComponent() SDKComponent {
 	return SDKComponent{
 		ID: "system-image", Name: NextSystemImageName,
 		FetchName: "系统镜像（Android 37.0 Google Play x86_64）", Version: p.Revision,
-		Target: NextSystemImageTarget(), StatusFiles: nextImageStatusFiles(),
+		Target: NextSystemImageTarget(), StatusFiles: systemImageFiles(),
 		URL: p.ImageURL, ZipName: p.ZipName,
 		Size:        p.ImageSize,
 		SHA1:        p.ImageSHA1,

@@ -965,11 +965,12 @@ func (r *Root) Components() []ComponentStatus {
 // SDKComponentsForImage reports the components for an existing SDK AVD.
 // With no image path, use the same product selected for a new AVD.
 func (r *Root) SDKComponentsForImage(imageDir string) []ComponentStatus {
+	platform := CurrentPlatform()
 	sdk := r.RuntimeSDK()
 	local := r.LocalSDKRoot() != ""
 	google := map[string]SDKComponent{}
 	for _, c := range SDKComponents() {
-		if c.ID == "system-image" && CurrentPlatform().Linux() &&
+		if c.ID == "system-image" && platform.Linux() &&
 			(filepath.Clean(imageDir) == DigitalisImageDir || (imageDir == "" && r.UseDigitalis())) {
 			c.Target, c.Name = DigitalisImageDir, DigitalisImageName
 		}
@@ -982,8 +983,8 @@ func (r *Root) SDKComponentsForImage(imageDir string) []ComponentStatus {
 		switch {
 		case c.Target == DigitalisImageDir:
 			installed = r.DigitalisInstalled()
-		case CurrentPlatform().Linux() && c.ID == "system-image":
-			installed = r.PlayImageInstalled()
+		case platform.Linux() && c.ID == "system-image":
+			installed = r.LinuxPlayImageInstalled()
 		default:
 			installed = c.Present(dir)
 		}
@@ -1005,12 +1006,12 @@ func (r *Root) SDKComponentsForImage(imageDir string) []ComponentStatus {
 		emulator.Installed = true
 	}
 	var extra []ComponentStatus
-	if p := CurrentPlatform(); p.SDKEngine() == NextEngineName {
+	if platform.SDKEngine() == NextEngineName {
 		// Preview is the only launchable engine. Keep the SDK dependency
 		// and optional standalone window visible in components status.
 		emulator.ID, emulator.Name = "emulator-sdk", "Android Emulator SDK 37.3.10"
 		extra = []ComponentStatus{emulator}
-		if p.Linux() {
+		if platform.Linux() {
 			extra = append(extra, r.nextWindowStatus(r.WindowProgramLayout()))
 		} else {
 			extra[0].Installed = extra[0].Installed && darwinSDKTools(r.CoreDir())

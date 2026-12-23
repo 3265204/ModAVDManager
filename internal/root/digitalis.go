@@ -17,12 +17,9 @@ const (
 // DigitalisInstalled checks the SDK metadata, not the contents of the guest
 // filesystem. The workload runner also checks the loaded product after boot.
 func (r *Root) DigitalisInstalled() bool {
-	if !CurrentPlatform().Linux() {
-		return false
-	}
 	sdk := r.RuntimeSDK()
 	dir := filepath.Join(sdk, DigitalisImageDir)
-	image := SDKComponent{KeyFiles: append(nextImageStatusFiles(), "source.properties", "build.prop")}
+	image := SDKComponent{KeyFiles: append(linuxPreviewImageFiles(), "source.properties", "build.prop")}
 	if !image.Complete(dir) || sharedSystemImage(sdk) {
 		return false
 	}
@@ -63,22 +60,17 @@ func sharedSystemImage(sdk string) bool {
 
 // DigitalisConflict reports whether a Linux SDK maps both products to one partition.
 func (r *Root) DigitalisConflict() bool {
-	return CurrentPlatform().Linux() && sharedSystemImage(r.RuntimeSDK())
+	return sharedSystemImage(r.RuntimeSDK())
 }
 
-// PlayImageInstalled checks the Play directory independently of the selected product.
-func (r *Root) PlayImageInstalled() bool {
-	c := NextSystemImageComponent()
+func (r *Root) LinuxPlayImageInstalled() bool {
 	sdk := r.RuntimeSDK()
-	return c.Present(c.Dir(sdk)) && (!CurrentPlatform().Linux() || !sharedSystemImage(sdk))
+	return allFiles(filepath.Join(sdk, NextSystemImageTarget()), linuxPreviewImageFiles()) && !sharedSystemImage(sdk)
 }
 
 // UseDigitalis selects an image only for a new instance and the SDK status.
 // A partial, inaccessible or broken Play installation must never change that choice.
 func (r *Root) UseDigitalis() bool {
-	if !CurrentPlatform().Linux() {
-		return false
-	}
 	sdk := r.RuntimeSDK()
 	_, err := os.Lstat(filepath.Join(sdk, filepath.Dir(NextSystemImageTarget())))
 	if !os.IsNotExist(err) {

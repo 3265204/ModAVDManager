@@ -36,7 +36,7 @@ type launchPlan struct {
 
 // A new product in the SDK must not change which image an existing AVD needs.
 func (m *Manager) launchComponents(inst *avd.Instance) []root.ComponentStatus {
-	if root.CurrentPlatform().Linux() && inst.Engine == engine.Next && inst.Config != nil {
+	if inst.Engine.Runtime().Process == engine.LinuxNextProcess && inst.Config != nil {
 		return m.Root.SDKComponentsForImage(inst.Config.Value("image.sysdir.1"))
 	}
 	return precheck.ComponentsFor(m.Root, inst.Engine)
