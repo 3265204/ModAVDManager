@@ -1,10 +1,83 @@
-# modavd 管理器的 HTTP 接口（`internal/ui` ↔ `internal/ui/web`）
+# modavd 管理器的 HTTP 接口
 
 **简体中文** | [English](API.en.md)
 
 <!-- API.md 和 API.en.md 逐节对应：改了其中一份，请在同一个 PR 里把另一份也改了。 -->
 
-内部契约，前端（`web/`）和服务端（`*.go`）按这份写；改了两边一起改。字段名、结构和 CLI `--json` 的 `data` 相同（`internal/emu/types.go`）。
+管理器的 Go 后端对外提供的接口，官方页面（`web/`）和第三方界面都按这份写。改接口时，服务端（`*.go`）、官方页面和这份文档一起改，并守住下面的承诺。字段名、结构和 CLI `--json` 的 `data` 相同（`internal/emu/types.go`）。
+
+## 版本和承诺
+
+官方页面和第三方界面用同一套接口。`GET /api/info` 的 `api_version` 是这套接口的版本，现在是 1；它和命令行的 `protocol` 各算各的。没有 `api_version` 的旧版管理器不在承诺范围内。
+
+- 同一个 `api_version` 里只增加接口、返回字段、事件和任务种类。核心和可选接口要改名、删除或改变含义时，`api_version` 加 1。
+- 客户端要忽略返回里不认识的字段、不认识的事件，把不认识的任务 `kind` 当普通任务显示。
+- 请求里不认识的字段会回 400，所以新字段要先确认这一版管理器支持再发。
+- 判断情况用错误的 `code` 和 `details`。`message`、`advice`、进度文字会跟着语言和版本变。
+- 事件 `instances`、`job`、`update`、`proxy`、`ping` 的格式在承诺内；`log` 只承诺外层字段。日志文件的内容不承诺。
+- 更新换上新版后，管理器会重新启动，地址和令牌都会变。
+
+第三方界面怎么启动管理器、取得地址和令牌还没有定，见 ModAVD/ModAVD#808。
+
+### 核心
+
+稳定，可以依赖。
+
+| 功能 | 接口 |
+| --- | --- |
+| 连接信息 | `GET /api/info` |
+| 事件流 | `GET /api/events` |
+| 任务 | `GET /api/jobs`、`GET /api/jobs/{id}`、`POST /api/jobs/{id}/cancel` |
+| 实例列表和详情 | `GET /api/instances`、`GET /api/instances/{i}` |
+| 新建、修改、删除 | `POST /api/instances`、`PATCH /api/instances/{i}`、`DELETE /api/instances/{i}` |
+| 重做失败的新建、复制 | `POST /api/instances/{i}/resume`、`POST /api/instances/{i}/clone` |
+| 开机、关机 | `POST /api/instances/{i}/start`、`POST /api/instances/{i}/stop` |
+| 装应用、列应用 | `POST /api/instances/{i}/install`、`GET /api/instances/{i}/packages` |
+| 截图、点击输入 | `GET /api/instances/{i}/screenshot`、`POST /api/instances/{i}/input` |
+| 日志 | `GET /api/instances/{i}/log` |
+| 数据盘 | `GET /api/instances/{i}/disk`、`POST /api/instances/{i}/disk-compact`、`POST /api/instances/{i}/disk-reclaim` |
+| 电脑检查、存储用量 | `GET /api/check`、`GET /api/usage` |
+| 组件 | `GET /api/components`、`GET /api/components/license`、`GET /api/components/source`、`PUT /api/components/source`、`POST /api/components/fetch` |
+
+### 可选
+
+同样稳定，但受平台、引擎或镜像限制。先看 `/api/info` 的 `root` 和实例的 `engine_caps`；没有对应字段的，不支持时回 422 `unsupported`，或者任务以 `unsupported` 失败。
+
+| 功能 | 接口 |
+| --- | --- |
+| 机型预设 | `GET /api/instances/{i}/device-options` |
+| 按应用走代理 | `GET /api/instances/{i}/proxy`、`PUT /api/instances/{i}/proxy`、`GET /api/proxy/suggest`、`POST /api/proxy/probe` |
+| 导入游戏 | `GET /api/game-sources`、`POST /api/game-sources/browse`、`POST /api/game-sources/browse/end`、`POST /api/game-sources/estimate`、`POST /api/instances/{i}/import-game` |
+| Play 商店 | `POST /api/instances/{i}/playstore-install`、`POST /api/instances/{i}/playstore-uninstall`、`GET /api/instances/{i}/playstore-gsfid`、`POST /api/components/import-playstore` |
+| 应用 root | `GET /api/instances/{i}/app-root`、`POST /api/instances/{i}/app-root` |
+| 恢复执行桥 | `POST /api/instances/{i}/bridge-restore` |
+| 按键映射（原生方案） | `GET /api/instances/{i}/keymap`、`PUT /api/instances/{i}/keymap`、`GET /api/instances/{i}/keymap/capabilities`、`POST /api/instances/{i}/keymap/import`、`POST /api/instances/{i}/keymap/replace`、`POST /api/instances/{i}/keymap/undo-replace`、`POST /api/instances/{i}/keymap/restore-v1`、`GET /api/instances/{i}/keymap/export`、`POST /api/keymap/draft-export`、`POST /api/keymap/native-preview` |
+| 问题包和诊断 | `GET /api/diag/recent-instances`、`POST /api/diag/collect`、`GET /api/diag/report-config`、`GET /api/instances/{i}/diagnostics/preview` |
+| 更新 | `GET /api/update`、`POST /api/update/check`、`POST /api/update/settings`、`POST /api/update/apply` |
+| 窗口和老板键 | `POST /api/windows/arrange`、`GET /api/boss-keys`、`POST /api/boss-keys/check` |
+| 用户设置 | `GET /api/locale`、`PUT /api/locale`、`GET /api/theme`、`PUT /api/theme`、`GET /api/boot-count`、`PUT /api/boot-count` |
+| 打开目录 | `POST /api/open` |
+
+### 实验
+
+可以调用，不在承诺内，可能改或删。
+
+| 功能 | 接口 |
+| --- | --- |
+| KernelSU | `POST /api/instances/{i}/ksu-install`、`POST /api/instances/{i}/ksu-uninstall`、`GET /api/instances/{i}/ksu-modules`、`POST /api/instances/{i}/ksu-modules/install`、`POST /api/instances/{i}/ksu-modules/remove`、`POST /api/components/import-ksu`、`POST /api/components/fetch-ksu` |
+| 报告 GLES 3.2 | `POST /api/instances/{i}/gles32-on`、`POST /api/instances/{i}/gles32-off` |
+| 从雷电、MuMu 转换按键方案 | `POST /api/instances/{i}/keymap/vendor-preview`、`POST /api/instances/{i}/keymap/vendor-draft`、`POST /api/keymap/vendor-preview`、`GET /api/keymap/vendor-sources`、`POST /api/keymap/ldplayer-macro-preview` |
+
+### 内部
+
+只给官方管理器用，第三方界面不要调用。
+
+| 功能 | 接口 |
+| --- | --- |
+| 官方管理器窗口 | `POST /api/window` |
+| 更新后的结果交接 | `POST /api/update/handoff/take`、`POST /api/update/handoff/receive` |
+| 经典实例迁移提示 | `POST /api/classic-migration-hint` |
+| 清理预览版旧组件 | `GET /api/components/legacy`、`POST /api/components/prune-legacy` |
 
 ## 连接与安全
 
@@ -12,7 +85,7 @@
 - 启动器打开 `/?t=<令牌>`：服务回 `Set-Cookie: modavd_ui_<端口>=<令牌>; HttpOnly; SameSite=Strict; Path=/` 和 302 跳到 `/`。令牌每次启动随机生成（32 字节）。cookie 名带端口：cookie 只按主机分、不按端口分，所有管理器窗口又共用一个 Edge 配置，同名的话后开的管理器会把先开的那个顶掉。
 - 所有 `/api/*` 都要带这个 cookie，没有或不对回 401。
 - `Host` 不是 `127.0.0.1:<端口>` 或 `localhost:<端口>` 的请求一律 403（防 DNS 重绑定）。
-- 非 GET 请求：`Origin` 必须是本服务自己的地址（浏览器会带），否则 403；请求体是 JSON（`Content-Type: application/json`），上传 APK 和导入 Google Play 商店的文件例外。
+- 非 GET 请求：`Origin` 必须是本服务自己的地址（浏览器会带，别的客户端要自己加上），否则 403；请求体是 JSON（`Content-Type: application/json`），上传 APK 和导入 Google Play 商店的文件例外。
 - 静态文件 `/`、`/app.css`、`/js/*`、`/assets/*` 不要 cookie（页面要先加载才能带 cookie），但同样校验 Host。
 
 ## 错误
@@ -36,15 +109,29 @@ HTTP 4xx / 5xx，体为 `{"error":{"code":"…","message":"…","advice":"…","
 
 ### 按键映射
 
-Windows 上的 `keymap_supported` 表示管理器可读写实例的本地方案。在 `/api/instances/{i}/keymap` 上，GET 读取文档，PUT 携带 `?revision=N` 和修改后的完整文档保存。POST 到 `keymap/import?revision=N` 导入原生交换文件中的方案副本；GET `keymap/export?profile=ID` 导出指定方案，省略 `profile` 导出全部。版本冲突返回 409。POST 到 `/api/keymap/draft-export` 可将有效的草稿导出为原生交换文件，方便重新加载后导入方案副本。导出草稿无需匹配当前版本。响应中的方案名称及绑定保留原文。运行时的生效状态在模拟器窗口查看。
+Windows 上的 `keymap_supported` 表示管理器可读写实例的本地方案。「按键映射…」还要求已知引擎的 `engine_caps.keymap_manage` 为真，旧版能力表缺此字段时沿用 `keymap`，经典实例可省略能力表。入口可用不代表窗口已执行方案。
+
+POST 到 `/api/keymap/native-preview` 使用与原生导入相同的校验，返回完整的 v1 或 v2 交换对象，不读写实例。原生方案用 `format=modavd-keymap`，独立宏用 `format=modavd-macro` 和 `schemaVersion=2`。确认后发送同一份文件。
+
+在 `/api/instances/{i}/keymap` 上，GET 读取文档，PUT 携带 `?revision=N` 和修改后的完整文档保存。POST 到 `keymap/import?revision=N` 导入原生交换文件中的方案副本；GET `keymap/export?profile=ID` 导出指定方案，省略 `profile` 导出全部。版本冲突返回 409。POST 到 `/api/keymap/draft-export` 可将有效的草稿导出为原生交换文件，方便重新加载后导入方案副本。导出草稿无需匹配当前版本。响应中的方案名称及绑定保留原文。运行时的生效状态在模拟器窗口查看。
+
+- GET `keymap/export?macro=ID` 导出一个宏，`?macro=` 导出全部宏。`profile` 和 `macro` 互斥。指定方案只带它引用的宏，无依赖时导出 v1。跨实例复制可附上来源的 `revision=N`，期间来源版本变化返回 409。导入副本重建全部标识和内部引用。
+- POST `keymap/replace?profile=ID&revision=N` 用一套原生方案替换目标。替换当前选择会停用映射。下一次写入前可用空请求体 POST `keymap/undo-replace?revision=N`，恢复原方案和启用状态并移除替换时新增的宏。
+- 首次从 v1 升级到 v2 时，确认后在 PUT 或原生导入、替换的请求中加 `upgrade=2`。升级成功会带回 `v1BackupRevision`。用空请求体 POST `keymap/restore-v1?revision=N` 会先备份当前内容再恢复升级前文档。两次切换均产生新修订，备份失败则不切换。
+- 如果恢复时因客体 Esc 能力不足返回 `not_ready` 和 `details.reason=restore_requires_disable`，可在用户另行确认后用同一修订号追加 `&disabled=1` 重试。仅恢复接口接受该参数，保留绑定但清空启用选择。重新启用仍需窗口核验。
+- 新增、修改或启用宏要求新引擎窗口已配对，`source=live`，带 `runtime`，且 `execute`、`edit` 均含 `keymap.v2` 和 `macro.once.v2`。使用 `mode=pressRelease` 的宏还需要两处都含 `macro.pressRelease.v2`。离线时仍可停用映射和导出。参见[原生宏格式](../keymap/README.md#版本-2-的原生宏)。
 
 POST 到 `/api/keymap/vendor-preview?vendor=ldplayer&rotation=0&keyboardLayout=us-qwerty` 可预览厂商方案。请求体是源文件，预览返回格式、逐项决定、参考画面和可用候选方案。识别的普通按键用 `key` 和 `secondKey` 返回，方向键用 `keys` 返回。支持的雷电方向盘会生成 `ldPlayerJoystick` 动作，需要支持雷电方向盘的模拟器。雷电方案在宽高同时省略时从文件读取。将文件和相同参数发到实例的 `keymap/import`，附 `revision=N` 写入独立副本。存在省略项时须显式传 `allowPartial=1`。
 
 通用端点 `/api/keymap/vendor-preview` 使用基础动作集。管理器向导将相同请求发到 `POST /api/instances/{i}/keymap/vendor-preview`，以目标实例为准生成候选方案。
 
-`GET /api/instances/{i}/keymap/capabilities` 返回 `protocol`（1）、`source`（`live`、`offline` 或 `unknown`）、能力标识数组 `execute` 和 `edit`，以及两者共用的 `guestKeys`（当前为 `["ESCAPE"]` 或 `[]`）。`reason` 是可选字符串，只在来源给不出能力时出现。目前用于「未核验新引擎窗口的按键映射能力」：新引擎的 `source` 为 `unknown` 或 `offline` 时都可能携带。经典实例的输出不变，不出现该字段。客体键（经典 Esc，新引擎 Android 返回）的导入要求协议为 1，两个能力数组均含 `guestKey.v1`，且 `guestKeys` 含 `ESCAPE`，均区分大小写。条件不足的短按引用行报告 `runtime_capability_required`，在雷电失焦后仍按住 Escape 的行报告 `incompatible_key_cancel`。这两种预览原因在 `vendorOrigin` 中记为 `unsupported_action`。
+`GET /api/instances/{i}/keymap/capabilities` 返回 `protocol`（1）、`source`（`live`、`offline` 或 `unknown`）、能力标识数组 `execute` 和 `edit`，以及两者共用的 `guestKeys`（当前为 `["ESCAPE"]` 或 `[]`）。`reason` 是可选字符串，只在来源给不出能力时出现。目前用于「未核验新引擎窗口的按键映射能力」：新引擎的 `source` 为 `unknown` 或 `offline` 时都可能携带。经典实例的输出不变，不出现该字段。客体键（经典 Esc，新引擎 Android 返回）的导入要求协议为 1，两个能力数组均含 `guestKey.v1`，且 `guestKeys` 含 `ESCAPE`，均区分大小写。条件不足的短按引用行报告 `runtime_capability_required`，在雷电失焦后仍按住 Escape 的行报告 `incompatible_key_cancel`。新引擎已确认客体键能力时，雷电短按 Esc 的输出将变为 Android 返回，报告 `incompatible_key_output`，不能直接导入。以上三种预览原因在 `vendorOrigin` 中记为 `unsupported_action`。
 
-有候选方案的实例预览会返回 `candidateHash`。向导将它与 `revision` 一起传给实例的 `keymap/import`。服务端重新计算候选方案，若摘要不同则返回 409，客户端须重新预览。省略 `candidateHash` 的厂商导入沿用通用预览的基础动作集。
+新版新引擎窗口另报可选的 `runtime`，仅当同一主窗口的协议和 `guestEpoch`、本次启动标识及引擎进程都匹配时返回。`state` 为 `active` 时才有 `appliedRevision` 和 `activeProfileId`，须与所读文件的版本、启用开关和方案 ID 一起核对。其余值为 `loading`、`disabled`、`paused`、`guest_stopped`、`editing`、`text`、`incompatible`、`unsupported` 或 `unavailable`。没有 `runtime` 时不推断已生效。
+
+POST 到 `/api/keymap/ldplayer-macro-preview` 接收不超过 64 KiB 的 UTF-8 宏文本，返回 `family=ldplayer-macro-text` 的单行预览，没有导入或改写候选。完整雷电方案中的 `cyclic_reference` 指向宏循环或最终进入循环的引用，`self_reference` 仍单独报告。
+
+有候选方案的实例预览会返回 `candidateHash`。向导将它与 `revision` 一起传给实例的 `keymap/import`。服务端重新计算候选方案，新引擎还校验完整源文件、实例、选项、能力、窗口进程和创建时间，以及配对窗口的启动标识和客体代次。若摘要不同则返回 409，客户端须重新预览。省略 `candidateHash` 的厂商导入沿用通用预览的基础动作集。
 
 GET `/api/keymap/vendor-sources?vendor=ldplayer` 列出安装，带 `sourceInstall` 时列出该安装的实例，再带 `sourceIndex` 时列出可选方案。雷电方案按源实例记录的应用筛选。MuMu 返回安装共享的方案。对于本机方案，预览和导入都传 `sourceInstall`、`sourceIndex` 和 `sourceFile`，无需文件请求体。导入还须附上预览返回的 `sourceHash`。源文件在预览后有变更时返回 409。
 
@@ -58,7 +145,9 @@ GET `/api/keymap/vendor-sources?vendor=ldplayer` 列出安装，带 `sourceInsta
 
 若实例支持改写，雷电预览会返回 `draftHash`，相应行提供可选的原生动作 `rewrite`。这些行仍为 `supported=false`，保留原有原因，不计入 `candidate`。逐项确认行为差异后，向 `POST /api/instances/{i}/keymap/vendor-draft` 重发预览参数和文件（本机来源只传相同的来源参数），附上 `draftHash`，每个所选行传一个 `rewrite=N`（从 1 开始）。至少选一行，不能重复。仍有省略项时须传 `allowPartial=1`。
 
-服务端重读来源，核对原始内容、目标实例、预览选项、窗口能力和改写结果。摘要不符时返回 409，须重新预览。成功时返回含兼容项和所选改写的原生交换文件，不写实例，无需 `revision` 或 `candidateHash`。实例的 `keymap/import` 拒绝 `draftHash` 和 `rewrite`。
+服务端重读来源，核对原始内容、目标实例、预览选项、窗口能力和改写结果。摘要不符时返回 409，须重新预览。成功时返回含兼容项和所选改写的原生交换文件，不写实例，无需 `revision` 或 `candidateHash`。实例的 `keymap/import` 拒绝 `draftHash`、`rewrite` 和 `macros`。
+
+当预览返回 `macroDraft=true`，且所有选中行均能改写为 `sequence` 时，可在 `vendor-draft` 中附上 `macros=1`。返回独立的 v2 宏文件，不带绑定。此时省略项包括所有未勾选的行，含原本可直接导入的行，须按此范围重新确认 `allowPartial`。
 
 通过校验的 `size W H` 加单条 `touch X Y` 可返回 `sourcePoint: [x, y]`。两个整像素坐标用 `X/W` 和 `Y/H` 估算该操作在参考画面上的落点。缺少 `size` 或包含其他操作时省略该字段。带时间参数的 `touch X Y T` 还要求 `size` 与参考画面宽高一致。带落点的宏仅可预览，导入时省略。Android 动态更改显示尺寸后，实际客体坐标可能不同。
 
@@ -68,12 +157,14 @@ GET `/api/keymap/vendor-sources?vendor=ldplayer` 列出安装，带 `sourceInsta
 
 | 方法 | 路径 | 请求 | 返回 |
 | --- | --- | --- | --- |
-| GET | `/api/info` | | `{"version","protocol","root":RootInfo,"live_screenshots":bool,"bug_report_supported":bool}` |
+| GET | `/api/info` | | `{"version","protocol","api_version","root":RootInfo,"live_screenshots":bool,"bug_report_supported":bool,"game_sessions"?:bool}` |
 | GET | `/api/usage` | | 存储用量，与 `modavd usage --json` 的 `data` 相同 |
 | GET | `/api/locale` | | `{"language","preference","system","languages":[{code,name}],"messages"}`：管理器现在用的语言（`zh-CN` / `en`）、设置里选的（`auto` 是跟随系统）、跟随系统时会选哪种、可选的语言，以及页面自己那部分字符串的译文（键是中文原文，中文时是 `{}`）。后端发给页面的文字（错误、进度、日志、检查项）已经按 `language` 翻好；命令行 `--json`、MCP、日志和问题包不翻，照旧是中文 |
 | PUT | `/api/locale` | `{preference: "auto"\|"zh-CN"\|"en"}` | 同上；记进这个 Windows 用户的 `%LOCALAPPDATA%\ModAVD\language.json`（命令行也按它选），管理器马上换语言，页面随后重新加载 |
 | GET | `/api/theme` | | `{"preference","saved"}`：界面主题（`system` 跟随系统 / `light` / `dark`），`saved` 是 `false` 时还没存过（按 `system`），页面会把自己浏览器里旧的选择搬过来一次 |
 | PUT | `/api/theme` | `{preference: "system"\|"light"\|"dark"}` | 同上；记进这个 Windows 用户的 `%LOCALAPPDATA%\ModAVD\theme.json`。之后开的实例（管理器、命令行、AUTO-MAS 通过命令行开的都算）启动模拟器时带上 `MODAVD_THEME=<它>`，模拟器标题栏和开机遮罩画的标题栏按它配色；已经开着的实例下次开机才换 |
+| GET | `/api/boot-count` | | `{"enabled"}`：开机后的使用统计开着没有，没选过是 `true`（上报的字段见 `internal/bootcount`） |
+| PUT | `/api/boot-count` | `{enabled: bool}` | 同上；记进这个系统用户的设置目录（Windows 是 `%LOCALAPPDATA%\ModAVD\boot-count.json`），命令行开机也照它 |
 | GET | `/api/instances` | | `ListResult` |
 | GET | `/api/instances/{i}` | | `InstanceInfo` |
 | POST | `/api/classic-migration-hint` | `{}` | 管理器界面只在支持新建安卓 17 实例的宿主上接受经典实例开机后才尝试占用一次迁移提示；非 Windows 返回 404。首次返回 `{"show":true}`，之后返回 `{"show":false}`；设置跨实例、根目录和管理器重启保留，不影响开机。 |
@@ -82,7 +173,7 @@ GET `/api/keymap/vendor-sources?vendor=ldplayer` 列出安装，带 `sourceInsta
 | PATCH | `/api/instances/{i}` | `{title?, memory_mb?, cpu?, fps?, show_window_fps?, resolution?, dpi?, orientation?: string, data_partition_gb?, data_disk_auto?: bool, diagnostics?: bool, sound?: string, app_keepalive?: bool, boss_key?: string, language?: string, time_zone?: string}` | `UpdateResult`；诊断和老板键立即生效，普通配置（包括 `sound` 和 `app_keepalive`）下次开机生效。`sound` 是 `always`（一直开启）、`window`（只在带窗口时开启，无头开机不带声卡）或 `off`（不开启，默认）；老调用方的 `true` / `false` 照旧认，分别等于 `always` / `off`。结果的 `config.sound` 和 `applied.sound` 是这三个字符串之一。`data_partition_gb` 把数据盘改成指定大小（只能改大），`data_disk_auto: true` 改成自动扩盘，两个不能同时给。给了 `boss_key` 时多一个 `boss_key_taken`（bool）：新键当场试注册过，被别的程序占着是 `true`（见下「老板键和托盘」）。`fps` 与新建时使用同一规则；仅经典引擎取档时会在 `warnings` 里说明。 `show_window_fps` 是 PATCH 与 `config` 中的布尔字段，仅限 Next，默认关闭，需要兼容引擎，下次打开窗口时生效。统计 Android 主屏提交的帧，不是屏幕刷新率。首次统计前不显示；有过统计后，满一秒未提交新帧则显示 0FPS。 |
 | GET | `/api/instances/{i}/diagnostics/preview` | | `{"index","files","bytes"}`：关闭诊断时预计清理的份数、字节，不改配置、不删文件 |
 | DELETE | `/api/instances/{i}?confirm=1` | 不带 `confirm=1` 回 400 `usage` | `DeleteResult` |
-| POST | `/api/instances/{i}/start` | `{launch?: string}` | 202 `Job`：一律带窗口开机（管理器不开无头的，无头开机只走命令行）；实例要先装执行桥时，装桥这几次准备用的开机都无头，装好后正常关机，最后一次带窗口开机（同 `modavd start <i> --window`）；实例已经以无头方式在运行时，任务失败，code 是 `busy`（运行中不切换）。`launch`（`<包名>` 或 `<包名>/<Activity>`，同 `modavd start --launch`）让实例开好后再打开这个应用，并等它到前台（最多 30 秒）；名字格式不对（包括显式给空串）是 400 `invalid_argument`、不建任务，不给这个字段或给 `null` 就不打开应用；应用打不开不算任务失败：`StartResult` 里有 `app`（`{package, component, ok, state?, seconds, code?, message?, advice?}`，`state` 只在 `ok` 时有：`launched` / `resumed` / `already-running`，含义同 `modavd start --launch`；`code` 是 `app_not_installed`、`app_launch_failed` 或 `timeout`），任务的警告里也会写。`ModAVD.exe --start` 在管理器已运行时就是把这个请求发给它 |
+| POST | `/api/instances/{i}/start` | `{launch?: string, game?: bool}` | 202 `Job`：默认带窗口开机。Linux 上没有显示服务时以无头方式启动。实例要先装执行桥时，装桥这几次准备用的开机都无头，装好后正常关机，最后一次带窗口开机（同 `modavd start <i> --window`）；实例已经以无头方式在运行时，任务失败，code 是 `busy`（运行中不切换）。`launch`（`<包名>` 或 `<包名>/<Activity>`，同 `modavd start --launch`）让实例开好后再打开这个应用，并等它到前台（最多 30 秒）；名字格式不对（包括显式给空串）是 400 `invalid_argument`、不建任务，不给这个字段或给 `null` 就不打开应用；应用打不开不算任务失败：`StartResult` 里有 `app`（`{package, component, ok, state?, seconds, code?, message?, advice?}`，`state` 只在 `ok` 时有：`launched` / `resumed` / `already-running`，含义同 `modavd start --launch`；`code` 是 `app_not_installed`、`app_launch_failed` 或 `timeout`），任务的警告里也会写。`ModAVD.exe --start` 在管理器已运行时就是把这个请求发给它。传 `game: true` 时需同时给出 `launch` 且 `/api/info` 声明支持 `game_sessions`。缺少目标返回 400，宿主不支持时返回 422。应用成功到达前台后，`result.game.window` 为 `drawn`、`timeout` 或 `unavailable`，启动或等待窗口期间中断时，`result.game.interrupted` 为 `true`，`result.game.end` 为 `stopped`、`rebooted` 或 `canceled`。在打开应用时中断，`app.code` 可能为 `launch_failed` 或 `canceled`。仅 Linux x86_64 的 X11 或 XWayland 会话可用，窗口失败时不启动应用。任务不等游戏退出。 |
 | POST | `/api/instances/{i}/stop` | `{force?: bool, cancel_create?: bool}` | 202 `Job`；新建中默认 busy，显式 `cancel_create: true` 才取消；`force` 只管是否跳过 Android 正常关机。被取消的新建在结果里标记 `interrupted_create: true` |
 | GET | `/api/game-sources` | 可选查询参数 `target`（要导入到的实例编号） | 本机 MuMu 和雷电实例的类型 `kind`、编号、名称和运行状态。`target` 是新引擎实例时，还列出本根的经典实例（`kind` 为 `modavd`）；目标是经典实例或不给 `target` 时不列。MuMu 还返回产品名 `edition` 和安装标识 `installation`；同一个安装的标识和按键方案 `vendor-sources` 列出的安装 `id`（即 `sourceInstall`）相同。读不出的安装返回一行 `index` 为 -1、带 `error` 的记录 |
 | POST | `/api/game-sources/browse` | `player`（`mumu`、`ldplayer` 或本机的 `modavd`）、源编号 `source`，可选 `installation`、`package`、`path`；`modavd` 源必须带 `target`（要导入到的实例编号） | 按需启动源实例；`modavd` 源只在 `target` 是新引擎实例时才启动，否则在启动前就回错。省略 `installation` 时选择第一个找到的安装。默认返回第三方包名；应用列表加 `names: true` 时，MuMu、雷电也返回含 `package` 和可选 `name` 的对象，名称来自源设备当前语言下的桌面入口或应用名，取不到时只显示包名。指定包名时返回公开数据目录下一级的 `name`、`directory`。`modavd` 源返回的每个应用（`package`、`name`、`apk_bytes`、`resource_bytes`……）还带 `estimate_seconds`：只导这一个应用大约要多少秒，按现在两台实例开没开、这个根上次导入量到的速度算，用的是已经量到的大小，不重新扫描；没有上次的速度就按默认的 40 MiB/s。 |
@@ -110,7 +201,7 @@ GET `/api/keymap/vendor-sources?vendor=ldplayer` 列出安装，带 `sourceInsta
 | GET | `/api/instances/{i}/log?kind=emulator\|logcat&lines=300` | | `text/plain; charset=utf-8`，最新那份日志的末尾；没有回 404 |
 | GET | `/api/instances/{i}/proxy` | | `ProxyView`，见下 |
 | PUT | `/api/instances/{i}/proxy` | `{enabled?: bool, server?: string, apps?: [string]}` | `ProxyView`：给出的项换成新值，没给的不变；一项都没给回 400 `usage`。`server` 可以不写协议（探测出来）或写 `auto`（取这台电脑的代理设置）；第一次打开没给地址也按 `auto`。地址探测不到回 502 `proxy_unavailable`。实例开着就马上生效，几秒内回 |
-| GET | `/api/instances/{i}/packages` | | `{"packages":[{"package","name","uid","system"}]}`：实例里装的第三方应用，加上装了的话「Google Play 服务」（`system: true`）；`name` 是认得的游戏的中文名和「Google Play 服务」，其余是 `""`。认得的游戏在前，然后按包名排。开着机时取客体并更新最近名单，没开机时返回最近一次名单；从没记过且没开机回 409 `busy` |
+| GET | `/api/instances/{i}/packages` | | `{"packages":[{"package","name","uid","system"}]}`：实例里装的第三方应用，加上装了的话「Google Play 服务」（`system: true`）；`name` 是认得的游戏的中文名和「Google Play 服务」，其余是 `""`。认得的游戏在前，然后按包名排。开着机时取客体并更新最近名单，没开机时返回最近一次名单；从没记过且没开机回 409 `busy`。使用上次保存的名单时会带 `cached: true`。游戏选择器会过滤系统应用。 |
 | GET | `/api/proxy/suggest` | | `{"server","notes"}`：这台电脑的代理设置（同 `modavd proxy --server auto`），换成实例里看到的地址，设置没说是 SOCKS5 时探测协议；`notes` 说取自哪里。没设代理回 502 `proxy_unavailable` |
 | POST | `/api/proxy/probe` | `{server}` | `{"server","host_addr","kind","udp","udp_error","notes"}`：在这台电脑上探测这个地址：是 SOCKS5 还是 HTTP 代理，SOCKS5 再经它发一个 DNS 查询试 UDP。`server` 换成实例里看到的地址（`127.0.0.1`、`localhost` 记成 `10.0.2.2`），协议换成探测到的，`notes` 说改了什么。连不上回 502 `proxy_unavailable` |
 | POST | `/api/open` | `{what: "root"\|"logs"\|"instance"\|"collect-info"\|"homepage", index?, job?}` | `{}`，在资源管理器里打开；`homepage` 用系统默认浏览器打开写死在后端的项目主页（只在 Windows 上，其他平台返回 `unsupported`）；`collect-info` 打开那个做完了的收集问题信息任务（`job` 是任务 id）生成的问题包所在的文件夹，不接受页面给的路径 |
@@ -223,7 +314,7 @@ data: {}                    每 15 秒
 
 ### Google Play 商店 `PlayStoreStatus`、`PlayStoreImportResult`、`PlayStoreResult`
 
-Apple Silicon macOS 的组件下载/导入使用 API35 Google Play ARM64 r9，归档 `arm64-v8a-35_r09.zip`；实例内装卸仍返回 `unsupported`。Windows 经典引擎使用 API34 x86_64 r14。`PlayStoreStatus` 增加 `archive`（可导入的官方归档名）、`download_bytes`（归档大小）和 `install_supported`（当前宿主是否已支持实例装卸）；界面按这些字段展示大小、导入提示和能力边界。macOS 的 `ready` 同时检查 `source.properties` 的 ABI、API 和镜像类型，仍不替代导入/下载时的摘要校验。
+Apple Silicon macOS 的 Android 17 Google Play ARM64 镜像已含商店。`PlayStoreStatus` 的 `archive` 和 `download_bytes` 表示完整镜像，`ready` 检查文件和版本，`install_supported` 为 false。独立导入会在读取上传内容前返回 `unsupported`。Windows 经典引擎仍可导入 API 34 x86_64 r14 的商店文件。
 
 经典引擎的商店是可选的。Windows 上不再提供下载（以前下好的文件照常能用），自行导入后，五个文件保存在 `sdk\playstore\` 下，按需装进经典实例。
 
@@ -251,7 +342,7 @@ Apple Silicon macOS 的组件下载/导入使用 API35 Google Play ARM64 r9，�
 
 管理器的新建对话框不再提供引擎选择：Windows 上新建只剩 Android 17（新引擎），其他宿主不能运行新引擎，保留经典表单。不需要预览开关；缺组件仍走现有检查和补全流程。命令行和 HTTP 新建接口省略引擎时，在支持新引擎的宿主上默认 Android 17，其他宿主保留经典默认；Windows 上显式给 `classic` 回 400。此默认不影响已有实例。`RootInfo.engines` 是新建表单可以选的引擎（现在只有 `next`），`RootInfo.preview_engines` 在有额外引擎可选时为 `true`（预览机制还在，留给以后的引擎）。没有额外引擎时这两个字段都不出现，页面和经典实例的 JSON 与以前一样；在不支持新引擎的宿主上，显式请求 `next` 回 422 `unsupported`。
 
-- `RootInfo.engines`：新建表单可以选的引擎（现在只有 `next`），每项是 `{kind, known, boot, resume, bridge, play_store, kernelsu, guest_lib_patches, app_proxy, app_keepalive, diagnostics, gles32, disk:{info,compact,trim,download_disk,grow}, keymap, memory_choices, default_memory_mb, min_memory_mb, max_memory_mb, cpu_choices, default_cpu, min_cpu, max_cpu, default_fps, min_fps, max_fps, fps_choices}`。新引擎的 CPU 核数和内存（MB）接受最小值与最大值之间的整数，含两端。新写入的目标刷新率只能选 `fps_choices`。以前保存的 1–1000 Hz 在读取和启动时保留；修改其他字段不应提交 `fps`。`cpu_choices`、`memory_choices` 只是推荐值。目标刷新率不保证实际帧率。没有范围字段的旧版本仍按原档位处理。
+- `RootInfo.engines`：新建表单可以选的引擎（现在只有 `next`），每项是 `{kind, known, boot, resume, bridge, play_store, kernelsu, guest_lib_patches, app_proxy, app_keepalive, diagnostics, gles32, disk:{info,compact,trim,download_disk,grow}, keymap, keymap_manage, memory_choices, default_memory_mb, min_memory_mb, max_memory_mb, cpu_choices, default_cpu, min_cpu, max_cpu, default_fps, min_fps, max_fps, fps_choices}`。新引擎的 CPU 核数和内存（MB）接受最小值与最大值之间的整数，含两端。新写入的目标刷新率只能选 `fps_choices`。以前保存的 1–1000 Hz 在读取和启动时保留；修改其他字段不应提交 `fps`。`cpu_choices`、`memory_choices` 只是推荐值。目标刷新率不保证实际帧率。没有范围字段的旧版本仍按原档位处理。
 - `InstanceInfo.engine`：`next` 是新引擎；没有这个字段是经典引擎。不认识的字符串照原样给出，键在但不对（不是字符串）时是 `unknown`（引擎不明：不能开机、新建、改设置或碰磁盘，只能列出、看信息和删除）。
 - `InstanceInfo.engine_caps`：这台实例的引擎能做什么，字段同 `RootInfo.engines` 的一项（不含 `kind`）。页面据此不显示引擎做不到的菜单项（执行桥、商店、KernelSU、磁盘工具、按键映射等），而不是显示了再报错：卡片和列表的主按钮、画面点击、「更多」菜单用同一份能力判断。`boot` 是这一版后端能不能开机，`resume` 是能不能恢复初始化（重试初始化），两者都是后端的实际判断（新引擎的开机还在接）；`known` 为 `false` 时都不能，只有查看、打开目录和删除照旧。
 - `GET /api/components?engine=next`：新引擎那一套组件（它的启动器、API 37 系统镜像、平台工具），每项同经典的 `components`（`id`、`name`、`installed` 等），并带 `engine: "next"`。新建表单在提交新引擎的新建前用它：`emulator` 没装、不是自编版或太旧时只提示重新安装或更新整包，不给下载；只缺 Google 的组件时给「下载 API 37 镜像」。不支持新引擎的宿主回 422 `unsupported`。

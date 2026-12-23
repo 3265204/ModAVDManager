@@ -116,7 +116,40 @@ func (m *Manager) prepareLaunch(ctx context.Context, inst *avd.Instance, setting
 	if err := ctxErr(ctx); err != nil {
 		return nil, err
 	}
-	return m.launchPlanFor(ctx, inst, settings, memoryMB, window, kernelSURamdisk...)
+	plan, err := m.launchPlanFor(ctx, inst, settings, memoryMB, window, kernelSURamdisk...)
+	if err != nil {
+		return nil, err
+	}
+	if k == engine.Next {
+		plan, err = m.applyDataEncryptionSystemImage(ctx, inst, plan)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return plan, nil
+}
+
+// applyDataEncryptionSystemImage is the guarded launch boundary for the
+// plaintext mode. A preparation error must abort the launch; never fall back
+// to the stock image, which would silently re-enable encryption.
+func (m *Manager) applyDataEncryptionSystemImage(ctx context.Context, inst *avd.Instance, plan *launchPlan) (*launchPlan, error) {
+	systemImage, err := m.dataEncryptionSystemImage(ctx, inst)
+	if err != nil {
+		return nil, err
+	}
+	if systemImage != "" {
+		// The Next launcher consumes a raw full system image. This is inserted
+		// only for dataEncryption=none; encrypted instances use the stock image.
+		plan.args = dataEncryptionLauncherArgs(plan.args, systemImage)
+	}
+	return plan, nil
+}
+
+func dataEncryptionLauncherArgs(args []string, systemImage string) []string {
+	if systemImage == "" {
+		return args
+	}
+	return insertLauncherArgs(args, "-system", systemImage)
 }
 
 // launchPlanFor is the rest of prepareLaunch, once the checks passed: the instance's ports in the root's plan (free?),
@@ -154,7 +187,7 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 			nextServices = &expect
 		}
 	}
-	if modules && settings.NextKernelSU != "off" {
+	if (modules && settings.NextKernelSU != "off") || launchWithProfile(inst, settings) {
 		ramdisk, err = m.nextRamdisk()
 		if err != nil {
 			return nil, err
@@ -267,6 +300,9 @@ func launchArgsFor(k engine.Kind, inst *avd.Instance, console, memoryMB int, o h
 // startEmulator binds the private ADB environment and existing runner to this launch.
 func (m *Manager) startEmulator(ctx context.Context, i int, plan *launchPlan, newStop func() bool,
 	spawn func(string, []string, host.StartOptions) (host.Process, error)) (host.Process, error) {
+	if plan.engine.Runtime().Process == engine.DarwinNextProcess {
+		spawn = m.macNextSpawn(ctx, i, m.admitMacNext, spawn)
+	}
 	return hostlaunch.Spawn(ctx, m.Root, i, hostlaunch.SpawnPlan{
 		Engine: plan.engine, Args: plan.args, Env: plan.env, LogPath: plan.logPath,
 	}, hostlaunch.SpawnEffects{

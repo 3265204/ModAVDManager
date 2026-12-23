@@ -44,9 +44,9 @@ TARGET_NATIVE_BRIDGE_ABI := arm64-v8a
 
 ## 在 Linux 管理器中使用独立镜像
 
-准备一个专用的 ModAVD 根目录，在其 `sdk/` 下安装官方 Linux Emulator 37.3.10 和 platform-tools。把已集成 Digitalis 的 AOSP x86_64 产品导出为模拟器 SDK 镜像，将完整目录放到 `sdk/system-images/android-37.0/digitalis/x86_64/`。前面构建的 `bundle/` 是产品构建的输入，还需由产品的构建流程生成系统分区、内核、ramdisk 和启动验证数据。
+准备一个专用的 ModAVD 根目录，在其 `sdk/` 下安装官方 Linux Emulator 37.3.10 和 platform-tools。还需将 Preview 37.1.11（`emulators;17204250`）包内 `emulator/` 的全部内容放到 `sdk/emulator/engine-next/`，保留执行权限。把已集成 Digitalis 的 AOSP x86_64 产品导出为模拟器 SDK 镜像，将完整目录放到 `sdk/system-images/android-37.0/digitalis/x86_64/`。前面构建的 `bundle/` 是产品构建的输入，还需由产品的构建流程生成系统分区、内核、ramdisk 和启动验证数据。
 
-目录中应有同一版本的 `system.img`、`vendor.img`、`ramdisk.img`、`kernel-ranchu`、`source.properties`、`build.prop` 和产品所需的其他文件。管理器核对 API 37、x86_64、AOSP 的 `default` 标签、`libberberis_arm64.so`、ARM64 到 x86_64 的指令集映射和 ABI 列表。属性文件必须反映实际产品。开机后，测量脚本还会核对实例里转译库的 SHA-256。
+目录中应有同一版本的 `system.img`、`vendor.img`、`ramdisk.img`、`kernel-ranchu`、`encryptionkey.img`、`source.properties`、`build.prop` 和产品所需的其他文件。管理器核对 API 37、x86_64、AOSP 的 `default` 标签、`libberberis_arm64.so`、ARM64 到 x86_64 的指令集映射和 ABI 列表。属性文件必须反映实际产品。开机后，测量脚本还会核对实例里转译库的 SHA-256。
 
 在仓库根目录执行以下命令，`MODAVD_TEST_ROOT` 指向专用目录。
 

@@ -44,9 +44,9 @@ After `runtime_libart.mk`, inherit `$(call inherit-product, vendor/digitalis/pre
 
 ## Use a separate image with the Linux manager
 
-Install the official Linux Emulator 37.3.10 and platform-tools under `sdk/` in a dedicated ModAVD root. Export your AOSP x86_64 product with Digitalis as an emulator SDK image and place the complete directory at `sdk/system-images/android-37.0/digitalis/x86_64/`. The `bundle/` built above is an input to the product build, which produces the system partitions, kernel, ramdisk and verified boot data.
+Install the official Linux Emulator 37.3.10 and platform-tools under `sdk/` in a dedicated ModAVD root. Also copy the contents of the Preview 37.1.11 (`emulators;17204250`) archive's `emulator/` directory into `sdk/emulator/engine-next/`, preserving executable permissions. Export your AOSP x86_64 product with Digitalis as an emulator SDK image and place the complete directory at `sdk/system-images/android-37.0/digitalis/x86_64/`. The `bundle/` built above is an input to the product build, which produces the system partitions, kernel, ramdisk and verified boot data.
 
-Keep `system.img`, `vendor.img`, `ramdisk.img`, `kernel-ranchu`, `source.properties`, `build.prop` and any other required product files together from the same build. The manager checks API 37, x86_64, the AOSP `default` tag, `libberberis_arm64.so`, the ARM64 to x86_64 instruction set mapping and the ABI list. The property files must describe the actual product. After boot, the measurement script also checks the SHA-256 digest of the translator inside the emulator.
+Keep `system.img`, `vendor.img`, `ramdisk.img`, `kernel-ranchu`, `encryptionkey.img`, `source.properties`, `build.prop` and any other required product files together from the same build. The manager checks API 37, x86_64, the AOSP `default` tag, `libberberis_arm64.so`, the ARM64 to x86_64 instruction set mapping and the ABI list. The property files must describe the actual product. After boot, the measurement script also checks the SHA-256 digest of the translator inside the emulator.
 
 Set `MODAVD_TEST_ROOT` to the dedicated directory and run these commands from the repository root.
 

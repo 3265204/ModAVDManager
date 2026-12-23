@@ -22,7 +22,7 @@ func putImageFiles(t *testing.T, dir string) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for _, file := range []string{"system.img", "vendor.img", "ramdisk.img", "kernel-ranchu"} {
+	for _, file := range []string{"system.img", "vendor.img", "ramdisk.img", "kernel-ranchu", "encryptionkey.img"} {
 		if err := os.WriteFile(filepath.Join(dir, file), []byte("image"), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -48,6 +48,7 @@ func digitalisTestRoot(t *testing.T) (*Manager, string) {
 func TestDigitalisProductIdentity(t *testing.T) {
 	for _, tc := range []struct{ name, file, data string }{
 		{"no-system", "system.img", ""},
+		{"no-key", "encryptionkey.img", ""},
 		{"arm-host", "source.properties", strings.Replace(digitalisSource, "x86_64", "arm64-v8a", 1)},
 		{"wrong-api", "source.properties", strings.Replace(digitalisSource, "37.0", "36.0", 1)},
 		{"play", "source.properties", strings.Replace(digitalisSource, "default", "google_apis_playstore", 1)},
@@ -178,6 +179,33 @@ func TestDigitalisCreationAndImageIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	blocked(d, root.DigitalisImageName)
+}
+
+func TestDigitalisPreviewRejectsOldDisks(t *testing.T) {
+	manager, _ := digitalisTestRoot(t)
+	index := 1
+	if _, err := manager.Create(t.Context(), CreateRequest{Index: &index, filesOnly: true}); err != nil {
+		t.Fatal(err)
+	}
+	instance, err := manager.instance(index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := requireBootableEngine(instance); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{userdataBacking, userdataOverlay} {
+		path := filepath.Join(instance.Dir, name)
+		if err := os.WriteFile(path, []byte("legacy"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := requireBootableEngine(instance); errs.CodeOf(err) != errs.Unsupported {
+			t.Fatalf("expected Preview to reject %s, got %v", name, err)
+		}
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+	}
 }
 
 func TestDigitalisInvalidProductDoesNotCreateAVD(t *testing.T) {

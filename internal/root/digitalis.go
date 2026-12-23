@@ -22,7 +22,7 @@ func (r *Root) DigitalisInstalled() bool {
 	}
 	sdk := r.RuntimeSDK()
 	dir := filepath.Join(sdk, DigitalisImageDir)
-	image := SDKComponent{KeyFiles: append(systemImageFiles(), "source.properties", "build.prop")}
+	image := SDKComponent{KeyFiles: append(nextImageStatusFiles(), "source.properties", "build.prop")}
 	if !image.Complete(dir) || sharedSystemImage(sdk) {
 		return false
 	}

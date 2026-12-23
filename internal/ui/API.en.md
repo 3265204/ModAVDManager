@@ -1,10 +1,83 @@
-# HTTP API of the modavd manager (`internal/ui` ↔ `internal/ui/web`)
+# HTTP API of the modavd manager
 
 [简体中文](API.md) | **English**
 
 <!-- API.md and API.en.md match section by section: if you change one, change the other in the same PR. -->
 
-An internal contract. The front end (`web/`) and the back end (`*.go`) are written against this document; change both sides together. Field names and structures are the same as the `data` of the CLI's `--json` output (`internal/emu/types.go`).
+The API that the manager's Go back end offers. The official pages (`web/`) and third-party front ends are written against this document. When the API changes, change the back end (`*.go`), the official pages and this document together, and keep the promises below. Field names and structures are the same as the `data` of the CLI's `--json` output (`internal/emu/types.go`).
+
+## Version and compatibility
+
+The official pages and third-party front ends use the same API. `api_version` in `GET /api/info` is the version of this API, currently 1; it is separate from the command line's `protocol`. Older managers without `api_version` are not covered.
+
+- Within one `api_version`, only endpoints, response fields, events and job kinds are added. When a core or optional endpoint is renamed, removed or changes its meaning, `api_version` goes up by 1.
+- A client must ignore response fields and events it does not know, and show a job of an unknown `kind` as an ordinary job.
+- An unknown field in a request gets 400, so check that this manager supports a new field before sending it.
+- Decide by the error's `code` and `details`. `message`, `advice` and progress texts change with the language and the version.
+- The format of the events `instances`, `job`, `update`, `proxy` and `ping` is covered; of `log`, only the outer fields. The contents of log files are not.
+- After an update has been swapped in, the manager restarts with a new address and token.
+
+How a third-party front end starts the manager and gets its address and token is not settled yet, see ModAVD/ModAVD#808.
+
+### Core
+
+Stable; you can rely on them.
+
+| Feature | Endpoints |
+| --- | --- |
+| Connection information | `GET /api/info` |
+| Event stream | `GET /api/events` |
+| Jobs | `GET /api/jobs`, `GET /api/jobs/{id}`, `POST /api/jobs/{id}/cancel` |
+| Instance list and details | `GET /api/instances`, `GET /api/instances/{i}` |
+| Create, change, delete | `POST /api/instances`, `PATCH /api/instances/{i}`, `DELETE /api/instances/{i}` |
+| Resume a failed create, clone | `POST /api/instances/{i}/resume`, `POST /api/instances/{i}/clone` |
+| Start, stop | `POST /api/instances/{i}/start`, `POST /api/instances/{i}/stop` |
+| Install an app, list apps | `POST /api/instances/{i}/install`, `GET /api/instances/{i}/packages` |
+| Screenshots, taps and keys | `GET /api/instances/{i}/screenshot`, `POST /api/instances/{i}/input` |
+| Logs | `GET /api/instances/{i}/log` |
+| Data disk | `GET /api/instances/{i}/disk`, `POST /api/instances/{i}/disk-compact`, `POST /api/instances/{i}/disk-reclaim` |
+| Computer check, storage usage | `GET /api/check`, `GET /api/usage` |
+| Components | `GET /api/components`, `GET /api/components/license`, `GET /api/components/source`, `PUT /api/components/source`, `POST /api/components/fetch` |
+
+### Optional
+
+Also stable, but limited by the platform, the engine or the system image. Look at `root` in `/api/info` and at the instance's `engine_caps` first; where there is no field for it, an unsupported call gets 422 `unsupported`, or its job fails with `unsupported`.
+
+| Feature | Endpoints |
+| --- | --- |
+| Device presets | `GET /api/instances/{i}/device-options` |
+| Per-app proxy | `GET /api/instances/{i}/proxy`, `PUT /api/instances/{i}/proxy`, `GET /api/proxy/suggest`, `POST /api/proxy/probe` |
+| Game import | `GET /api/game-sources`, `POST /api/game-sources/browse`, `POST /api/game-sources/browse/end`, `POST /api/game-sources/estimate`, `POST /api/instances/{i}/import-game` |
+| Play Store | `POST /api/instances/{i}/playstore-install`, `POST /api/instances/{i}/playstore-uninstall`, `GET /api/instances/{i}/playstore-gsfid`, `POST /api/components/import-playstore` |
+| App root | `GET /api/instances/{i}/app-root`, `POST /api/instances/{i}/app-root` |
+| Execution bridge recovery | `POST /api/instances/{i}/bridge-restore` |
+| Key mapping (native profiles) | `GET /api/instances/{i}/keymap`, `PUT /api/instances/{i}/keymap`, `GET /api/instances/{i}/keymap/capabilities`, `POST /api/instances/{i}/keymap/import`, `POST /api/instances/{i}/keymap/replace`, `POST /api/instances/{i}/keymap/undo-replace`, `POST /api/instances/{i}/keymap/restore-v1`, `GET /api/instances/{i}/keymap/export`, `POST /api/keymap/draft-export`, `POST /api/keymap/native-preview` |
+| Problem reports and diagnostics | `GET /api/diag/recent-instances`, `POST /api/diag/collect`, `GET /api/diag/report-config`, `GET /api/instances/{i}/diagnostics/preview` |
+| Updates | `GET /api/update`, `POST /api/update/check`, `POST /api/update/settings`, `POST /api/update/apply` |
+| Windows and boss keys | `POST /api/windows/arrange`, `GET /api/boss-keys`, `POST /api/boss-keys/check` |
+| User settings | `GET /api/locale`, `PUT /api/locale`, `GET /api/theme`, `PUT /api/theme`, `GET /api/boot-count`, `PUT /api/boot-count` |
+| Open a folder | `POST /api/open` |
+
+### Experimental
+
+Usable, but not covered; they may change or go away.
+
+| Feature | Endpoints |
+| --- | --- |
+| KernelSU | `POST /api/instances/{i}/ksu-install`, `POST /api/instances/{i}/ksu-uninstall`, `GET /api/instances/{i}/ksu-modules`, `POST /api/instances/{i}/ksu-modules/install`, `POST /api/instances/{i}/ksu-modules/remove`, `POST /api/components/import-ksu`, `POST /api/components/fetch-ksu` |
+| Report GLES 3.2 | `POST /api/instances/{i}/gles32-on`, `POST /api/instances/{i}/gles32-off` |
+| Convert LDPlayer and MuMu key profiles | `POST /api/instances/{i}/keymap/vendor-preview`, `POST /api/instances/{i}/keymap/vendor-draft`, `POST /api/keymap/vendor-preview`, `GET /api/keymap/vendor-sources`, `POST /api/keymap/ldplayer-macro-preview` |
+
+### Internal
+
+For the official manager only; third-party front ends must not call them.
+
+| Feature | Endpoints |
+| --- | --- |
+| The official manager window | `POST /api/window` |
+| Hand-over of an update's result | `POST /api/update/handoff/take`, `POST /api/update/handoff/receive` |
+| Classic instance migration hint | `POST /api/classic-migration-hint` |
+| Clean up components of the preview builds | `GET /api/components/legacy`, `POST /api/components/prune-legacy` |
 
 ## Connection and security
 
@@ -12,7 +85,7 @@ An internal contract. The front end (`web/`) and the back end (`*.go`) are writt
 - The launcher opens `/?t=<token>`: the server replies with `Set-Cookie: modavd_ui_<port>=<token>; HttpOnly; SameSite=Strict; Path=/` and a 302 redirect to `/`. The token is generated randomly (32 bytes) on every start. The cookie name includes the port because cookies are scoped by host, not by port, and all manager windows share one Edge profile; with a common name, a manager opened later would overwrite the cookie of the one opened earlier.
 - Every `/api/*` request must carry this cookie; without it, or with a wrong one, the server answers 401.
 - A request whose `Host` is not `127.0.0.1:<port>` or `localhost:<port>` always gets 403 (protection against DNS rebinding).
-- Non-GET requests: `Origin` must be the server's own address (browsers send it), otherwise 403. The request body is JSON (`Content-Type: application/json`), except for uploading an APK and importing Google Play store files.
+- Non-GET requests: `Origin` must be the server's own address (browsers send it, other clients have to add it), otherwise 403. The request body is JSON (`Content-Type: application/json`), except for uploading an APK and importing Google Play store files.
 - Static files `/`, `/app.css`, `/js/*`, `/assets/*` do not need the cookie (the page has to load before it can send one), but the Host check still applies.
 
 ## Errors
@@ -36,15 +109,29 @@ HTTP 4xx / 5xx with the body `{"error":{"code":"…","message":"…","advice":"�
 
 ### Key mapping
 
-On Windows, `keymap_supported` indicates that the manager can read and write local profiles. GET `/api/instances/{i}/keymap` reads the instance document. PUT to the same endpoint with `?revision=N` and the edited document to save it. POST a native exchange file to `keymap/import?revision=N` to import copies of its profiles. GET `keymap/export?profile=ID` to export one profile, or omit `profile` to export all. A revision conflict returns 409. POST a valid draft to `/api/keymap/draft-export` to get a native exchange file, then reload and import copies. A draft export accepts any valid draft revision. Responses preserve profile names and binding data in every language. The emulator window reports which mapping is in effect.
+On Windows, `keymap_supported` indicates that the manager can read and write local profiles. The key mapping menu also requires a known engine with `engine_caps.keymap_manage` set to true. Older capability tables fall back to `keymap`. Classic instances may omit the table. Menu availability says nothing about which profile is running.
+
+POST to `/api/keymap/native-preview` to validate a native file with the import decoder. It returns the complete v1 or v2 exchange object without accessing an instance. Profiles have `format=modavd-keymap`. Standalone macros have `format=modavd-macro` and `schemaVersion=2`. Submit the same bytes after confirmation.
+
+GET `/api/instances/{i}/keymap` reads the instance document. PUT to the same endpoint with `?revision=N` and the edited document to save it. POST a native exchange file to `keymap/import?revision=N` to import copies of its profiles. GET `keymap/export?profile=ID` to export one profile, or omit `profile` to export all. A revision conflict returns 409. POST a valid draft to `/api/keymap/draft-export` to get a native exchange file, then reload and import copies. A draft export accepts any valid draft revision. Responses preserve profile names and binding data in every language. The emulator window reports which mapping is in effect.
+
+- GET `keymap/export?macro=ID` exports one macro. Use `?macro=` for all macros. Choose either `profile` or `macro`. A selected profile includes only the macros it references and exports as v1 when it has none. To copy between instances, supply the source `revision=N`. A changed source revision returns 409. Import assigns fresh IDs and remaps internal references.
+- POST one native profile to `keymap/replace?profile=ID&revision=N` to replace the target. Replacing the current selection disables mapping. Before the next write, POST an empty body to `keymap/undo-replace?revision=N` to restore the old profile and activation state and remove macros added by the replacement.
+- After confirming the first upgrade from v1 to v2, add `upgrade=2` to PUT, native import or replacement. A successful upgrade returns `v1BackupRevision`. POST an empty body to `keymap/restore-v1?revision=N` to back up the current document and restore the pre-upgrade one. Both operations advance the revision and leave the format unchanged on a backup failure.
+- If the window cannot confirm guest Esc support, restore may return `not_ready` with `details.reason=restore_requires_disable`. After separate confirmation, retry at the same revision with `&disabled=1`. Only the restore endpoint accepts this option. It preserves bindings and clears the active selection. Enabling the binding again still requires window verification.
+- Adding, editing or enabling macros requires a paired Next window with `source=live`, `runtime` present and both `keymap.v2` and `macro.once.v2` in both `execute` and `edit`. Macros with `mode=pressRelease` additionally require `macro.pressRelease.v2` in both arrays. Disabling and exporting remain available offline. See the [native macro format](../keymap/README.en.md#native-macros-in-version-2).
 
 POST the source file to `/api/keymap/vendor-preview?vendor=ldplayer&rotation=0&keyboardLayout=us-qwerty` to preview its format, per-row decisions, reference viewport, and any candidate. Rows use `key` and `secondKey` for recognized ordinary keys and `keys` for direction keys. A supported LDPlayer directional wheel converts to an `ldPlayerJoystick` action and requires a compatible emulator. The LDPlayer file supplies the dimensions when both width and height are omitted. POST the original file and the same options to the instance `keymap/import` endpoint with `revision=N` to create a copy. Include `allowPartial=1` to accept omitted controls.
 
 The global `/api/keymap/vendor-preview` endpoint uses the portable action set. The manager wizard sends the same request to `POST /api/instances/{i}/keymap/vendor-preview` to preview for a specific instance.
 
-`GET /api/instances/{i}/keymap/capabilities` returns `protocol` (1), `source` (`live`, `offline` or `unknown`), two arrays of capability IDs (`execute` and `edit`), and a shared `guestKeys` list (currently `["ESCAPE"]` or `[]`). `reason` is an optional string that appears only when the source cannot offer capabilities. It currently reports unverified Next window keymap capabilities: a new-engine `source` of `unknown` or `offline` may carry it. Classic instance output is unchanged and never includes the field. Guest-key import (Escape in Classic, Android Back in Next) requires protocol 1, `guestKey.v1` in both capability arrays and `ESCAPE` in `guestKeys`. Matches are case-sensitive. A pulse reference missing any requirement reports `runtime_capability_required`. A source binding that keeps Escape pressed after focus loss reports `incompatible_key_cancel`. Both preview reasons persist as `unsupported_action` in `vendorOrigin`.
+`GET /api/instances/{i}/keymap/capabilities` returns `protocol` (1), `source` (`live`, `offline` or `unknown`), two arrays of capability IDs (`execute` and `edit`), and a shared `guestKeys` list (currently `["ESCAPE"]` or `[]`). `reason` is an optional string that appears only when the source cannot offer capabilities. It currently reports unverified Next window keymap capabilities: a new-engine `source` of `unknown` or `offline` may carry it. Classic instance output is unchanged and never includes the field. Guest-key import (Escape in Classic, Android Back in Next) requires protocol 1, `guestKey.v1` in both capability arrays and `ESCAPE` in `guestKeys`. Matches are case-sensitive. A pulse reference missing any requirement reports `runtime_capability_required`. A source binding that keeps Escape pressed after focus loss reports `incompatible_key_cancel`. With guest-key support confirmed in Next, an LDPlayer Escape pulse would send Android Back. It reports `incompatible_key_output` and cannot be imported directly. All three preview reasons persist as `unsupported_action` in `vendorOrigin`.
 
-An instance preview with a candidate returns `candidateHash`. The wizard includes it alongside `revision` on the instance’s `keymap/import` request. The server recomputes the candidate and returns 409 if the digest differs. Preview again before retrying. Vendor imports that omit `candidateHash` use the portable action set.
+A paired Next window also reports an optional `runtime`. Its main window protocol and `guestEpoch`, launch identifier and engine process must all match. Only `state=active` carries `appliedRevision` and `activeProfileId`. Check both against the saved revision, enabled flag and selected profile. Other states are `loading`, `disabled`, `paused`, `guest_stopped`, `editing`, `text`, `incompatible`, `unsupported` and `unavailable`. A missing `runtime` makes no claim about applied profiles.
+
+POST UTF-8 macro text up to 64 KiB to `/api/keymap/ldplayer-macro-preview`. The response has `family=ldplayer-macro-text` and a single preview row with no import or rewrite candidate. For full LDPlayer profiles, `cyclic_reference` marks a reference forming or leading into a macro cycle. Direct self-references still report `self_reference`.
+
+An instance preview with a candidate returns `candidateHash`. The wizard includes it alongside `revision` on the instance’s `keymap/import` request. For Next the digest also covers the full source file, instance, options, capabilities and verified window process ID and creation time. Paired windows also bind the launch identifier and guest epoch. The server recomputes the candidate and returns 409 if the digest differs. Preview again before retrying. Vendor imports that omit `candidateHash` use the portable action set.
 
 A preview row can include a `features` array with `fixed_point`, `tap_sequence`, `key_reference`, `key_release`, `multi_touch`, or `mouse_input`. The `supported` and `reason` fields describe whether the row can be imported. Each entry in the optional `references` array contains the referenced `key`. When the key uniquely matches a source row, the entry also contains its one-based `row` number.
 
@@ -56,7 +143,9 @@ Steps can also include source coordinates `from` and `to` (each an `[x, y]` pair
 
 When an instance supports alternative actions, the LDPlayer preview returns a `draftHash` and an optional native `rewrite` action on each eligible row. These rows retain `supported=false` and their original reasons. The `candidate` excludes them. After reviewing each change, repeat the preview parameters and file at `POST /api/instances/{i}/keymap/vendor-draft` (for installed sources, repeat the source selection without a body). Include the `draftHash` and one `rewrite=N` per selected row, counting from 1. Select at least one row and avoid duplicates. Include `allowPartial=1` if any omissions remain.
 
-The server rereads the source and checks the original bytes, target instance, preview options, window capabilities and proposed actions. A digest mismatch returns 409 and requires a fresh preview. Success returns a native exchange file with compatible bindings and selected changes. This leaves the instance untouched and requires neither `revision` nor `candidateHash`. The instance's `keymap/import` rejects `draftHash` and `rewrite`.
+The server rereads the source and checks the original bytes, target instance, preview options, window capabilities and proposed actions. A digest mismatch returns 409 and requires a fresh preview. Success returns a native exchange file with compatible bindings and selected changes. This leaves the instance untouched and requires neither `revision` nor `candidateHash`. The instance's `keymap/import` rejects `draftHash`, `rewrite` and `macros`.
+
+When the preview reports `macroDraft=true` and all selected rows offer a `sequence` rewrite, add `macros=1` to `vendor-draft` to get a standalone v2 macro file without bindings. All unselected rows count as omissions, including compatible rows. Confirm `allowPartial` again for this scope.
 
 A validated `size W H` followed by a single `touch X Y` can return `sourcePoint: [x, y]`. The two integers give the predicted pixel location on the reference display using the normalized coordinates `X/W` and `Y/H`. Macros with no `size` or with additional operations omit this field. A `touch X Y T` with an explicit time argument also requires `size` to match the reference display dimensions. Macros with a projected point remain preview-only and are omitted on import. Changing the Android display size at runtime may produce different guest coordinates.
 
@@ -68,12 +157,14 @@ GET `/api/keymap/vendor-sources?vendor=ldplayer` lists installations. Add `sourc
 
 | Method | Path | Request | Response |
 | --- | --- | --- | --- |
-| GET | `/api/info` | | `{"version","protocol","root":RootInfo,"live_screenshots":bool,"bug_report_supported":bool}` |
+| GET | `/api/info` | | `{"version","protocol","api_version","root":RootInfo,"live_screenshots":bool,"bug_report_supported":bool,"game_sessions"?:bool}` |
 | GET | `/api/usage` | | Storage usage, identical to `data` from `modavd usage --json` |
 | GET | `/api/locale` | | `{"language","preference","system","languages":[{code,name}],"messages"}`: the language the manager shows now (`zh-CN` / `en`), the one chosen in the settings (`auto` follows the system), what `auto` picks, the languages on offer, and the translations of the page's own strings (keyed by the Chinese text; `{}` in Chinese). Text the back end sends to the page (errors, progress, logs, check items) is already translated into `language`; the CLI's `--json`, MCP, logs and problem reports are not translated and stay Chinese |
 | PUT | `/api/locale` | `{preference: "auto"\|"zh-CN"\|"en"}` | as above; saved for this Windows user in `%LOCALAPPDATA%\ModAVD\language.json` (the CLI follows it too); the manager switches at once and the page reloads |
 | GET | `/api/theme` | | `{"preference","saved"}`: the interface theme (`system` follows the system, `light`, `dark`); `saved` is `false` while none has been saved (it reads as `system`), and the page then moves its browser's old choice over once |
 | PUT | `/api/theme` | `{preference: "system"\|"light"\|"dark"}` | as above; saved for this Windows user in `%LOCALAPPDATA%\ModAVD\theme.json`. Instances started from then on (by the manager, the CLI, or AUTO-MAS through the CLI) start the emulator with `MODAVD_THEME=<it>`, and its title bar and the one the boot cover draws take their colours from it; instances already running switch at their next start |
+| GET | `/api/boot-count` | | `{"enabled"}`: whether the usage count after a boot is on, `true` before any choice (the fields it reports are in `internal/bootcount`) |
+| PUT | `/api/boot-count` | `{enabled: bool}` | as above; saved in this system user's settings folder (`%LOCALAPPDATA%\ModAVD\boot-count.json` on Windows) and followed by boots from the CLI too |
 | GET | `/api/instances` | | `ListResult` |
 | GET | `/api/instances/{i}` | | `InstanceInfo` |
 | POST | `/api/classic-migration-hint` | `{}` | Called by the manager page only when the host supports creating Android 17 instances and a Classic start is accepted; returns 404 on non-Windows hosts. Returns `{"show":true}` once for this system user, then `{"show":false}`. The preference survives restarts and is shared across roots and instances; it does not affect boot. |
@@ -82,7 +173,7 @@ GET `/api/keymap/vendor-sources?vendor=ldplayer` lists installations. Add `sourc
 | PATCH | `/api/instances/{i}` | `{title?, memory_mb?, cpu?, fps?, show_window_fps?, resolution?, dpi?, orientation?: string, data_partition_gb?, data_disk_auto?: bool, diagnostics?: bool, sound?: string, app_keepalive?: bool, boss_key?: string, language?: string, time_zone?: string}` | `UpdateResult`; the diagnostics setting and the boss key take effect immediately, ordinary configuration (including `sound` and `app_keepalive`) at the next boot. `sound` is `always` (always on), `window` (only with a window: a headless boot has no sound card) or `off` (no sound, the default); the `true` / `false` of older callers still work as `always` / `off`. In the result, `config.sound` and `applied.sound` are one of these three strings. `data_partition_gb` gives the data disk a fixed size (only larger), `data_disk_auto: true` makes it automatic; not both. When `boss_key` is given, the result has one more field `boss_key_taken` (bool): the new key was tried at once, and `true` means another program holds it (see "Boss keys and the tray" below). `fps` follows the same rules as on create. Only Classic rounds to presets and reports the change in `warnings`. `show_window_fps` in PATCH and `config` is a boolean, Next only and off by default. It takes effect on the next window launch and requires a compatible engine. Counts frames submitted to the Android primary display, not the refresh rate. Hidden until the first sample; shows 0FPS after a full second with no new frame submissions. |
 | GET | `/api/instances/{i}/diagnostics/preview` | | `{"index","files","bytes"}`: the number of files and bytes that would be cleaned up when diagnostics is turned off; it changes no configuration and deletes no files |
 | DELETE | `/api/instances/{i}?confirm=1` | without `confirm=1` the server returns 400 `usage` | `DeleteResult` |
-| POST | `/api/instances/{i}/start` | `{launch?: string}` | 202 `Job`: always boots with a window (the manager never boots headless; headless boot is command line only). If the instance is already running headless, the job fails with code `busy` (no switching while running). `launch` (`<package>` or `<package>/<activity>`, as in `modavd start --launch`) also opens that app once the instance is up and waits up to 30 seconds for it to be in front; a malformed name (an explicit empty string included) is 400 `invalid_argument` and no job is created, while an absent or `null` field opens no app; an app that cannot be opened does not fail the job: the `StartResult` has `app` (`{package, component, ok, state?, seconds, code?, message?, advice?}`, `state` is there only when `ok`: `launched` / `resumed` / `already-running`, as for `modavd start --launch`; `code` is `app_not_installed`, `app_launch_failed` or `timeout`) and the job's warnings say so. `ModAVD.exe --start` sends this request to a manager that is already running |
+| POST | `/api/instances/{i}/start` | `{launch?: string, game?: bool}` | 202 `Job`: boots with a window by default. Linux without a display starts headless. If the instance is already running headless, the job fails with code `busy` (no switching while running). `launch` (`<package>` or `<package>/<activity>`, as in `modavd start --launch`) also opens that app once the instance is up and waits up to 30 seconds for it to be in front; a malformed name (an explicit empty string included) is 400 `invalid_argument` and no job is created, while an absent or `null` field opens no app; an app that cannot be opened does not fail the job: the `StartResult` has `app` (`{package, component, ok, state?, seconds, code?, message?, advice?}`, `state` is there only when `ok`: `launched` / `resumed` / `already-running`, as for `modavd start --launch`; `code` is `app_not_installed`, `app_launch_failed` or `timeout`) and the job's warnings say so. `ModAVD.exe --start` sends this request to a manager that is already running. With `game: true`, supply `launch` and require `game_sessions` from `/api/info`. A missing target returns 400 and an unsupported host returns 422. On app success, `result.game.window` is `drawn`, `timeout`, or `unavailable`. An interruption during launch or the initial window check sets `result.game.interrupted` to true and `result.game.end` to `stopped`, `rebooted`, or `canceled`. If this happens while opening the app, `app.code` may be `launch_failed` or `canceled`. Requires Linux x86_64 with X11 or XWayland. A window failure prevents app launch. The job never waits for the game to exit. |
 | POST | `/api/instances/{i}/stop` | `{force?: bool, cancel_create?: bool}` | 202 `Job`; while the instance is being created this returns busy by default, and only an explicit `cancel_create: true` cancels; `force` only controls whether Android's normal shutdown is skipped. A canceled creation is marked `interrupted_create: true` in the result |
 | GET | `/api/game-sources` | optional query `target` (the instance to import into) | Local MuMu and LDPlayer instances with kind, index, name and running state. When `target` is a new-engine instance, this root's classic instances (`kind` `modavd`) are listed too; for a classic target, or without `target`, they are not. MuMu also returns the product name `edition` and the installation ID `installation`, which is the same as the installation `id` listed by keymap `vendor-sources` (`sourceInstall`). An installation that cannot be read adds a row with `index` -1 and an `error` message |
 | POST | `/api/game-sources/browse` | `player` (`mumu`, `ldplayer`, or this root's `modavd`), `source` index, optional `installation`, `package` and `path`; a `modavd` source needs `target` (the instance to import into) | Starts the selected player if needed; a `modavd` source is started only when `target` is a new-engine instance, otherwise the request is refused before anything starts. Omitting `installation` selects the first discovered installation. Returns third-party package names by default. Pass `names: true` to list MuMu and LDPlayer apps as objects with `package` and an optional `name`; the name uses the source device's current language and the launcher entry or application label. When no label is available, the dialog only shows the package name. Supplying `package` returns the immediate children (`name`, `directory`) of a public game directory. Each app a `modavd` source returns (`package`, `name`, `apk_bytes`, `resource_bytes` ...) also has `estimate_seconds`: about how many seconds importing that app alone takes, worked out from whether the two instances are running now and the speed this root's last import measured, with the sizes already counted (nothing is scanned again); the default 40 MiB/s when there is no earlier speed. |
@@ -109,7 +200,7 @@ GET `/api/keymap/vendor-sources?vendor=ldplayer` lists installations. Add `sourc
 | GET | `/api/instances/{i}/log?kind=emulator\|logcat&lines=300` | | `text/plain; charset=utf-8`, the tail of the newest log; 404 if there is none |
 | GET | `/api/instances/{i}/proxy` | | `ProxyView`, see below |
 | PUT | `/api/instances/{i}/proxy` | `{enabled?: bool, server?: string, apps?: [string]}` | `ProxyView`: the items given are replaced with the new values, the ones not given stay unchanged; giving no item at all returns 400 `usage`. `server` may omit the protocol (it is detected) or be `auto` (take this computer's proxy settings); when it is turned on for the first time without an address, `auto` is used as well. If the address cannot be probed, 502 `proxy_unavailable`. If the instance is running, it takes effect immediately and returns within a few seconds |
-| GET | `/api/instances/{i}/packages` | | `{"packages":[{"package","name","uid","system"}]}`: the third-party apps installed in the instance, plus "Google Play services" (`system: true`) if it is installed; `name` is the Chinese name of a recognized game, or "Google Play services", and `""` for the rest. Recognized games come first, then the rest sorted by package name. While running, it reads the guest and updates the latest snapshot. When stopped, it returns that snapshot, or 409 `busy` when none has been saved |
+| GET | `/api/instances/{i}/packages` | | `{"packages":[{"package","name","uid","system"}]}`: the third-party apps installed in the instance, plus "Google Play services" (`system: true`) if it is installed; `name` is the Chinese name of a recognized game, or "Google Play services", and `""` for the rest. Recognized games come first, then the rest sorted by package name. While running, it reads the guest and updates the latest snapshot. When stopped, it returns that snapshot, or 409 `busy` when none has been saved. A saved snapshot includes `cached: true`. The game picker excludes system apps. |
 | GET | `/api/proxy/suggest` | | `{"server","notes"}`: this computer's proxy settings (same as `modavd proxy --server auto`), converted into the address as seen from inside the instance, with the protocol probed when the settings do not say it is SOCKS5; `notes` says where it was taken from. If no proxy is set, 502 `proxy_unavailable` |
 | POST | `/api/proxy/probe` | `{server}` | `{"server","host_addr","kind","udp","udp_error","notes"}`: probes this address from this computer: whether it is a SOCKS5 or an HTTP proxy, and for SOCKS5 sends a DNS query through it to test UDP. `server` is converted into the address as seen from inside the instance (`127.0.0.1` and `localhost` become `10.0.2.2`) and the protocol is set to the one detected; `notes` says what was changed. If it cannot connect, 502 `proxy_unavailable` |
 | POST | `/api/open` | `{what: "root"\|"logs"\|"instance"\|"collect-info"\|"homepage", index?, job?}` | `{}`; opens in File Explorer. `homepage` opens the project page, an address fixed in the backend, in the default browser (Windows only; other platforms return `unsupported`). `collect-info` opens the folder holding the problem pack made by that finished collect-info job (`job` is the job id); it does not accept paths from the page |
@@ -221,7 +312,7 @@ Send `{"enabled":false,"server":""}` with `PUT` to clear the address and turn of
 
 ### Google Play store `PlayStoreStatus`, `PlayStoreImportResult`, `PlayStoreResult`
 
-On Apple Silicon macOS, component download / import uses API35 Google Play ARM64 r9, archive `arm64-v8a-35_r09.zip`; installing and removing inside an instance still returns `unsupported`. Classic on Windows uses API34 x86_64 r14. `PlayStoreStatus` adds `archive` (the name of the official archive that can be imported), `download_bytes` (the archive size) and `install_supported` (whether the current host already supports installing and removing in instances); the UI shows sizes, import hints and the capability boundary according to these fields. On macOS, `ready` also checks the ABI, API and image type in `source.properties`, which still does not replace the digest verification at import / download time.
+On Apple Silicon macOS, the Android 17 Google Play ARM64 image includes the store. In `PlayStoreStatus`, `archive` and `download_bytes` describe the image, `ready` checks its files and revision, and `install_supported` is false. Separate imports return `unsupported` before reading an upload. Classic on Windows still accepts the API 34 x86_64 r14 store files.
 
 On Classic, the store is optional. Import the five files yourself (the download is retired on Windows; files downloaded before keep working). The manager keeps them in `sdk\playstore\` for installation into individual Classic instances on request.
 
@@ -249,7 +340,7 @@ Some games require GLES 3.2 in their manifest, and the Play store judges ModAVD 
 
 The manager's create dialog no longer offers an engine choice: on Windows new instances are Android 17 (the new engine) only, and other hosts cannot run it and keep the classic form. No preview switch is needed; the existing checks and component downloads still apply. The CLI and HTTP create API default to Android 17 when the engine is omitted on supported hosts; other hosts retain the Classic default, and on Windows an explicit `classic` returns 400. The stored engine of an existing instance does not change. `RootInfo.engines` lists the engines the create form can pick (only `next` for now), and `RootInfo.preview_engines` is `true` when another engine can be offered (the preview mechanism remains for later engines). With no other engine both fields are absent, and the page and the classic instances' JSON are what they were; a host that cannot run the new engine answers 422 `unsupported` for an explicit `next` request.
 
-- `RootInfo.engines`: the engines the create form can pick (only `next` for now), each `{kind, known, boot, resume, bridge, play_store, kernelsu, guest_lib_patches, app_proxy, app_keepalive, diagnostics, gles32, disk:{info,compact,trim,download_disk,grow}, keymap, memory_choices, default_memory_mb, min_memory_mb, max_memory_mb, cpu_choices, default_cpu, min_cpu, max_cpu, default_fps, min_fps, max_fps, fps_choices}`. Next accepts any integer between the inclusive limits for CPU cores and memory (MB). New `fps` writes must use `fps_choices`. Existing targets from 1 to 1000 Hz are preserved on read and boot; omit `fps` on unrelated edits. `cpu_choices` and `memory_choices` are suggestions only. The target does not guarantee the delivered frame rate. If the bounds are absent, use the older presets.
+- `RootInfo.engines`: the engines the create form can pick (only `next` for now), each `{kind, known, boot, resume, bridge, play_store, kernelsu, guest_lib_patches, app_proxy, app_keepalive, diagnostics, gles32, disk:{info,compact,trim,download_disk,grow}, keymap, keymap_manage, memory_choices, default_memory_mb, min_memory_mb, max_memory_mb, cpu_choices, default_cpu, min_cpu, max_cpu, default_fps, min_fps, max_fps, fps_choices}`. Next accepts any integer between the inclusive limits for CPU cores and memory (MB). New `fps` writes must use `fps_choices`. Existing targets from 1 to 1000 Hz are preserved on read and boot; omit `fps` on unrelated edits. `cpu_choices` and `memory_choices` are suggestions only. The target does not guarantee the delivered frame rate. If the bounds are absent, use the older presets.
 - `InstanceInfo.engine`: `next` is the new engine; without the field it is the classic engine. An unknown string is returned as it is; a key that is there but wrong (not a string) is `unknown` (unknown engine: it cannot be started, created, have its settings changed or its disks touched; it can only be listed, inspected and deleted).
 - `InstanceInfo.engine_caps`: what this instance's engine can do, the fields of one `RootInfo.engines` item (without `kind`). The page uses it to leave out menu items the engine cannot do (bridge, store, KernelSU, disk tools, key mapping...) instead of showing them and failing: the card and list primary button, the screen click and the "More" menu all use the same judgment. `boot` is whether this back end version can start it, `resume` whether it can resume setup (retry setup); both are the back end's actual judgment (the new engine's start is still being wired). With `known` false neither is possible; only viewing, opening the folder and deleting remain.
 - `GET /api/components?engine=next`: the new engine's component set (its launcher, the API 37 system image, platform tools), each item like the classic `components` (`id`, `name`, `installed`...), with `engine: "next"`. The create form reads it before creating a new-engine instance: when `emulator` is missing, not our build or too old, it only says to reinstall or update the package, with no download; when only Google's components are missing it offers "Download the API 37 image". A host that cannot run the new engine answers 422 `unsupported`.
