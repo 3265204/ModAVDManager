@@ -179,7 +179,7 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 		}
 	}
 	linker := launchWithLinker(inst, settings)
-	if settings.NextLinkerAlias && !linker && spec.Setup == engine.SetupStock {
+	if settings.NextLinkerAlias && !linker && spec.Process == engine.LinuxNextProcess {
 		m.Log.Warnf("实例 %d 已跳过 linker64 符号别名，需要 API 37 x86_64 Play 镜像并明确设置 next_kernelsu = \"on\"", i)
 	}
 	if (modules && settings.NextKernelSU != "off") || launchWithProfile(inst, settings) || linker {

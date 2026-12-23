@@ -169,7 +169,7 @@ func nextArgsFor(process engine.ProcessModel, avdName string, console, memoryMB 
 			if profile, ok := avd.LookupDeviceProfile(o.NextDeviceProfile); ok {
 				args[len(args)-1] += " " + avd.DeviceProfileBootArg + profile.ID
 			}
-			if o.NextLinkerAlias {
+			if o.NextLinkerAlias && process == engine.LinuxNextProcess {
 				args[len(args)-1] += " " + contract.NextLinkerBootArg
 			}
 			if emubridge.IsDigest(o.NextServiceID) {

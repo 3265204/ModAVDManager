@@ -15,7 +15,7 @@ import (
 // Auto means stock on Linux, even when the optional files have been installed.
 // A preset or the linker option must also be selected for the ramdisk override.
 func stockKernelSUOptIn(in *avd.Instance, settings instsettings.Settings) bool {
-	return in.NextPlay() && in.Engine.Runtime().Setup == engine.SetupStock &&
+	return in.NextPlay() && in.Engine.Runtime().Process == engine.LinuxNextProcess &&
 		!settings.Unreadable() && !settings.Invalid(instsettings.KeyNextKernelSU) &&
 		settings.Source(instsettings.KeyNextKernelSU) == instsettings.File && settings.NextKernelSU == "on"
 }

@@ -1061,7 +1061,7 @@ func Template(k engine.Kind) []byte {
 func inTemplate(o option, k engine.Kind) bool {
 	switch o.key {
 	case KeyNextLinkerAlias:
-		return k == engine.Next && k.Runtime().Setup == engine.SetupStock
+		return k == engine.Next && k.Runtime().Process == engine.LinuxNextProcess
 	case KeyNextKernelSU, KeyNextBalloon, KeyNextAppRoot, KeyNextHostComposer:
 		return k == engine.Next
 	default:
