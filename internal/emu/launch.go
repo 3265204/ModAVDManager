@@ -54,6 +54,9 @@ func (m *Manager) prepareLaunch(ctx context.Context, inst *avd.Instance, setting
 		return nil, err
 	}
 	if err := m.prepareBridgeBackings(ctx, inst); err != nil {
+		if errs.CodeOf(err) == errs.PrecheckFailed && errs.BootResultOf(err) == "" {
+			return nil, errs.WithBootResult(err, errs.BootResultPrecheckDiskBacking)
+		}
 		return nil, err
 	}
 	if missing := precheck.MissingFor(m.Root, k); len(missing) > 0 {

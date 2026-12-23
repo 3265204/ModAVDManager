@@ -454,7 +454,16 @@ func precheckError(it CheckItem, missingErr func() error) error {
 	case "emulator":
 		return errs.New(errs.NotReady, it.Reason).WithAdvice(it.Advice)
 	default:
-		return errs.New(errs.PrecheckFailed, it.Reason).WithAdvice(it.Advice)
+		err := errs.New(errs.PrecheckFailed, it.Reason).WithAdvice(it.Advice)
+		switch it.ID {
+		case "path":
+			return errs.WithBootResult(err, errs.BootResultPrecheckPath)
+		case "acceleration":
+			return errs.WithBootResult(err, errs.BootResultPrecheckAcceleration)
+		case "disk":
+			return errs.WithBootResult(err, errs.BootResultPrecheckDisk)
+		}
+		return err
 	}
 }
 

@@ -250,7 +250,9 @@ func (m *Manager) startBooted(ctx context.Context, i int, opt StartOptions) (res
 	res.Warnings = col.Messages()
 	if res.nextRestart {
 		if opt.nextRestarted {
-			return res, errs.New(errs.LaunchFailed, "重启后 KernelSU 设置仍未完成，请检查启动日志")
+			return res, errs.WithBootResult(
+				errs.New(errs.LaunchFailed, "重启后 KernelSU 设置仍未完成，请检查启动日志"),
+				errs.BootResultKernelSUSetupFailed)
 		}
 		if m.bootStopped(i, res.qemu) {
 			return nil, errBootStopped
@@ -411,7 +413,9 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			only = opt.bridgeBoot.confirmQemu
 		}
 		if only != nil && (!running || p.PID != only.PID || p.Created != only.Created) {
-			return emuboot.Attempt{}, errs.Newf(errs.LaunchFailed, "实例 %d 的模拟器（pid %d）已不在运行", i, only.PID)
+			return emuboot.Attempt{}, errs.WithBootResult(
+				errs.Newf(errs.LaunchFailed, "实例 %d 的模拟器（pid %d）已不在运行", i, only.PID),
+				errs.BootResultEmulatorExitedBeforeBoot)
 		}
 		// no switch between window and headless while it runs (StartOptions.Window); when that cannot be told, it is
 		// adopted as it runs
@@ -652,8 +656,10 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	m.watchBootProcess(ctx, i, waitedQemu, cancelSetup, true)
 	exited := func() error {
 		m.removeSetupMarker(i)
-		return errs.Newf(errs.LaunchFailed, "ModAVD 实例 %d 在开机后设置期间退出了（模拟器 pid %d）：%s", i,
-			qemu.PID, orText(logTail(res.LogFile, 8), "日志见 "+m.Root.LogsDir()))
+		return errs.WithBootResult(
+			errs.Newf(errs.LaunchFailed, "ModAVD 实例 %d 在开机后设置期间退出了（模拟器 pid %d）：%s", i,
+				qemu.PID, orText(logTail(res.LogFile, 8), "日志见 "+m.Root.LogsDir())),
+			errs.BootResultEmulatorExitedDuringSetup)
 	}
 	setupStopped := func() error {
 		if context.Cause(ctx) == errBootStopped || newStop() {

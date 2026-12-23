@@ -64,7 +64,9 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 			if errs.CodeOf(err) == errs.NotReady {
 				return r, err
 			}
-			return r, errs.Wrap(errs.LaunchFailed, err, "新引擎 KernelSU 初始化失败："+err.Error())
+			return r, errs.WithBootResult(
+				errs.Wrap(errs.LaunchFailed, err, "新引擎 KernelSU 初始化失败："+err.Error()),
+				errs.BootResultKernelSUSetupFailed)
 		}
 		// Only a boot this start launched may be restarted for a KernelSU
 		// or app root change: a take-over runs an instance somebody may be
