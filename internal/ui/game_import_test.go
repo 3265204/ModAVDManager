@@ -16,6 +16,31 @@ import (
 	"modavd/internal/gamesource"
 )
 
+func (b fakeBackend) ADBSource(_ context.Context, port int) (gamesource.Player, error) {
+	return gamesource.Player{Source: gamesource.Source{Kind: "adb", Index: port, Install: strings.Repeat("a", 64)}, Port: port}, nil
+}
+
+func TestDirectADBInput(t *testing.T) {
+	h := newHarness(t, nil)
+	const endpoint = "/api/game-sources/adb"
+	expectError(t, h.do("POST", endpoint, `{"port":58526,"host":"elsewhere"}`), 400, errs.Usage)
+	var p gamesource.Player
+	expect(t, h.do("POST", endpoint, `{"port":58526}`), 200, &p)
+	if !p.DirectADB() || p.Port != 58526 {
+		t.Fatal(p)
+	}
+	expectError(t, h.do("POST", "/api/game-sources/browse", `{"player":"adb","source":58526}`), 400, errs.InvalidArgument)
+	body := fmt.Sprintf(`{"player":"adb","source":58526,"installation":%q,"games":[{"package":"a.game"}]}`, p.Install)
+	var j jobView
+	expect(t, h.do("POST", "/api/instances/3/import-game", body), 202, &j)
+	h.waitJob(j.ID, stateIs(stateDone))
+	h.f.mu.Lock()
+	defer h.f.mu.Unlock()
+	if len(h.f.imports) != 1 || h.f.imports[0] != p.Source {
+		t.Fatalf("changed source: %+v", h.f.imports)
+	}
+}
+
 // The source list and a local source's browse carry the import's target (the instance the dialog is for), so the back
 // end can leave out and refuse a source the import could not use; a bad target is refused before the back end.
 func TestGameSourcesCarryTheImportTarget(t *testing.T) {

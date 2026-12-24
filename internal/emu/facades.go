@@ -836,6 +836,10 @@ func (m *Manager) SourcePlayers(ctx context.Context, target int) ([]gamesource.P
 	return m.gameImporter().SourcePlayers(ctx, target)
 }
 
+func (m *Manager) ADBSource(ctx context.Context, port int) (gamesource.Player, error) {
+	return m.gameImporter().ADBSource(ctx, port)
+}
+
 func (m *Manager) SourcePackages(ctx context.Context, source gamesource.Source) ([]string, error) {
 	return m.gameImporter().SourcePackages(ctx, source)
 }

@@ -241,6 +241,69 @@ test('it has to be on; the sources are read then, and none is started by itself'
   assert.deepEqual([p.focused() === row('MuMu 12 · 小号 (1)'), ticked()], [true, []]);
 });
 
+test('local ADB uses the selected boot for apps, files, estimate and import even without automatic sources', async () => {
+  await importing();
+  server.answer['GET /api/game-sources?target=0'] = [];
+  await click(button('刷新'));
+  const input = one('.import-port input');
+  for (const value of ['0', '5037', '65536', '127.0.0.1:58526', '1e4']) {
+    await type(input, value);
+    await click(button('连接设备'));
+    assert.equal(asked('/api/game-sources/adb').length, 0);
+  }
+  const id = 'a'.repeat(64);
+  server.answer['POST /api/game-sources/adb'] = { kind: 'adb', index: 58526, installation: id, name: '127.0.0.1:58526', running: true };
+  await type(input, '58526');
+  await click(button('连接设备'));
+  assert.deepEqual(asked('/api/game-sources/adb'), [{ port: 58526 }]);
+  assert.equal(row('ADB · 127.0.0.1:58526').getAttribute('aria-checked'), 'true');
+  assert.ok(tips().includes(T.imp.adbData));
+  await click(button('刷新'));
+  server.refuse['POST /api/game-sources/browse'] = { status: 422, code: 'not_ready', message: '读取权限不足' };
+  await click(row('c.unnamed'));
+  assert.equal(isOff(button('导入')), true);
+  assert.equal(text('.fold .line-value'), '读取权限不足');
+  delete server.refuse['POST /api/game-sources/browse'];
+  await click(row('要导入的数据'));
+  await click(button('导入'));
+  for (const path of ['/api/game-sources/browse', '/api/game-sources/estimate', '/api/instances/0/import-game']) {
+    assert.ok(asked(path).length, path);
+    for (const b of asked(path)) assert.deepEqual([b.player, b.source, b.installation], ['adb', 58526, id]);
+  }
+});
+
+test('editing the port clears the old ADB source and game selection even after refreshing', async () => {
+  await importing();
+  const input = one('.import-port input');
+  server.answer['POST /api/game-sources/adb'] = { kind: 'adb', index: 58526, installation: 'a'.repeat(64), name: '127.0.0.1:58526' };
+  await type(input, '58526');
+  await click(button('连接设备'));
+  await click(row('c.unnamed'));
+  await type(input, '58527');
+  await click(button('刷新'));
+  assert.deepEqual(ticked(), []);
+  assert.ok(!all('.is-pick').map(name).includes('ADB · 127.0.0.1:58526'));
+  assert.equal(asked('/api/game-sources/browse/end').length, 1);
+  await click(row('MuMu 12 · 主号'));
+  assert.ok(!tips().includes(T.imp.adbData));
+});
+
+test('a completed ADB import reports skipped files', async () => {
+  await importing();
+  await job(0, 'import-game', { state: 'done', target: 'adb-58526 a.game', result: [{ package: 'a.game', skipped_files: 2 }] });
+  assert.deepEqual(notice(), ['warn', T.imp.ok, T.imp.skipped + '\n' + T.imp.okNote]);
+});
+
+test('local ADB reports a failed probe and never falls back to a vendor instance', async () => {
+  await importing();
+  server.refuse['POST /api/game-sources/adb'] = { status: 422, code: 'not_ready', message: '请允许调试' };
+  await type(one('.import-port input'), '58526');
+  await click(button('连接设备'));
+  assert.deepEqual(notice(), ['err', T.imp.connectFailed, '请允许调试']);
+  assert.deepEqual(asked('/api/game-sources/browse'), []);
+  assert.deepEqual(ticked(), []);
+});
+
 test('another source, or leaving: the one before is let go; no source, and one that cannot be read', async () => {
   await importing();
   await click(row('MuMu 12 · 主号'));
