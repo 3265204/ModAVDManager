@@ -4,6 +4,7 @@ package gamesource
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -29,6 +30,17 @@ type Source struct {
 
 func (s Source) Valid() bool {
 	return (s.Kind == "mumu" || s.Kind == "ldplayer" || s.Kind == "modavd") && s.Index >= 0
+}
+
+// An ADB source is issued by the Windows manager only. Its index is the local
+// device port and its installation ID binds the selection to one Android boot.
+// It is not a vendor installation or a CLI instance number.
+func (s Source) DirectADB() bool {
+	if s.Kind != "adb" || s.Index < 1 || s.Index > 65535 || s.Index == 5037 || len(s.Install) != 64 {
+		return false
+	}
+	_, err := hex.DecodeString(s.Install)
+	return err == nil
 }
 
 type Player struct {

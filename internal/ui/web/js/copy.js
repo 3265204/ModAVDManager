@@ -660,6 +660,15 @@ export const T = {
     chooseFolder: t('选择文件夹'),
     manual: t('手动查找模拟器'),
     folderNote: t('仅支持 MuMu 和雷电。请选择可信的安装文件夹，管理器将运行其中的控制程序。无法直接导入游戏文件夹或备份。'),
+    adb: t('通过 ADB 连接'),
+    port: t('设备调试端口'),
+    connect: t('连接'),
+    connecting: t('正在连接'),
+    portHelp: t('先启动源设备并开启 ADB 调试，再输入本机调试端口。仅支持安卓主用户的应用。'),
+    adbData: t('游戏数据按原样复制。格式不兼容时，游戏可能无法读取存档或需要重新下载资源。覆盖前请先备份存档。'),
+    portRange: t('请输入 1 到 65535 之间的设备端口，不能使用 5037'),
+    connectFailed: t('无法连接源设备'),
+    checkFailed: t('无法读取游戏数据，请检查源设备的读取权限'),
     from: t('导入来源'),
     refresh: t('刷新'),
     on: t('运行中'),
@@ -668,7 +677,7 @@ export const T = {
     own: t('ModAVD 实例'),
     ld: t('雷电模拟器'),
     reading: t('正在读取导入来源'),
-    noFrom: t('暂无导入来源。可以从此电脑上的 MuMu、雷电模拟器或其他 ModAVD 实例导入游戏。'),
+    noFrom: t('未自动找到导入来源。可以通过 ADB 连接已开机的源设备。'),
     badFrom: t('无法读取导入来源'),
     games: t('游戏'),
     noGame: t('此来源中暂无可导入的游戏'),
@@ -958,6 +967,7 @@ export const T = {
   // one instance watched large (zoom.js); 返回 and 打开窗口 are under act
   stage: {
     home: t('主页'),
+    waitingRotation: t('正在确认屏幕方向，请稍后再试'),
     recents: t('最近任务'),
     shot: t('截图'),
     picture: (name) => t('「{name}」的画面', { name }),
@@ -990,6 +1000,7 @@ export const T = {
     copy: t('复制游戏数据'),
     install: t('安装应用'),
     data: t('复制数据'),
+    rebuild: t('重建磁盘'),
     trim: t('回收空间'),
     pack: t('压缩存储文件'),
     last: t('最后处理'),
@@ -1000,7 +1011,16 @@ export const T = {
   },
 
   // the name of a task: the status line, and the list of what was done
+  archive: {
+    off: t('关机后可用'),
+    cancel: t('取消导入'),
+    exported: (who) => t('{who}已导出', { who }),
+    path: (path) => t('备份文件：{path}', { path }),
+    imported: (name) => t('已导入为{copy}', { copy: i18n.quote(name) }),
+    note: t('新实例保持关机，启动后可检查游戏和登录状态'),
+  },
   job: {
+    'export-instance': t('导出实例'), 'import-instance': t('导入实例'),
     of: (name, job) => name + i18n.colon() + job,
     'import-game': t('导入游戏'),
     install: t('安装 APK'),
@@ -1028,6 +1048,7 @@ export const T = {
 
   // what is being done to an instance, while it is being done
   doing: {
+    'export-instance': t('正在导出实例'), 'import-instance': t('正在导入实例'),
     'import-game': t('正在导入游戏'),
     install: t('正在安装 APK'),
     clone: t('正在复制实例'),

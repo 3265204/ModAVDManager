@@ -571,3 +571,22 @@ test('other tasks name the instance and what came of it', () => {
     assert.equal(end(kind, 1, { result: poor }).tone, 'warn', kind);
   }
 });
+
+test('an archive export or import stays cancelable in the status line and its receipt opens the same task', () => {
+  show(inst(1, '原实例'));
+  for (const [kind, index, title] of [['export-instance', 1, '导出实例'], ['import-instance', -1, '导入实例']]) {
+    const j = job(kind, index, { progress: { message: '复制磁盘', done: 2, total: 10 } });
+    const x = all().find(x => x.k === 'busy');
+    assert.ok(x.title.includes(title));
+    assert.deepEqual(press(x, '取消'), ['cancelJob', j.id]);
+    j.state = 'canceled';
+    assert.equal(receiptOf(j, does).title, '已取消');
+    j.error = {message: '尚有文件', advice: '请检查保留的目录'};
+    assert.equal(receiptOf(j, does).text, j.error.advice);
+    j.state = 'done';
+    j.result = index === -1 ? {instance: {index: 2, title: '恢复副本'}} : {path: 'C:/temp/test.modavd'};
+    const receipt = receiptOf(j, does);
+    assert.ok(index === -1 ? receipt.title.includes('恢复副本') : receipt.text.includes(j.result.path));
+    assert.deepEqual(press(receipt, '查看详情'), ['detail', j.id]);
+  }
+});

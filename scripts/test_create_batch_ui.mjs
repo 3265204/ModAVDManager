@@ -760,3 +760,41 @@ test('batch restart with an actual failed or canceled shutdown never guesses an 
     assert.equal(h.state.jobs.get(old.id).state, state, 'real terminal result is not replaced by unknown');
   }
 });
+
+test('latest archive export and import use their actual endpoints and pending/watch, and are not expired like a stop', async () => {
+  const reads=[], posts=[], replies=[];
+  const h=await harness({withApp:true,get:path=>{
+    if(path!=='/api/jobs')return Promise.resolve({});
+    const read=pending();reads.push(read);return read.promise;
+  }, post:(path,body)=>{
+    const reply=pending();
+    posts.push([path,here(body)]);
+    replies.push(reply);
+    return reply.promise;
+  }});
+  const finish=async jobs=>{assert.ok(reads.length);reads.shift().resolve({jobs});await turn();};
+  await finish([]);
+  const exp=h.actions.archiveInstance(3,'X:\\fixture\\a.zip','',e=>{throw e});
+  const imp=h.actions.archiveInstance(null,'X:\\fixture\\b.zip','fixture',e=>{throw e});
+  assert.deepEqual(posts,[['/api/instances/3/export',{path:'X:\\fixture\\a.zip'}],['/api/instances/import',{path:'X:\\fixture\\b.zip',title:'fixture'}]]);
+  assert.equal(h.state.pending[3],'export-instance');
+  assert.equal(h.state.pending[-1],'import-instance');
+  const exportJob={id:'j1',kind:'export-instance',state:'running',index:3,created_at:stamp};
+  const importJob={id:'j2',kind:'import-instance',state:'running',index:-1,created_at:stamp};
+  h.events.job(exportJob);h.events.job(importJob);
+  h.events.lost(false);h.events.open();
+  await finish([]);
+  assert.equal(h.state.jobs.get(exportJob.id),exportJob);
+  assert.equal(h.state.jobs.get(importJob.id),importJob);
+  replies[0].resolve({...exportJob});replies[1].resolve({...importJob});
+  assert.equal((await exp).id,'j1');
+  assert.equal((await imp).id,'j2');
+  assert.equal(h.state.pending[3],undefined);
+  assert.equal(h.state.pending[-1],undefined);
+  assert.equal(h.state.watch.has('j1'),true);
+  assert.equal(h.state.watch.has('j2'),true);
+  h.events.job({...exportJob,state:'done'});
+  h.events.job({...importJob,state:'done'});
+  assert.equal(h.state.watch.has('j1'),false);
+  assert.equal(h.state.watch.has('j2'),false);
+});

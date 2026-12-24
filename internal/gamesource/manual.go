@@ -5,10 +5,20 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 
 	"modavd/internal/errs"
 )
+
+var ldInstanceDir = regexp.MustCompile(`(?i)^leidian\d+$`)
+
+// ldHasInstances looks for the folder of any instance (leidian0) in vms.
+func ldHasInstances(vms string) bool {
+	entries, err := os.ReadDir(vms)
+	return err == nil && slices.ContainsFunc(entries, func(e os.DirEntry) bool { return e.IsDir() && ldInstanceDir.MatchString(e.Name()) })
+}
 
 // ManualInstall is a session-local choice, never a path supplied by the web page.
 type ManualInstall struct {
@@ -17,12 +27,23 @@ type ManualInstall struct {
 
 func (m *ManualInstall) ID() string { return m.install.id() }
 
+// Discovered tells whether the installation is found without the choice, too.
+// Then it needs no pinned control program, which an update of the emulator
+// replaces.
+func (m *ManualInstall) Discovered() bool {
+	return slices.ContainsFunc(installed(m.install.kind), func(i installation) bool {
+		_, ok := i.forID(m.ID())
+		return ok
+	})
+}
+
 func (m *ManualInstall) List(ctx context.Context) ([]Player, error) {
 	return listAll(ctx, []installation{m.install})
 }
 
 // FromFolder checks only the vendor layouts under the chosen installation.
-// A separate LDPlayer data directory can be selected if vms is missing.
+// A separate LDPlayer data directory can be selected if vms is missing or has
+// no instance: LDPlayer can keep them elsewhere.
 func FromFolder(dir string, pickData func() (string, error)) (*ManualInstall, error) {
 	missing := errs.New(errs.NotFound, "请选择包含 nx_main、shell 或 ldconsole.exe 的模拟器安装目录")
 	if !filepath.IsAbs(dir) || strings.HasPrefix(dir, `\\`) {
@@ -64,7 +85,7 @@ func FromFolder(dir string, pickData func() (string, error)) (*ManualInstall, er
 	}
 	if i.kind == "ldplayer" {
 		i.edition = ldFolderEdition(i.exe)
-		if st, err := os.Stat(i.data); pickData != nil && (err != nil || !st.IsDir()) {
+		if pickData != nil && !ldHasInstances(i.data) {
 			data, err := pickData()
 			if err != nil {
 				return nil, err

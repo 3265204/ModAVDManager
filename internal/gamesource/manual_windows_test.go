@@ -91,8 +91,15 @@ func TestManualLDPlayerData(t *testing.T) {
 	if err != nil || len(rows) != 1 || rows[0].Install != m.ID() || rows[0].Kind != "ldplayer" {
 		t.Fatalf("manual LDPlayer: %+v, %v", rows, err)
 	}
+	// An empty vms folder is what LDPlayer may leave behind when its data is elsewhere.
 	defaultData := filepath.Join(dir, "vms")
-	if err := os.Mkdir(defaultData, 0700); err != nil {
+	if err := os.MkdirAll(filepath.Join(defaultData, "config"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if again, err := FromFolder(dir, func() (string, error) { return data, nil }); err != nil || again.ID() != m.ID() {
+		t.Fatalf("empty vms: %+v, %v", again, err)
+	}
+	if err := os.Mkdir(filepath.Join(defaultData, "leidian0"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	local, err := FromFolder(dir, func() (string, error) { t.Fatal("unexpected picker"); return "", nil })
@@ -155,9 +162,14 @@ func TestManualShortPaths(t *testing.T) {
 		t.Fatal(err)
 	}
 	auto := installed("mumu")
-	if len(auto) != 1 || auto[0].id() != m.ID() {
+	if len(auto) != 1 || auto[0].id() != m.ID() || !m.Discovered() {
 		t.Fatalf("automatic and manual MuMu IDs differ: %+v, %s", auto, m.ID())
 	}
+	mumuRecords = func() []mumuRecord { return nil }
+	if m.Discovered() {
+		t.Fatal("only the choice knows this installation")
+	}
+	mumuRecords = func() []mumuRecord { return []mumuRecord{{short, "registered"}} }
 	old := keymapID("mumu\x00" + strings.ToLower(filepath.Join(short, "nx_main", "MuMuManager.exe")) + "\x00" + strings.ToLower(filepath.Join(short, "vms")))
 	if old == m.ID() {
 		t.Fatal("expected a distinct legacy ID for the 8.3 path")

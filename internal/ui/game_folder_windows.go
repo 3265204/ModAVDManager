@@ -2,13 +2,18 @@
 package ui
 
 import (
+	"os"
 	"runtime"
+	"slices"
 	"syscall"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
 
 	"modavd/internal/errs"
+	"modavd/internal/host"
+	"modavd/internal/win"
+	"modavd/internal/windowrec"
 )
 
 // Use the same Windows folder picker for Wails and the browser fallback.
@@ -55,7 +60,7 @@ func pickGameFolder(title string) (string, error) {
 	if int32(hr) < 0 {
 		return "", failed
 	}
-	hr, _, _ = syscall.SyscallN(d.vt.show, p, 0)
+	hr, _, _ = syscall.SyscallN(d.vt.show, p, managerWindowInFront())
 	if uint32(hr) == 0x800704c7 { // HRESULT_FROM_WIN32(ERROR_CANCELLED)
 		return "", nil
 	}
@@ -80,4 +85,30 @@ func pickGameFolder(title string) (string, error) {
 	}
 	defer windows.CoTaskMemFree(unsafe.Pointer(path))
 	return windows.UTF16PtrToString(path), nil
+}
+
+// managerWindowInFront is the manager's window while the user works in it, else 0. It belongs to a child process,
+// and Windows gives the foreground to that one only: a dialog of ours without it as its owner can open behind it.
+func managerWindowInFront() uintptr {
+	hwnd := windows.GetForegroundWindow()
+	var pid uint32
+	if _, err := windows.GetWindowThreadProcessId(hwnd, &pid); err != nil || pid == 0 {
+		return 0
+	}
+	self, err := os.Executable()
+	if err != nil {
+		return 0
+	}
+	p, ok := host.FindProcess(pid)
+	if !ok {
+		return 0
+	}
+	if image, err := p.ImagePath(); err != nil || !windowrec.SamePath(image, self) {
+		return 0
+	}
+	own, err := win.ProcessWindows(pid, wailsWindowClass)
+	if err != nil || !slices.ContainsFunc(own, func(w win.EdgeWindow) bool { return w.HWND() == uintptr(hwnd) }) {
+		return 0
+	}
+	return uintptr(hwnd)
 }
