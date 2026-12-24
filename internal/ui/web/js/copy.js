@@ -844,6 +844,16 @@ export const T = {
   },
 
   model: {
+    fields: {
+      soc_manufacturer: t('SoC 厂商'),
+      soc_model: t('CPU 型号（SoC）'),
+      gl_vendor: t('GPU 厂商'),
+      gl_renderer: t('GPU 名称（OpenGL ES）'),
+    },
+    original: t('沿用镜像值'),
+    fill: t('填入所选机型的名称'),
+    clear: t('清空名称'),
+    namesNote: t('只更改应用读取的名称。留空恢复镜像值，冷启动后生效。不会改变频率、温控或 Vulkan 设备。'),
     sys: t('系统默认'),
     find: t('搜索机型'),
     miss: t('未找到匹配的机型'),

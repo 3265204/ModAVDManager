@@ -94,7 +94,7 @@ export function moreRows(inst, read = {}) {
       value: used >= 0 ? T.card.disk(shortBytes(used)) : '', dirty: edited.includes('data_limit'), page: 'disk' },
     can(inst, 'change') && (inst.boss_key || read.boss) && { key: 'boss', icon: 'eyeOff', label: T.page.boss, value: inst.boss_key || T.val.noKey, page: 'boss' },
     hasModels(inst) && { key: 'model', icon: 'phone', label: T.page.model, value: read.model,
-      dirty: edited.includes('device_profile'), page: 'model' },
+      dirty: edited.some((key) => key === 'device_profile' || Object.hasOwn(T.model.fields, key)), page: 'model' },
     instanceArchiveOffered() && inst.engine === 'next' && { key: 'export-instance', icon: 'file', label: T.job['export-instance'],
       disabled: inst.status !== 'offline' || inst.initialized === false || taken || !!inst.busy,
       title: inst.status !== 'offline' ? T.archive.off : (taken || inst.busy) ? T.menu.taken : '',

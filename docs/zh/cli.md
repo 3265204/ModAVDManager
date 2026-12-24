@@ -94,12 +94,14 @@ modavd create --resume 2
 **语法**：
 
 ```text
+modavd device-options <i>
 modavd set <i> [--title T] [--memory M] [--cpu N] [--fps F] [--resolution 1080|720]
                [--dpi auto|N] [--orientation landscape|portrait] [--data-gb auto|N]
                [--language host|preserve|语言] [--timezone host|preserve|IANA]
                [--diagnostics on|off] [--sound always|window|off]
                [--app-keepalive on|off] [--boss-key 组合|none]
-               [--next-translator auto|google|digitalis]
+               [--next-translator auto|google|digitalis] [--device-profile ID]
+               [--soc-manufacturer NAME] [--soc-model NAME] [--gl-vendor NAME] [--gl-renderer NAME]
 ```
 
 | 参数 | 说明 |
@@ -110,6 +112,10 @@ modavd set <i> [--title T] [--memory M] [--cpu N] [--fps F] [--resolution 1080|7
 | `--diagnostics` | 仅 Windows：`on` 或 `off`（立即生效，关闭会立即清理日志）。详见[诊断模式](manager.md#诊断模式)。 |
 | `--boss-key` | 仅 Windows：全局快捷键（如 `Ctrl+Alt+Shift+1`）或 `none`（立即生效）。详见[老板键](manager.md#老板键和托盘)。 |
 | `--next-translator` | Windows 和 Linux 新引擎的 ARM64 转译层，下次冷启动生效。默认值和要求见[高级设置](advanced.md#modavdtoml)。 |
+| `--device-profile` | 新引擎机型 ID；`default` 恢复系统机型。 |
+| `--soc-manufacturer`、`--soc-model`、`--gl-vendor`、`--gl-renderer` | Windows 和 [Linux](linux.md#机型和-arm64-转译) 新引擎的 SoC 厂商、型号和 OpenGL ES 厂商、渲染器名称。需要 Google Play 镜像和 KernelSU。省略保留，空串清除，冷启动生效。 |
+
+`modavd --json device-options 2` 查看实例 2 的机型、可用状态和建议名称。例：`modavd set 2 --device-profile oneplus-15 --soc-manufacturer QTI --soc-model SM8850 --gl-vendor Qualcomm --gl-renderer "Adreno (TM) 840"`。`modavd set 2 --gl-renderer=` 只清除渲染器名称。
 
 ### `clone` 与 `delete`
 

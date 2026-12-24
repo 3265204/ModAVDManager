@@ -57,6 +57,11 @@ func TestStockProfileOptIn(t *testing.T) {
 			if launch != tc.launch {
 				t.Fatalf("launch with profile = %t, want %t", launch, tc.launch)
 			}
+			in.Config.Set("modavd.gl_renderer", "Custom GPU")
+			if launchWithProfile(in, settings) != tc.optIn {
+				t.Fatal("device names must require opt-in but not a model")
+			}
+			in.Config.Set("modavd.gl_renderer", "")
 			options := hostlaunch.ArgsOptions{GPUMode: "host", NextDeviceProfile: in.DeviceProfile()}
 			if launch {
 				options.NextRamdisk = "fixture.img"

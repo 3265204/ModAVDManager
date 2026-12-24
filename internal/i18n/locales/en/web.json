@@ -1,4 +1,12 @@
 {
+  "SoC 厂商": "SoC manufacturer",
+  "CPU 型号（SoC）": "CPU model (SoC)",
+  "GPU 厂商": "GPU vendor",
+  "GPU 名称（OpenGL ES）": "GPU name (OpenGL ES)",
+  "沿用镜像值": "Image default",
+  "填入所选机型的名称": "Use model names",
+  "清空名称": "Clear names",
+  "只更改应用读取的名称。留空恢复镜像值，冷启动后生效。不会改变频率、温控或 Vulkan 设备。": "Only the names reported to apps change. Leave blank for image defaults and cold boot to apply. Clocks, thermal controls and Vulkan devices stay unchanged.",
   "隐私说明": "Privacy",
   "录入按键": "Capture key",
   "取消录入": "Cancel capture",
