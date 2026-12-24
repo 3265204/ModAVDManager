@@ -4,16 +4,13 @@ package ui
 import (
 	"os"
 	"runtime"
-	"slices"
+	"strings"
 	"syscall"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
 
 	"modavd/internal/errs"
-	"modavd/internal/host"
-	"modavd/internal/win"
-	"modavd/internal/windowrec"
 )
 
 // Use the same Windows folder picker for Wails and the browser fallback.
@@ -91,23 +88,26 @@ func pickGameFolder(title string) (string, error) {
 // and Windows gives the foreground to that one only: a dialog of ours without it as its owner can open behind it.
 func managerWindowInFront() uintptr {
 	hwnd := windows.GetForegroundWindow()
+	class := make([]uint16, 64)
+	if n, err := windows.GetClassName(hwnd, &class[0], int32(len(class))); err != nil || windows.UTF16ToString(class[:n]) != wailsWindowClass {
+		return 0
+	}
 	var pid uint32
-	if _, err := windows.GetWindowThreadProcessId(hwnd, &pid); err != nil || pid == 0 {
+	if _, err := windows.GetWindowThreadProcessId(hwnd, &pid); err != nil {
 		return 0
 	}
 	self, err := os.Executable()
 	if err != nil {
 		return 0
 	}
-	p, ok := host.FindProcess(pid)
-	if !ok {
+	p, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
+	if err != nil {
 		return 0
 	}
-	if image, err := p.ImagePath(); err != nil || !windowrec.SamePath(image, self) {
-		return 0
-	}
-	own, err := win.ProcessWindows(pid, wailsWindowClass)
-	if err != nil || !slices.ContainsFunc(own, func(w win.EdgeWindow) bool { return w.HWND() == uintptr(hwnd) }) {
+	defer windows.CloseHandle(p)
+	image := make([]uint16, 32768)
+	n := uint32(len(image))
+	if err := windows.QueryFullProcessImageName(p, 0, &image[0], &n); err != nil || !strings.EqualFold(windows.UTF16ToString(image[:n]), self) {
 		return 0
 	}
 	return uintptr(hwnd)
