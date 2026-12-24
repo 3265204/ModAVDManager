@@ -31,7 +31,16 @@ const makerOf = (p) => p.kind === 'adb' ? 'ADB' : p.edition || (p.kind === 'mumu
 // MuMu 12 · 主号; of a ModAVD instance its name. The number only where two would read the same
 function namesOf(list) {
   const plain = list.map((p) => (p.kind === 'modavd' ? label(instance(p.index) || { index: p.index, title: p.name }) : [makerOf(p), p.index >= 0 && p.name].filter(Boolean).join(' · ')));
-  return plain.map((name, k) => (plain.indexOf(name) !== plain.lastIndexOf(name) ? `${name} (${list[k].index})` : name));
+  const numbered = plain.map((name, k) => (plain.indexOf(name) !== plain.lastIndexOf(name) ? `${name} (${list[k].index})` : name));
+  // Instance numbers are local to each installation. A refresh can change their order.
+  return numbered.map((name, k) => {
+    const id = list[k].installation;
+    if (!id || numbered.indexOf(name) === numbered.lastIndexOf(name)) return name;
+    const others = list.filter((p, j) => numbered[j] === name && p.installation !== id);
+    let short = id.slice(0, 8);
+    while (short.length < id.length && others.some((p) => p.installation?.startsWith(short))) short = id.slice(0, short.length + 1);
+    return `${name} · #${short}`;
+  });
 }
 const under = (path, set) => [...set].some((x) => path.startsWith(x + '/'));
 const dataOf = (g) => [...g.paths].sort().filter((x) => !under(x, g.paths)); // a folder covers what is in it
@@ -92,7 +101,9 @@ export const importing = {
     const tabs = roving(radios);
     const noFrom = tip('is-lead');
     const wrongFrom = notice();
-    const sources = section(T.imp.from, wait.el, radios, noFrom.el, wrongFrom.el);
+    const folder = btn('btn btn-secondary btn-mini', T.imp.chooseFolder, () => void chooseFolder());
+    const manual = line(T.imp.manual, folder, { note: T.imp.folderNote });
+    const sources = section(T.imp.from, wait.el, radios, noFrom.el, wrongFrom.el, manual.el);
     sources.firstChild.append(refresh);
 
     const port = h('input', { class: 'input', inputmode: 'numeric', autocomplete: 'off', 'aria-label': T.imp.port,
@@ -134,6 +145,26 @@ export const importing = {
     const ticked = () => (games || []).filter((g) => g.on);
     const chosen = () => list?.find((p) => keyOf(p) === from);
     const origin = () => { const { kind, index, installation } = chosen(); return { player: kind, source: index, installation }; };
+
+    async function chooseFolder() {
+      if (reading) return;
+      reading = true;
+      now();
+      try {
+        const added = await request('POST', '/api/game-sources/pick', {}, { signal });
+        if (signal.aborted || !added.length) return;
+        // A scan can change the list of instances. Never start one automatically.
+        leaveSource();
+        list = [...added, ...(list || []).filter((p) => p.installation !== added[0].installation)];
+        names = namesOf(list);
+        badFrom = null;
+      } catch (e) {
+        if (!signal.aborted) badFrom = e;
+      } finally {
+        reading = false;
+        if (!signal.aborted) now();
+      }
+    }
 
     function clearDirect() {
       if (!direct) return;
@@ -424,6 +455,7 @@ export const importing = {
         setText(connect, connecting ? T.imp.connecting : T.imp.connect);
         portNotice.set(portError && { tone: 'err', title: T.imp.connectFailed, text: portError });
         attr(refresh, 'aria-disabled', reading ? 'true' : null);
+        attr(folder, 'aria-disabled', reading ? 'true' : null);
         showIn(wait.el, reading);
         if (reading) wait.set({ ...progressOf(''), text: T.imp.reading });
         const shown = reading ? (direct ? [direct] : []) : list || [];

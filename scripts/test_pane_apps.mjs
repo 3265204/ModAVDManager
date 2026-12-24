@@ -241,6 +241,50 @@ test('it has to be on; the sources are read then, and none is started by itself'
   assert.deepEqual([p.focused() === row('MuMu 12 · 小号 (1)'), ticked()], [true, []]);
 });
 
+test('choosing an installation explains its scope, merges sources and keeps a selection on cancel', async () => {
+  await importing();
+  const path = '/api/game-sources/pick';
+  const picked = { ...MUMU, name: 'Manual', installation: 'picked' };
+  assert.match(button(T.imp.chooseFolder).parentNode.textContent, /仅支持 MuMu 和雷电/);
+  for (const answer of [[picked, { ...picked, index: 1, name: 'Old' }], [picked]]) {
+    server.answer['POST ' + path] = answer;
+    await click(button(T.imp.chooseFolder));
+  }
+  assert.deepEqual(asked(path), [{}, {}]);
+  assert.deepEqual(lines('.is-pick').slice(0, 2), ['MuMu 12 · Manual', 'MuMu 12 · 主号']);
+  assert.equal(lines('.is-pick').length, SOURCES.length + 1);
+  assert.deepEqual(asked('/api/game-sources/browse'), []);
+  await click(row('MuMu 12 · Manual'));
+  assert.equal(asked('/api/game-sources/browse')[0].installation, 'picked');
+  server.answer['POST ' + path] = [];
+  await click(button(T.imp.chooseFolder));
+  assert.equal(row('MuMu 12 · Manual').getAttribute('aria-checked'), 'true');
+  assert.deepEqual(asked('/api/game-sources/browse/end'), []);
+});
+
+test('identical instances in two picked installations keep distinct names when refresh reverses their order', async () => {
+  await importing();
+  const first = { ...MUMU, edition: 'MuMu', installation: 'abcd1234a' + '0'.repeat(55) };
+  const second = { ...first, installation: 'abcd1234b' + '0'.repeat(55) };
+  const pick = async (source) => {
+    server.answer['POST /api/game-sources/pick'] = [source];
+    await click(button(T.imp.chooseFolder));
+  };
+  await pick(first);
+  assert.equal(lines('[role="radio"]')[0], 'MuMu · 主号');
+  await pick(second);
+  const a = 'MuMu · 主号 (0) · #abcd1234a';
+  const b = 'MuMu · 主号 (0) · #abcd1234b';
+  assert.deepEqual(lines('[role="radio"]').slice(0, 2), [b, a]);
+  await click(row(a));
+  server.answer['GET /api/game-sources?target=0'] = [...SOURCES, first, second];
+  await click(button('刷新'));
+  assert.deepEqual(lines('[role="radio"]').slice(-2), [a, b]);
+  assert.equal(row(a).getAttribute('aria-checked'), 'true');
+  await click(row(b));
+  assert.deepEqual(asked('/api/game-sources/browse').map((x) => x.installation), [first.installation, second.installation]);
+});
+
 test('local ADB uses the selected boot for apps, files, estimate and import even without automatic sources', async () => {
   await importing();
   server.answer['GET /api/game-sources?target=0'] = [];
