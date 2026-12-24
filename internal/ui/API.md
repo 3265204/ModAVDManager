@@ -80,7 +80,7 @@
 | 更新后的结果交接 | `POST /api/update/handoff/take`、`POST /api/update/handoff/receive` |
 | 经典实例迁移提示 | `POST /api/classic-migration-hint` |
 | 清理预览版旧组件 | `GET /api/components/legacy`、`POST /api/components/prune-legacy` |
-| 手机访问（见「手机访问」） | `GET /api/phone`、`PUT /api/phone`、`POST /api/phone/network`、`POST /api/phone/pairing`、`POST /api/phone/request/{id}/refuse`、`PATCH /api/phone/devices/{id}`、`DELETE /api/phone/devices/{id}`、`POST /api/phone/devices/{id}/disconnect`、`POST /api/phone/devices/{id}/restore` |
+| 手机访问（见「手机访问」） | `GET /api/phone`、`PUT /api/phone`、`POST /api/phone/network`、`POST /api/phone/pairing`、`POST /api/phone/request/{id}/refuse`、`PATCH /api/phone/devices/{id}`、`DELETE /api/phone/devices/{id}`、`POST /api/phone/devices/{id}/disconnect`、`POST /api/phone/devices/{id}/restore`、`POST /api/phone/remote`、`PATCH /api/phone/remote`、`DELETE /api/phone/remote`、`POST /api/phone/confirm/{id}` |
 
 ## 连接与安全
 
@@ -218,7 +218,7 @@ GET `/api/keymap/vendor-sources?vendor=ldplayer` 列出安装，带 `sourceInsta
 | GET | `/api/app-icons/{hash}` | | `image/png`，144×144。`hash` 取自上面的 `icon`（64 位小写十六进制），其余一律 404。内容由地址决定，`Cache-Control: private, max-age=31536000, immutable`。自适应图标是铺满的方图，圆角由页面裁 |
 | GET | `/api/proxy/suggest` | | `{"server","notes","auth_dropped"}`：这台电脑的代理设置（同 `modavd proxy --server auto`），换成实例里看到的地址，设置没说是 SOCKS5 时探测协议；`notes` 说取自哪里。`auth_dropped` 为 `true` 表示设置里有账号密码，`server` 不带它们（按应用走代理不支持要认证的代理）。没设代理回 502 `proxy_unavailable` |
 | POST | `/api/proxy/probe` | `{server}` | `{"server","host_addr","kind","udp","udp_error","notes"}`：在这台电脑上探测这个地址：是 SOCKS5 还是 HTTP 代理，SOCKS5 再经它发一个 DNS 查询试 UDP。`server` 换成实例里看到的地址（`127.0.0.1`、`localhost` 记成 `10.0.2.2`），协议换成探测到的，`notes` 说改了什么。连不上回 502 `proxy_unavailable`；SOCKS5 代理要账号密码时带 `details.reason` = `proxy_auth`（上一行和 PUT 探测时同样） |
-| POST | `/api/open` | `{what: "root"\|"logs"\|"instance"\|"pictures"\|"downloads"\|"collect-info"\|"homepage"\|"uncertified"\|"windows-features"\|"firewall", index?, job?}` | `{}`，用系统文件管理器打开目录。Linux x64 需要桌面环境和 `xdg-open`，缺少时返回 `unsupported`。`pictures` 是当前用户的「图片」文件夹，截图存在那里。`downloads` 是「下载」文件夹，页面导出的按键方案和宏由窗口存在那里，找不到时 404 `not_found`。`homepage` 用默认浏览器打开固定的项目主页，`uncertified` 同样打开固定的 Google 设备登记页面（Windows 和支持上述操作的 Linux）。`windows-features` 打开 Windows 自带的「启用或关闭 Windows 功能」，`firewall` 打开 Windows 防火墙允许的应用列表，参数固定在后端（只在 Windows 上，其他平台返回 `unsupported`）。`collect-info` 按已完成的收集问题信息任务 `job` 打开问题包所在目录。请求不能指定路径或网址 |
+| POST | `/api/open` | `{what: "root"\|"logs"\|"instance"\|"pictures"\|"downloads"\|"collect-info"\|"homepage"\|"uncertified"\|"windows-features"\|"firewall"\|"module-source", index?, job?}` | `{}`，用系统文件管理器打开目录。Linux x64 需要桌面环境和 `xdg-open`，缺少时返回 `unsupported`。`pictures` 是当前用户的「图片」文件夹，截图存在那里。`downloads` 是「下载」文件夹，页面导出的按键方案和宏由窗口存在那里，找不到时 404 `not_found`。`homepage` 用默认浏览器打开固定的项目主页，`uncertified` 同样打开固定的 Google 设备登记页面（Windows 和支持上述操作的 Linux）。`windows-features` 打开 Windows 自带的「启用或关闭 Windows 功能」，`firewall` 打开 Windows 防火墙允许的应用列表，`module-source` 用默认浏览器打开固定的远程访问模块源码仓库，参数固定在后端（只在 Windows 上，其他平台返回 `unsupported`）。`collect-info` 按已完成的收集问题信息任务 `job` 打开问题包所在目录。请求不能指定路径或网址 |
 | GET | `/api/components` | 可选查询参数 `engine` | `{"root","components":[…],"play_store":PlayStoreStatus}`：组件状态；`components` 最后一项是可选的 Google Play 商店的概要（`id` 为 `play-store`，`optional: true`，五个文件都在就是 `installed`），`play_store` 是它的细节，见下。`engine=next` 时 `components` 换为新引擎的组件表，`play_store` 是新引擎系统镜像自带商店的状态（多一个 `engine: "next"`，见下「引擎」）；不带参数时和以前完全一样 |
 | GET | `/api/components/legacy` | | `{"root","blocked","instances":[…],"items":[…],"bytes"}`：0.51 预览版留下的旧组件（Android 17 调试版系统镜像和 `playstore-next`）。`blocked` 为 true 时 `instances` 是还在用调试版镜像的实例编号，`items` 为空、不列。`items` 每项 `{"id","name","path","bytes"}`：`id` 为 `system-image` 或 `play-store`，`path` 相对根目录，`bytes` 是目录里普通文件的实际大小（不跟随链接），`bytes` 是合计 |
 | POST | `/api/components/prune-legacy` | `{"ids":[…]}` | `{"root","removed":[…],"removed_bytes"}`：只直接删除确认过且当前仍可清理的交集，不进回收站。`ids` 必须非空、不重复且限于 `system-image`、`play-store`，否则回 400 `invalid_argument`。新出现且未确认的项保留。还有实例使用时回 422 `not_ready`；引用状态不明、目录被重定向或身份变化时拒绝清理。逐项清理中途失败时，`error.details.removed_components` 是已删完的 ID（逗号分隔，可能为空），`failed_component` 是失败的 ID。无论成败都要重新获取清单。 |
@@ -346,6 +346,10 @@ data: {}                    每 15 秒
 | DELETE | `/api/phone/devices/{id}` | | 移除，立即断开 |
 | POST | `/api/phone/devices/{id}/disconnect` | | 断开它正在看的画面，配对保留；手机上要点「切换到本机」才会再连。没在看时什么也不做 |
 | POST | `/api/phone/devices/{id}/restore` | | 10 秒内撤销移除 |
+| POST | `/api/phone/remote` | multipart，一个 `file` | 导入远程访问模块（见下），替换原来的；导入后是关闭的 |
+| PATCH | `/api/phone/remote` | `{enabled?: bool, public?: bool}`，至少给一样 | 启用模块；允许模块接受公网来的连接。没导入 404 |
+| DELETE | `/api/phone/remote` | | 停止并删除模块，经模块配对的手机全部移除 |
+| POST | `/api/phone/confirm/{id}` | `{allow: bool}` | 允许或拒绝 `confirm` 里的手机 |
 
 ```
 {"enabled","port","listening","error","suggest_port",
@@ -361,6 +365,23 @@ data: {}                    每 15 秒
 - `pairing` 只在页面开着时有。输错 5 次后它会消失，要 `renew` 才有新的。多组码累计输错 20 次后也一样，直到电脑上的页面关闭（`open: false`）后重新打开、换一组码，或者有手机配对成功。只是停发一阵再接着发，会换新的码，但不清零。二维码的内容是 `<url>/#p=<secret>`。
 - 设置和已配对的手机按 Windows 用户和根目录存在 `%LOCALAPPDATA%\ModAVD\phone-<根目录哈希>.json`，只有钥匙的哈希。文件读不出或内容不对时，按没开启、没有配对过处理。
 - 开着手机访问时，管理器不会因为没有窗口或空闲而退出。
+
+**远程访问模块**（`internal/remotemodule`、`internal/phone/remote.go`）
+
+管理器自己只有局域网一种访问方式。模块是用户用另一个仓库的源码自行构建的程序，不随 ModAVD 发布，也没有下载入口。没导入时，`PhoneView` 里没有下面这些字段，也不启动任何东西。
+
+```
+"remote":{"version","enabled","state":"off|starting|ready|failed|changed","reason","public","can_public","public_idle"},
+"confirm":{"id","number","name","via","expires_at"},        有手机在等确认时才有
+"addresses":[…,{"name","url","via":"mesh|public"}],  "devices":[{…,"via":"mesh|public"}]
+```
+
+- 导入时只看文件，不运行：要是 x64 的 exe，里面有 `MODAVD-REMOTE-MODULE interface=1 version=<版本>;`。接口版本不同就拒绝。文件放在 `%LOCALAPPDATA%\ModAVD\phone-<根目录哈希>-module\`，并记下 SHA-256；每次启动前核对，不一致就停用（`changed`），要重新导入。运行期间文件不能被替换。
+- 开启了手机访问并启用了模块时才运行：`modavd-remote.exe serve --interface 1 [--public]`。它在只属于管理器的作业对象里，关闭手机访问、停用、移除或管理器退出时结束。意外退出后重新启动，间隔从 2 秒翻倍到 5 分钟。
+- 标准输入输出是一条不加密的 HTTP/2 连接，管理器是服务端，模块把手机的请求原样转过来（`:authority` 是手机访问的地址）并加上 `Modavd-Way`（`mesh` 是用户自己的私有网络，`public` 是公网）和 `Modavd-Peer`（来访者的地址和端口）。手机自己带的同名请求头由模块去掉。管理器不为模块监听端口。标准错误每行一个 JSON：`{"state":"starting|ready|failed","reason","ways":[{"kind","url"}],"public"}`，`public` 表示模块自己的设置允许公网。
+- `reason`：`setup`（模块还没设置好）、`expired`（要重新设置）、`offline`、`in_use`（另有一份在运行）、`no_public`（公网方式开不了），其他是空的。
+- `public` 网址必须是 HTTPS，管理器里没有允许公网时不接受。连续 7 天没有手机从公网连接就自动不再允许（`public_idle`）。
+- 经模块来的请求走同一套接口、钥匙和检查，只有「来源同网段」这一条换成「来自这条管道」。另外更严：只能扫描二维码，不能用 6 位码，也不能请求连接（都是 403 `scan`）；`POST /r/pair` 带 `secret` 时返回 202 `{"confirm":{"number","ticket","wait_s"}}`，电脑上要核对数字并允许，手机用 `{"ticket"}` 反复来问，允许后才得到钥匙；只能查看，不能改成可操作（ModAVD/ModAVD#835 解决之前）；配对满 30 天失效，不续期；钥匙只在配对时的那种方式下有效；同时只能有一台在看画面，不占局域网手机的名额。
 
 **手机口**（`http://<电脑的地址>:20080`，明文 HTTP，默认关闭）
 
