@@ -196,6 +196,12 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 				}
 			}
 			trace.Run("logcat", func() { r.LogcatFile = m.ensureLogcat(ctx, i) })
+			// The clock source, step 13 of the classic setup and late for the same reason. Windows only, as
+			// tsc=nowatchdog is: under KVM the launcher passes tsc=reliable, a Mac guest has no tsc. A cancelled start
+			// must not replace the record of a good boot.
+			if inst.Engine.Runtime().Process == engine.WindowsNextProcess && ctx.Err() == nil {
+				trace.Run("clock-source", func() { m.recordNextClocksource(ctx, inst, rooted, logPath) })
+			}
 		}
 		if rooted && inst.NextPlay() && !r.nextRestart {
 			// The receipt comes last: an optional worker must not skip the
@@ -262,20 +268,17 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 
 	// Install only on a cold boot we launched with explicit settings. Never
 	// restart an adopted VM because its settings changed while it was running.
-	if mode == setupLaunched && (launchWithProfile(inst, settings) || launchWithDigitalis(inst, settings)) {
+	if mode == setupLaunched && (launchWithProfile(inst, settings) || launchWithDigitalis(inst, settings) || launchWithLinker(inst, settings)) {
 		if !running || m.bootStopped(i, p) {
 			return r, errBootStopped
 		}
-		restart, err := m.prepareStockModules(ctx, inst, settings)
+		reason, err := m.prepareStockModules(ctx, inst, settings)
 		if err != nil {
 			return r, err
 		}
-		if restart {
+		if reason != "" {
 			r.nextRestart = true
-			r.bootTraceReason = profileRestartReason
-			if launchWithDigitalis(inst, settings) {
-				r.bootTraceReason = digitalisRestartReason
-			}
+			r.bootTraceReason = reason
 			return r, nil
 		}
 	}
@@ -423,7 +426,7 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 			if trackGPU {
 				gpuMode = inst.Config.Value("hw.gpu.mode")
 			}
-			m.firstBootInit(ctx, i, gpuMode)
+			m.firstBootInit(ctx, inst, gpuMode)
 			r.FirstBoot = true
 			prog.readyStep(readyStepTune)
 			return
