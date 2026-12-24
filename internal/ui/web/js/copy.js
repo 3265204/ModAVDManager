@@ -340,6 +340,8 @@ export const T = {
     askSave: t('请先保存游戏进度'),
     askTime: t('约需几分钟'),
     yes: t('重启'),
+    restartUnknown: (name) => t('无法确认「{name}」的关机结果', { name }),
+    restartByHand: t('未自动开机。请查看实例状态，已关机时手动开机。'),
   },
 
   // 应用 root 权限
@@ -953,6 +955,7 @@ export const T = {
   // one instance watched large (zoom.js); 返回 and 打开窗口 are under act
   stage: {
     home: t('主页'),
+    waitingRotation: t('正在确认屏幕方向，请稍后再试'),
     recents: t('最近任务'),
     shot: t('截图'),
     picture: (name) => t('「{name}」的画面', { name }),
@@ -995,7 +998,15 @@ export const T = {
   },
 
   // the name of a task: the status line, and the list of what was done
+  archive: {
+    off: t('关机后可用'),
+    exported: (who) => t('{who}已导出', { who }),
+    path: (path) => t('备份文件：{path}', { path }),
+    imported: (name) => t('已导入为{copy}', { copy: i18n.quote(name) }),
+    note: t('新实例保持关机，启动后可检查游戏和登录状态'),
+  },
   job: {
+    'export-instance': t('导出实例'), 'import-instance': t('导入实例'),
     of: (name, job) => name + i18n.colon() + job,
     'import-game': t('导入游戏'),
     install: t('安装 APK'),
@@ -1023,6 +1034,7 @@ export const T = {
 
   // what is being done to an instance, while it is being done
   doing: {
+    'export-instance': t('正在导出实例'), 'import-instance': t('正在导入实例'),
     'import-game': t('正在导入游戏'),
     install: t('正在安装 APK'),
     clone: t('正在复制实例'),
