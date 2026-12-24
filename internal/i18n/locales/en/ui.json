@@ -1,4 +1,8 @@
 {
+  "%s还没做完（任务 %s），等它做完再试": "%s is still running (job %s). Try again when it finishes.",
+  "导入实例": "Import instance",
+  "导出实例": "Export instance",
+  "请选择本机 .modavd 文件的完整路径": "Enter the full path to a local .modavd file.",
   "缺少 enabled": "enabled is missing",
   "保存使用统计设置失败: %v": "Could not save the usage count setting: %v",
   "使用统计: %t": null,

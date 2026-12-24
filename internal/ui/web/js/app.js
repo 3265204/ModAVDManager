@@ -2,7 +2,7 @@
 
 import { T } from './copy.js'; // first: it loads the locale (and installs ?mock= before that) before the others run
 import { setText, attr, fillCopy, hydrateIcons } from './dom.js';
-import { S, update, subscribe } from './store.js';
+import { S, update, subscribe, lastJob, instanceArchiveOffered } from './store.js';
 import { api, connectEvents } from './api.js';
 import { initUI, toast, radioRow } from './ui.js';
 import { initGrid, renderGrid, act, moreOf } from './cards.js';
@@ -115,6 +115,7 @@ $('updPill').onclick = () => openManagerSettings('update');
 const showBlank = initBlank({ box: $('emptyBox'), none: $('emptyState'), failed: $('failState'), retry: A.loadInstances });
 const openCreateInstance = () => leavePicking(openDraft);
 $('createBtn').onclick = $('emptyCreate').onclick = openCreateInstance;
+$('importInstanceBtn').onclick = async () => (await import('./instance-archive.js')).openInstanceArchive();
 $('arrangeBtn').onclick = async () => {
   const button = $('arrangeBtn');
   button.disabled = true;
@@ -199,6 +200,8 @@ function render() {
     attr($('createBtn'), 'aria-disabled', full || null);
     $('createBtn').title = full ? T.top.full : '';
   }
+  $('importInstanceBtn').hidden = !list || !instanceArchiveOffered();
+  $('importInstanceBtn').disabled = !!S.pending[-1] || !!lastJob(-1, true);
   $('createBtn').hidden = none || !!failed;
   const cards = !!list && !none;
   $('layoutBtn').hidden = $('pickBtn').hidden = !cards;

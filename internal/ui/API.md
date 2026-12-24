@@ -64,6 +64,7 @@
 
 | 功能 | 接口 |
 | --- | --- |
+| Windows Next 实例归档 | `POST /api/instances/{i}/export`, `POST /api/instances/import` |
 | KernelSU | `POST /api/instances/{i}/ksu-install`、`POST /api/instances/{i}/ksu-uninstall`、`GET /api/instances/{i}/ksu-modules`、`POST /api/instances/{i}/ksu-modules/install`、`POST /api/instances/{i}/ksu-modules/remove`、`POST /api/components/import-ksu`、`POST /api/components/fetch-ksu` |
 | 批量新建的批次 | `GET /api/create-batches/{id}`、`POST /api/create-batches/{id}/cancel` |
 | 报告 GLES 3.2 | `POST /api/instances/{i}/gles32-on`、`POST /api/instances/{i}/gles32-off` |
@@ -190,6 +191,8 @@ GET `/api/keymap/vendor-sources?vendor=ldplayer` 列出安装，带 `sourceInsta
 | GET | `/api/instances/{i}/disk` | | `DiskDetailsResult`：数据盘的大小与稀疏属性（覆盖层和后备盘的逻辑大小、宿主占用、稀疏）。只读 qcow2 文件头和宿主文件属性，不拿实例启动锁，也不运行 `qemu-img check`，所以看详情不会挡住开机；打开实例页的详情时才读，列表轮询不调用。要已分配、可回收这类完整检查结果，用 `modavd disk <i> info` |
 | POST | `/api/instances/{i}/disk-compact` | `{}` | 202 `Job`（`kind` 是 `disk-compact`）：整理已关机实例的数据盘文件；预估收益不足时跳过重写；实例没关机时任务失败，code 是 `busy`；结果是 `DiskCompactResult` |
 | POST | `/api/instances/{i}/disk-reclaim` | `{yes?: bool}` | 202 `Job`（`kind` 是 `disk-reclaim`）：一次做完手动整理。实例关着就后台无头开机、回收并等客体回收做完、正常关机、整理，保持关机；实例开着时要 `yes: true` 才关机，做完按原来的方式（带窗口或无头）开回来，不带就任务失败，code 是 `busy`。整理失败或不被支持时也会先开回来，任务仍以失败结束。引擎不支持回收时任务以 `unsupported` 失败，不开机。等回收最多 5 分钟，到点照常整理，结果里标没确认完成。开机没有 root 时（新引擎 Play 实例关了 KernelSU）不回收：关着的直接整理，开着的不回收、关机整理后再开回来，结果的 `reclaim_skipped` 和 `reclaim_message` 写明原因。结果是 `DiskReclaimResult` |
+| POST | `/api/instances/{i}/export` | `{path: string}` | 202 `Job`（`export-instance`，任务挂在源实例上）：导出已关机的实例，路径是本机新的 `.modavd` 文件，不覆盖已有文件。 |
+| POST | `/api/instances/import` | `{path: string, title?: string}` | 202 `Job`（`import-instance`，`index: -1`）：从本机备份导入为一台新实例，不接管或覆盖已有实例。 |
 | POST | `/api/instances/{i}/clone` | `{title?: string}` | 202 `Job`（`kind` 是 `clone`，任务挂在源实例上）：把已关机的实例整份复制成一台新实例（同 `modavd clone <i>`）；源实例没关机时任务失败，code 是 `busy`；可用空间不够是 `precheck_failed`；取消任务会删掉复制到一半的实例；结果是 `CloneResult`（`source`、`instance`、`copied_bytes`） |
 | POST | `/api/instances/{i}/resume` | `{}` | 202 `Job`（`kind` 是 `create`）：重做新建失败的那台的初始化 |
 | GET | `/api/instances/{i}/app-root` | | 按需返回 `AppRootStatus`；不启动实例，不修改设置。无法确认管理应用是否安装时 `manager_installed` 为 `null`。 |
@@ -272,7 +275,9 @@ GET `/api/keymap/vendor-sources?vendor=ldplayer` 列出安装，带 `sourceInsta
  "result":null,"error":null,"warnings":[]}
 ```
 
-- `kind`：`start` / `stop` / `install` / `create` / `components` / `collect-info` / `disk-compact` / `disk-reclaim` / `clone` / `app-root` / `playstore-install` / `playstore-uninstall` / `playstore-import` / `bridge-restore` / `gles32-on` / `gles32-off` / `update`（0.3.0 起没有重启，也没有显示 / 隐藏窗口）。
+实例导入、导出只在 `RootInfo.instance_archive_supported` 为真时显示（Windows 打包版新引擎）。请求只传本机完整路径，不上传文件。两个任务都可以取消；成功的 `result` 都是 `{path, instance}`，`path` 是备份路径，`instance` 是源实例或导入后的新实例。备份可能包含登录状态，勿公开分享。
+
+- `kind`：`start` / `stop` / `install` / `create` / `components` / `collect-info` / `disk-compact` / `disk-reclaim` / `clone` / `export-instance` / `import-instance` / `app-root` / `playstore-install` / `playstore-uninstall` / `playstore-import` / `bridge-restore` / `gles32-on` / `gles32-off` / `update`（0.3.0 起没有重启，也没有显示 / 隐藏窗口）。
 - `state`：`running` / `done` / `failed` / `canceled`。
 - `target`：任务处理的是哪一个，用来分清「同一件事重试」和「另一件事」；只有这几种任务有：`install` 是上传的文件名，`import-game` 是来源、各应用的包名和勾选的文件夹（如 `mumu-0 com.example.game+files`；请求带了 `installation` 时来源写成 `mumu-0@<installation>`），`ksu-module-install` 是各模块的文件名；几个之间用空格隔开，按名称排序，`ksu-module-remove` 是模块 ID。其他任务没有这个字段。
 - 新建期间，任务的 `progress.create_eta` 和实例的 `create_eta` 提供预计结束时间 `end_ms`（Unix 毫秒）和预计总时长 `total_ms`（毫秒）。`progress.remaining` 是事件发生时的预计剩余秒数，超时后省略。页面倒计时到期后只显示「新建中」，进度保持在 95% 直到完成。

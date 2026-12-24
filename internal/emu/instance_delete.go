@@ -12,6 +12,7 @@ import (
 	"modavd/internal/appicons"
 	"modavd/internal/avd"
 	"modavd/internal/diagnostics"
+	"modavd/internal/emu/instancearchive"
 	"modavd/internal/emu/provision"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
@@ -109,6 +110,10 @@ func (m *Manager) Delete(ctx context.Context, i int) (*DeleteResult, error) {
 			strings.Join(leftovers, "、"))
 	}
 	if err := m.prepareDiagnosticDelete(ctx, i); err != nil {
+		unlock()
+		return nil, err
+	}
+	if err := instancearchive.ClearInterrupted(avd.Dir(m.Root, i)); err != nil {
 		unlock()
 		return nil, err
 	}

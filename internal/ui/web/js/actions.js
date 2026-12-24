@@ -186,13 +186,13 @@ export function forgetLifecycleJob(job) {
 }
 
 // onErr: what to do when the server refuses at once (default: a toast with its message and advice)
-async function run(i, kind, body, onErr = toastError, opt = undefined, waitForEnd = false) {
+async function run(i, kind, body, onErr = toastError, opt = undefined, endpoint = `/api/instances/${i}/${kind}`, waitForEnd = false) {
   const lifecycle = kind === 'start' || kind === 'stop' ? {index: i, kind, expired: new Set()} : null;
   if (lifecycle) lifecyclePosts.add(lifecycle);
   S.pending[i] = body?.grace ? 'grace' : kind;
   update();
   try {
-    const job = await api.post(`/api/instances/${i}/${kind}`, body, opt);
+    const job = await api.post(endpoint, body, opt);
     const seen = S.jobs.get(job.id);
     if (seen && seen.state !== 'running') {
       notify(seen); // the stream was faster than the response
@@ -262,7 +262,7 @@ export async function openApp(i, pkg) {
 
 export const restoreBridge = (i) => run(i, 'bridge-restore', {});
 export const stop = (i, force = false) => run(i, 'stop', { force });
-export const stopForRestart = (i) => run(i, 'stop', { force: false }, undefined, undefined, true);
+export const stopForRestart = (i) => run(i, 'stop', { force: false }, undefined, undefined, undefined, true);
 // 关机 of an instance that runs: the server waits three seconds first, in which the job can be canceled
 export const stopSoon = (i) => run(i, 'stop', { grace: true });
 
@@ -331,6 +331,13 @@ export const exportLogs = safe(async (i = exporting) => {
   S.watch.add(job.id);
   return onJob(job);
 });
+
+// The manager opens the chosen local file; no archive data is sent over HTTP.
+export function archiveInstance(i, path, title, onErr) {
+  return i == null
+    ? run(-1, 'import-instance', { path, title }, onErr, undefined, '/api/instances/import')
+    : run(i, 'export-instance', { path }, onErr, undefined, `/api/instances/${i}/export`);
+}
 
 export const cancelJob = safe(async (id) => {
   const kind = S.jobs.get(id)?.kind;
