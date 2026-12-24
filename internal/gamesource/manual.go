@@ -74,6 +74,7 @@ func FromFolder(dir string, pickData func() (string, error)) (*ManualInstall, er
 					return nil, errs.New(errs.InvalidArgument, "请选择雷电的实例数据目录")
 				}
 				i.data = filepath.Clean(data)
+				i = i.withLongID()
 			}
 		}
 	}

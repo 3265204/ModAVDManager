@@ -11,6 +11,30 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+// Expand 8.3 names without resolving junctions or changing the path used for I/O.
+// The default vms directory may not exist yet, so try its parent as well.
+func longInstallPath(path string) string {
+	if !strings.Contains(path, "~") {
+		return path
+	}
+	buf := make([]uint16, 32768)
+	for _, dir := range []string{path, filepath.Dir(path)} {
+		p, err := windows.UTF16PtrFromString(dir)
+		if err != nil {
+			return path
+		}
+		n, err := windows.GetLongPathName(p, &buf[0], uint32(len(buf)))
+		if err == nil && n > 0 && int(n) < len(buf) {
+			long := windows.UTF16ToString(buf[:n])
+			if dir != path {
+				return filepath.Join(long, filepath.Base(path))
+			}
+			return long
+		}
+	}
+	return path
+}
+
 func regString(hive syscall.Handle, key, value string, view uint32) string {
 	sub, _ := syscall.UTF16PtrFromString(key)
 	name, _ := syscall.UTF16PtrFromString(value)

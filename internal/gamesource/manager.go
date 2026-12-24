@@ -46,13 +46,43 @@ type Player struct {
 // run replaces the control program in tests. edition is the product name shown next to its instances.
 type installation struct {
 	kind, exe, data, edition string
+	expandedID               string      // only when Windows expanded an 8.3 path at discovery
 	pinned                   os.FileInfo // identity at the time of a manual selection
 	run                      func(ctx context.Context, args ...string) ([]byte, error)
 }
 
 // id identifies the installation in game import and keymap discovery alike.
 func (i installation) id() string {
+	if i.expandedID != "" {
+		return i.expandedID
+	}
+	return i.pathID()
+}
+
+func (i installation) pathID() string {
 	return keymapID(i.kind + "\x00" + strings.ToLower(filepath.Clean(i.exe)) + "\x00" + strings.ToLower(filepath.Clean(i.data)))
+}
+
+// Expand aliases once for identity only. Keep the original paths for vendor commands.
+func (i installation) withLongID() installation {
+	long := i
+	long.exe, long.data = longInstallPath(i.exe), longInstallPath(i.data)
+	if long.exe != i.exe || long.data != i.data {
+		i.expandedID = long.pathID()
+	}
+	return i
+}
+
+// Existing selections and keymap file IDs may still use the original short paths.
+func (i installation) forID(id string) (installation, bool) {
+	if id == i.id() {
+		return i, true
+	}
+	if i.expandedID != "" && id == i.pathID() {
+		i.expandedID = ""
+		return i, true
+	}
+	return installation{}, false
 }
 
 type mumuRecord struct{ dir, edition string }
@@ -76,7 +106,8 @@ func mumuInstallations(records []mumuRecord) []installation {
 		}
 		for _, sub := range []string{"nx_main", "shell"} {
 			if exe := filepath.Join(record.dir, sub, "MuMuManager.exe"); isFile(exe) {
-				found = append(found, installation{kind: "mumu", exe: exe, data: filepath.Join(record.dir, "vms"), edition: record.edition})
+				i := installation{kind: "mumu", exe: exe, data: filepath.Join(record.dir, "vms"), edition: record.edition}
+				found = append(found, i.withLongID())
 				seen[key] = true
 				break
 			}
@@ -105,7 +136,10 @@ func locate(s Source) (installation, error) {
 		return i, nil
 	}
 	for _, i := range installed(s.Kind) {
-		if s.Install == "" || i.id() == s.Install {
+		if s.Install == "" {
+			return i, nil
+		}
+		if i, ok := i.forID(s.Install); ok {
 			return i, nil
 		}
 	}

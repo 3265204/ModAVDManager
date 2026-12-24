@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"modavd/internal/errs"
@@ -32,8 +33,15 @@ func TestManualInstall(t *testing.T) {
 			t.Fatal(err)
 		}
 		same, err := FromFolder(filepath.Dir(exe), unexpected)
-		if err != nil || same.ID() != m.ID() || m.ID() != mumuInstallations([]mumuRecord{{dir, "registered"}})[0].id() {
-			t.Fatalf("inconsistent installation ID: %v", err)
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := mumuInstallations([]mumuRecord{{dir, "registered"}})
+		if len(found) != 1 {
+			t.Fatalf("registered installations: %d", len(found))
+		}
+		if same.ID() != m.ID() || m.ID() != found[0].id() {
+			t.Fatalf("installation IDs: root=%q subdir=%q registered=%q", m.ID(), same.ID(), found[0].id())
 		}
 		m.install.run = func(_ context.Context, args ...string) ([]byte, error) {
 			if strings.Join(args, " ") != "info -v all" {
@@ -88,10 +96,104 @@ func TestManualLDPlayerData(t *testing.T) {
 		t.Fatal(err)
 	}
 	local, err := FromFolder(dir, func() (string, error) { t.Fatal("unexpected picker"); return "", nil })
-	if err != nil || !strings.EqualFold(local.install.data, defaultData) || local.ID() == m.ID() {
-		t.Fatalf("local data: %+v, %v", local, err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Windows CI can return an 8.3 path from t.TempDir.
+	want, err := filepath.EvalSymlinks(defaultData)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.EqualFold(local.install.data, want) || local.ID() == m.ID() {
+		t.Fatalf("local data=%q want=%q, local ID=%q separate ID=%q", local.install.data, want, local.ID(), m.ID())
 	}
 	if _, err := FromFolder(filepath.Dir(dir), nil); errs.CodeOf(err) != errs.NotFound {
 		t.Fatalf("unexpected recursive discovery: %v", err)
+	}
+}
+
+func TestManualShortPaths(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	alias := func(name string) (string, string) {
+		t.Helper()
+		dir := filepath.Join(root, name)
+		if err := os.Mkdir(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		p, err := syscall.UTF16PtrFromString(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		buf := make([]uint16, 32768)
+		n, err := syscall.GetShortPathName(p, &buf[0], uint32(len(buf)))
+		if err != nil || n == 0 || int(n) >= len(buf) {
+			t.Fatalf("GetShortPathName: %d, %v", n, err)
+		}
+		short := syscall.UTF16ToString(buf[:n])
+		if strings.EqualFold(short, dir) {
+			t.Skip("test volume does not create 8.3 names")
+		}
+		return dir, short
+	}
+	dir, short := alias("Custom MuMu Player")
+	if err := os.Mkdir(filepath.Join(dir, "nx_main"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "nx_main", "MuMuManager.exe"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	// vms need not exist yet. Keep old import and keymap IDs usable.
+	saved := mumuRecords
+	t.Cleanup(func() { mumuRecords = saved })
+	mumuRecords = func() []mumuRecord { return []mumuRecord{{short, "registered"}} }
+	t.Setenv("ProgramFiles", "")
+	m, err := FromFolder(dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	auto := installed("mumu")
+	if len(auto) != 1 || auto[0].id() != m.ID() {
+		t.Fatalf("automatic and manual MuMu IDs differ: %+v, %s", auto, m.ID())
+	}
+	old := keymapID("mumu\x00" + strings.ToLower(filepath.Join(short, "nx_main", "MuMuManager.exe")) + "\x00" + strings.ToLower(filepath.Join(short, "vms")))
+	if old == m.ID() {
+		t.Fatal("expected a distinct legacy ID for the 8.3 path")
+	}
+	for _, id := range []string{old, m.ID()} {
+		if i, err := locate(Source{Kind: "mumu", Install: id}); err != nil || i.id() != id {
+			t.Fatalf("import lookup %q: %+v, %v", id, i, err)
+		}
+		if i, err := keymapLookup("mumu", id); err != nil || i.id() != id {
+			t.Fatalf("keymap lookup %q: %+v, %v", id, i, err)
+		}
+	}
+
+	ld, shortLD := alias("Custom LDPlayer")
+	data, shortData := alias("Separate LDPlayer data")
+	if err := os.WriteFile(filepath.Join(ld, "ldconsole.exe"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	picked, err := FromFolder(ld, func() (string, error) { return shortData, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := ldInstallationsOf([]ldRecord{{"14", shortLD, data}, {"9", ld, shortData}}, "")
+	if len(found) != 2 || found[0].id() != picked.ID() || found[1].id() != picked.ID() {
+		t.Fatalf("automatic and manual LDPlayer IDs differ: %+v, %s", found, picked.ID())
+	}
+	all := append(found, picked.install)
+	calls := 0
+	for j := range all {
+		all[j].run = func(context.Context, ...string) ([]byte, error) {
+			calls++
+			return []byte("0,Source,0,0,0,-1,-1"), nil
+		}
+	}
+	rows, err := listAll(t.Context(), all)
+	if err != nil || calls != 1 || len(rows) != 1 || rows[0].Install != picked.ID() {
+		t.Fatalf("list calls=%d rows=%+v err=%v", calls, rows, err)
 	}
 }

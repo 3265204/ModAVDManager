@@ -8,3 +8,5 @@ var mumuRecords = func() []mumuRecord { return nil }
 func ldInstallations() []installation { return nil }
 
 func ldFolderEdition(string) string { return "LDPlayer" }
+
+func longInstallPath(path string) string { return path }
