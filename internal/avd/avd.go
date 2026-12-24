@@ -1606,8 +1606,8 @@ func Update(r *root.Root, i int, opt UpdateOptions) (map[string]any, error) {
 		}
 	}
 	if opt.DeviceNames.Changed() {
-		if in.Engine != engine.Next || in.Engine.Runtime().Process != engine.LinuxNextProcess {
-			return nil, errs.New(errs.Unsupported, "CPU 和 GPU 名称设置仅适用于 Linux 新引擎")
+		if in.Engine != engine.Next || !DeviceNamesSupported(in.Engine.Runtime().Process) {
+			return nil, errs.New(errs.Unsupported, "CPU 和 GPU 名称设置仅适用于 Windows 和 Linux 新引擎")
 		}
 		if err := opt.DeviceNames.Validate(); err != nil {
 			return nil, err

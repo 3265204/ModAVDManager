@@ -12,7 +12,21 @@ import (
 	"modavd/internal/avd"
 )
 
+func TestDeviceNamesInWindowsModule(t *testing.T) {
+	if NextModuleVersion < 15 {
+		t.Fatalf("NextModuleVersion = %d, want >= 15", NextModuleVersion)
+	}
+	_, script := NextModuleScripts(LinkerAliasRecord{}, nil, nil)
+	if strings.Count(script, nextDeviceNamesScript) != 1 {
+		t.Fatal("post-fs-data.sh does not carry the device names hook once")
+	}
+}
+
 func TestDeviceNamesHook(t *testing.T) {
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("no sh")
+	}
 	data, err := namesZip()
 	if err != nil {
 		t.Fatal(err)
@@ -31,6 +45,8 @@ func TestDeviceNamesHook(t *testing.T) {
 	}
 	// Substitute all guest operations. Never read /proc/cmdline or write properties on the host.
 	body := strings.NewReplacer("$(cat /proc/cmdline)", "$1", "$(getprop ro.hardware.egl)", "$2", "/data/adb/ksu/bin/resetprop", "record", "/system/bin/base64", "base64").Replace(string(script))
+	// The settings of the hook end with it: the rest of the Windows module's script goes on after it.
+	body += "case $- in *f*) echo leaked ;; esac\n"
 	body = "record() { test \"$#\" = 3 && test \"$1\" = -n || exit 1; printf '%s=%s\\n' \"$2\" \"$3\"; }\n" + body
 	names := avd.DeviceNamePresets()["oneplus-15"]
 	flags := names.BootArgs()
@@ -43,7 +59,7 @@ func TestDeviceNamesHook(t *testing.T) {
 		{"xmodavd.gl_vendor=VGVzdA== modavd.unknown=VGVzdA==", "angle", ""},
 		{"modavd.gl_vendor=" + base64.StdEncoding.EncodeToString([]byte("name;other")), "angle", ""},
 	} {
-		cmd := exec.Command("sh", "-c", body, "test", tc.args, tc.egl)
+		cmd := exec.Command(sh, "-c", body, "test", tc.args, tc.egl)
 		cmd.Dir = t.TempDir()
 		if got, err := cmd.Output(); err != nil || string(got) != tc.want {
 			t.Fatalf("args %q driver %q output %q: %v", tc.args, tc.egl, got, err)

@@ -132,6 +132,7 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 		needConsoleFallback = !boot.consoleQuiet
 		if mode == setupLaunched {
 			m.checkBootModel(ctx, inst)
+			m.checkBootNames(ctx, inst)
 		}
 		r.nextServices = boot.services
 		if inst.Engine.Runtime().Process == engine.WindowsNextProcess {

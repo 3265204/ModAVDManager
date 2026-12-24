@@ -27,7 +27,7 @@ func TestNextDeviceProfileBootArgs(t *testing.T) {
 	}
 }
 
-func TestDeviceNameArgumentsRequireLinuxPlayRamdisk(t *testing.T) {
+func TestDeviceNameArgumentsRequirePlayRamdisk(t *testing.T) {
 	names := avd.DeviceNamePresets()["oneplus-15"]
 	for _, host := range []engine.ProcessModel{engine.LinuxNextProcess, engine.WindowsNextProcess} {
 		for _, play := range []bool{false, true} {
@@ -37,7 +37,7 @@ func TestDeviceNameArgumentsRequireLinuxPlayRamdisk(t *testing.T) {
 					t.Fatal(err)
 				}
 				line := strings.Join(args, " ")
-				want := host == engine.LinuxNextProcess && play && disk != ""
+				want := play && disk != ""
 				if strings.Contains(line, "modavd.gl_renderer=") != want || strings.Contains(line, "Adreno") || strings.Contains(line, "modavd.model=") {
 					t.Errorf("unexpected device arguments: %s", line)
 				}

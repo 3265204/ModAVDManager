@@ -113,7 +113,7 @@ modavd set <i> [--title T] [--memory M] [--cpu N] [--fps F] [--resolution 1080|7
 | `--boss-key` | Windows only: global shortcut (e.g. `Ctrl+Alt+Shift+1`) or `none` (immediate). See [Boss keys](manager.md#boss-keys-and-the-system-tray). |
 | `--next-translator` | ARM64 translator for Next on Windows and Linux. Takes effect on the next cold boot. See [advanced settings](advanced.md#modavdtoml) for defaults and requirements. |
 | `--device-profile` | Next device profile ID; `default` restores the system model. |
-| `--soc-manufacturer`, `--soc-model`, `--gl-vendor`, `--gl-renderer` | SoC manufacturer and model, OpenGL ES vendor and renderer on [Linux Next](linux.md). Omit to keep, pass an empty string to clear. Cold boot to apply. |
+| `--soc-manufacturer`, `--soc-model`, `--gl-vendor`, `--gl-renderer` | SoC manufacturer and model, OpenGL ES vendor and renderer on Windows and [Linux](linux.md#device-profiles-and-arm64-translation) Next. Requires a Google Play image with KernelSU. Omit to keep, pass an empty string to clear. Cold boot to apply. |
 
 `modavd --json device-options 2` lists profiles, availability and suggested names for instance 2. Example: `modavd set 2 --device-profile oneplus-15 --soc-manufacturer QTI --soc-model SM8850 --gl-vendor Qualcomm --gl-renderer "Adreno (TM) 840"`. Use `modavd set 2 --gl-renderer=` to clear just the renderer name.
 

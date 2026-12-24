@@ -1,9 +1,9 @@
 {
   "新引擎：机型预设 ID": "Next device profile ID",
-  "Linux 新引擎的 SoC 厂商名称": "SoC manufacturer on Linux Next",
-  "Linux 新引擎的 SoC 型号": "SoC model on Linux Next",
-  "Linux 新引擎的 OpenGL ES 厂商名称": "OpenGL ES vendor on Linux Next",
-  "Linux 新引擎的 OpenGL ES 渲染器名称": "OpenGL ES renderer on Linux Next",
+  "新引擎：SoC 厂商名称": "Next engine: SoC manufacturer",
+  "新引擎：SoC 型号": "Next engine: SoC model",
+  "新引擎：OpenGL ES 厂商名称": "Next engine: OpenGL ES vendor",
+  "新引擎：OpenGL ES 渲染器名称": "Next engine: OpenGL ES renderer",
   "查看实例可用的设备机型预设": "Show device profiles for an instance",
   "机型预设可用：%s\n": "Device profiles available: %s\n",
   "仅支持 Windows 打包版的新引擎。先正常关机，指定尚不存在的文件；不会覆盖已有文件。备份包含游戏和客体数据，可能含登录状态，请勿公开分享。": "Windows bundled Next engine only. Shut down the instance normally and choose a new file. Existing files are never overwritten. The archive contains games and guest data and may include login sessions. Keep it private.",

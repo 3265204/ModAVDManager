@@ -117,10 +117,10 @@ var (
 	optAppKeepalive    = flagSpec{"app-keepalive", kindString, "on|off", "应用保活：默认 off，第三方应用连续在后台满 60 秒后结束；on 保留后台应用。下次开机生效。"}
 	optSound           = flagSpec{"sound", kindString, "always|window|off", "声音：always（或 on）一直开启，window 只在带窗口时开启（无头开机不带声卡），off 不开启（默认）；下次开机生效，有声卡时会多占一些 CPU"}
 	optDeviceProfile   = flagSpec{"device-profile", kindString, "ID", "新引擎：机型预设 ID"}
-	optSoCManufacturer = flagSpec{"soc-manufacturer", kindString, "NAME", "Linux 新引擎的 SoC 厂商名称"}
-	optSoCModel        = flagSpec{"soc-model", kindString, "NAME", "Linux 新引擎的 SoC 型号"}
-	optGLVendor        = flagSpec{"gl-vendor", kindString, "NAME", "Linux 新引擎的 OpenGL ES 厂商名称"}
-	optGLRenderer      = flagSpec{"gl-renderer", kindString, "NAME", "Linux 新引擎的 OpenGL ES 渲染器名称"}
+	optSoCManufacturer = flagSpec{"soc-manufacturer", kindString, "NAME", "新引擎：SoC 厂商名称"}
+	optSoCModel        = flagSpec{"soc-model", kindString, "NAME", "新引擎：SoC 型号"}
+	optGLVendor        = flagSpec{"gl-vendor", kindString, "NAME", "新引擎：OpenGL ES 厂商名称"}
+	optGLRenderer      = flagSpec{"gl-renderer", kindString, "NAME", "新引擎：OpenGL ES 渲染器名称"}
 	optBossKey         = flagSpec{"boss-key", kindString, "组合", "老板键，比如 Ctrl+Alt+Shift+1（Ctrl、Alt、Shift 至少带一个，不收 Win）；none 是不要（只有 Windows）"}
 	optYes             = flagSpec{"yes", kindBool, "", "确认删除（连同游戏数据）"}
 	optDiskYes         = flagSpec{"yes", kindBool, "", "实例开着时确认关机：回收并整理会先关机，做完按原来的方式开回来"}

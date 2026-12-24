@@ -113,7 +113,7 @@ modavd set <i> [--title T] [--memory M] [--cpu N] [--fps F] [--resolution 1080|7
 | `--boss-key` | 仅 Windows：全局快捷键（如 `Ctrl+Alt+Shift+1`）或 `none`（立即生效）。详见[老板键](manager.md#老板键和托盘)。 |
 | `--next-translator` | Windows 和 Linux 新引擎的 ARM64 转译层，下次冷启动生效。默认值和要求见[高级设置](advanced.md#modavdtoml)。 |
 | `--device-profile` | 新引擎机型 ID；`default` 恢复系统机型。 |
-| `--soc-manufacturer`、`--soc-model`、`--gl-vendor`、`--gl-renderer` | [Linux 新引擎](linux.md)的 SoC 厂商、型号和 OpenGL ES 厂商、渲染器名称。省略保留，空串清除，冷启动生效。 |
+| `--soc-manufacturer`、`--soc-model`、`--gl-vendor`、`--gl-renderer` | Windows 和 [Linux](linux.md#机型和-arm64-转译) 新引擎的 SoC 厂商、型号和 OpenGL ES 厂商、渲染器名称。需要 Google Play 镜像和 KernelSU。省略保留，空串清除，冷启动生效。 |
 
 `modavd --json device-options 2` 查看实例 2 的机型、可用状态和建议名称。例：`modavd set 2 --device-profile oneplus-15 --soc-manufacturer QTI --soc-model SM8850 --gl-vendor Qualcomm --gl-renderer "Adreno (TM) 840"`。`modavd set 2 --gl-renderer=` 只清除渲染器名称。
 

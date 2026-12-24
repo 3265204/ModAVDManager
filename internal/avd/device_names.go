@@ -5,8 +5,15 @@ import (
 	"regexp"
 	"strings"
 
+	"modavd/internal/engine"
 	"modavd/internal/errs"
 )
+
+// DeviceNamesSupported: the engines whose guest takes the names. Their hooks run before zygote, like the ones of
+// the device profile.
+func DeviceNamesSupported(p engine.ProcessModel) bool {
+	return p == engine.WindowsNextProcess || p == engine.LinuxNextProcess
+}
 
 // A nil field leaves its setting untouched. An empty string clears one name.
 type DeviceNames struct {

@@ -178,7 +178,7 @@ func nextArgsFor(process engine.ProcessModel, avdName string, console, memoryMB 
 	if o.NextPlay {
 		boot = append(boot, fmt.Sprintf("sysctl.vm.dirty_expire_centisecs=%d sysctl.vm.dirty_writeback_centisecs=%d", guesttune.DirtyExpireCs, guesttune.DirtyWritebackCs))
 		if o.NextRamdisk != "" {
-			if process == engine.LinuxNextProcess {
+			if avd.DeviceNamesSupported(process) {
 				boot = append(boot, strings.Fields(o.NextDeviceNames.BootArgs())...)
 			}
 			if profile, ok := avd.LookupDeviceProfile(o.NextDeviceProfile); ok {

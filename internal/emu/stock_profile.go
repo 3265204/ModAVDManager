@@ -3,7 +3,6 @@ package emu
 import (
 	"context"
 	"os"
-	"strings"
 	"time"
 
 	"modavd/internal/avd"
@@ -125,14 +124,8 @@ func (m *Manager) prepareStockModules(ctx context.Context, in *avd.Instance, set
 	if reason != "" {
 		return reason, nil
 	}
-	for _, field := range names.Fields() {
-		if field.Value == nil {
-			continue
-		}
-		r := m.shell(ctx, in.Index, "getprop "+field.Property, 0)
-		if r.Code != 0 || strings.TrimSpace(r.Out) != *field.Value {
-			return "", errs.WithBootResult(errs.Newf(errs.LaunchFailed, "实例 %d 未应用 CPU 或 GPU 名称，请检查 KernelSU 和 ANGLE，或清空名称后冷启动", in.Index), errs.BootResultKernelSUSetupFailed)
-		}
+	if name := m.missingBootName(ctx, in); name != "" {
+		return "", errs.WithBootResult(errs.Newf(errs.LaunchFailed, "实例 %d 未应用 CPU 或 GPU 名称（%s），请检查 KernelSU 和 ANGLE，或清空名称后冷启动", in.Index, name), errs.BootResultKernelSUSetupFailed)
 	}
 	if ok && !m.bootModelMatches(ctx, in, selected) {
 		return "", errs.WithBootResult(

@@ -15,7 +15,7 @@ import (
 // it and say so instead of putting up with it silently. mode is the render setting this boot runs with (config.ini
 // hw.gpu.mode, "" where none is recorded): a boot that chose software itself is not told to update its driver.
 func (m Service) RendererState(ctx context.Context, inst *avd.Instance, mode string) (renderer string, software, ok bool) {
-	if inst.Engine.Runtime().Process == engine.LinuxNextProcess {
+	if avd.DeviceNamesSupported(inst.Engine.Runtime().Process) {
 		names := inst.DeviceNames()
 		if names.GLVendor != nil || names.GLRenderer != nil {
 			return "", false, false

@@ -62,8 +62,8 @@ func (m *Manager) Update(ctx context.Context, i int, req UpdateRequest) (*Update
 			return nil, errs.New(errs.Unsupported, "Android 帧率显示仅适用于新引擎")
 		}
 		if req.DeviceNames.Changed() {
-			if spec.Kind != engine.Next || spec.Kind != in.Engine || spec.Process != engine.LinuxNextProcess {
-				return nil, errs.New(errs.Unsupported, "CPU 和 GPU 名称设置仅适用于 Linux 新引擎")
+			if spec.Kind != engine.Next || spec.Kind != in.Engine || !avd.DeviceNamesSupported(spec.Process) {
+				return nil, errs.New(errs.Unsupported, "CPU 和 GPU 名称设置仅适用于 Windows 和 Linux 新引擎")
 			}
 			if err := req.DeviceNames.Validate(); err != nil {
 				return nil, err
@@ -289,7 +289,7 @@ func (m *Manager) instanceConfig(in *avd.Instance) (InstanceConfig, *jsonord.Obj
 	cfg := InstanceConfig{MemoryMB: avd.MemoryFor(m.Root, i), FPS: fps, FPSInvalid: fpsInvalid, Resolution: in.Resolution()}
 	if in.Engine == engine.Next {
 		cfg.DeviceProfile = in.DeviceProfile()
-		if in.Engine.Runtime().Process == engine.LinuxNextProcess {
+		if avd.DeviceNamesSupported(in.Engine.Runtime().Process) {
 			cfg.DeviceNames = in.DeviceNames()
 		}
 	}
