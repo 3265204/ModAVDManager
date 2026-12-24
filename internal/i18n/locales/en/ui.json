@@ -1,4 +1,11 @@
 {
+  "从模拟器导入游戏需要 Windows": "Importing games from an emulator requires Windows",
+  "所选安装目录中没有找到模拟器实例": "No emulator instances found in this installation.",
+  "无法打开模拟器目录选择窗口": "Could not open the emulator folder picker.",
+  "无法读取所选模拟器的实例列表": "Could not list instances for the selected emulator.",
+  "未找到 vms，请选择雷电的实例数据目录，取消可跳过": "No vms folder found. Choose the LDPlayer data folder or cancel to skip.",
+  "正在选择模拟器安装目录": "The emulator folder picker is already open.",
+  "请选择可信的 MuMu 或雷电安装目录，将运行其中的控制程序": "Choose a trusted MuMu or LDPlayer folder. Its control program will run.",
   "缺少 enabled": "enabled is missing",
   "保存使用统计设置失败: %v": "Could not save the usage count setting: %v",
   "使用统计: %t": null,

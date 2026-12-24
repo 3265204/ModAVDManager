@@ -657,6 +657,9 @@ export const T = {
 
   // importing games: from where, which, and how it went (pane-import.js)
   imp: {
+    chooseFolder: t('选择文件夹'),
+    manual: t('手动查找模拟器'),
+    folderNote: t('仅支持 MuMu 和雷电。请选择可信的安装文件夹，管理器将运行其中的控制程序。无法直接导入游戏文件夹或备份。'),
     from: t('导入来源'),
     refresh: t('刷新'),
     on: t('运行中'),

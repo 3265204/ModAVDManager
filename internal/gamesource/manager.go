@@ -23,6 +23,8 @@ type Source struct {
 	Kind    string `json:"kind"`
 	Index   int    `json:"index"`
 	Install string `json:"installation,omitempty"`
+	// Only the manager can attach a folder picked in its native dialog.
+	Manual *ManualInstall `json:"-"`
 }
 
 func (s Source) Valid() bool {
@@ -44,6 +46,7 @@ type Player struct {
 // run replaces the control program in tests. edition is the product name shown next to its instances.
 type installation struct {
 	kind, exe, data, edition string
+	pinned                   os.FileInfo // identity at the time of a manual selection
 	run                      func(ctx context.Context, args ...string) ([]byte, error)
 }
 
@@ -94,6 +97,13 @@ func locate(s Source) (installation, error) {
 	if s.Kind != "mumu" && s.Kind != "ldplayer" {
 		return installation{}, errs.New(errs.InvalidArgument, "模拟器类型须为 mumu 或 ldplayer")
 	}
+	if s.Manual != nil {
+		i := s.Manual.install
+		if i.kind != s.Kind || i.id() != s.Install {
+			return installation{}, errs.New(errs.InvalidArgument, "请选择源模拟器和实例")
+		}
+		return i, nil
+	}
 	for _, i := range installed(s.Kind) {
 		if s.Install == "" || i.id() == s.Install {
 			return i, nil
@@ -131,6 +141,12 @@ func isFile(name string) bool { s, err := os.Stat(name); return err == nil && s.
 func (i installation) command(ctx context.Context, args ...string) ([]byte, error) {
 	if i.run != nil {
 		return i.run(ctx, args...)
+	}
+	if i.pinned != nil {
+		current, err := os.Stat(i.exe)
+		if err != nil || !os.SameFile(i.pinned, current) || i.pinned.Size() != current.Size() || !i.pinned.ModTime().Equal(current.ModTime()) {
+			return nil, errs.New(errs.NotFound, "模拟器控制程序已变更，请重新选择安装目录")
+		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()

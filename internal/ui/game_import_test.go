@@ -6,6 +6,8 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -15,6 +17,68 @@ import (
 	"modavd/internal/errs"
 	"modavd/internal/gamesource"
 )
+
+func TestManualGameFolderSession(t *testing.T) {
+	h := newHarness(t, nil)
+	const pick = "/api/game-sources/pick"
+	var dir string
+	calls := 0
+	h.s.folders.pick = func(string) (string, error) { calls++; return dir, nil }
+	expectError(t, h.do("POST", pick, `{"path":"untrusted"}`), 400, errs.Usage)
+	if calls != 0 {
+		t.Fatal("a supplied path opened the picker")
+	}
+	var rows []gamesource.Player
+	expect(t, h.do("POST", pick, "{}"), 200, &rows)
+	if rows == nil || len(rows) != 0 {
+		t.Fatalf("cancel = %+v", rows)
+	}
+	dir = t.TempDir()
+	expectError(t, h.do("POST", pick, "{}"), 404, errs.NotFound)
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "nx_main"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "nx_main", "MuMuManager.exe"), data, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		expect(t, h.do("POST", pick, "{}"), 200, &rows)
+		if len(rows) != 1 || rows[0].Name != "Manual" || rows[0].Install == "" || rows[0].Manual != nil {
+			t.Fatalf("manual list = %+v", rows)
+		}
+	}
+	id := rows[0].Install
+	expect(t, h.do("GET", "/api/game-sources?target=3", ""), 200, &rows)
+	if len(rows) != 2 || rows[0].Name != "MuMu" || rows[1].Install != id {
+		t.Fatalf("merged list = %+v", rows)
+	}
+	body := fmt.Sprintf(`{"player":"mumu","source":0,"installation":%q,"games":[{"package":"example.game"}]}`, id)
+	var j jobView
+	expect(t, h.do("POST", "/api/instances/3/import-game", body), 202, &j)
+	h.waitJob(j.ID, stateIs(stateDone))
+	h.f.mu.Lock()
+	source := h.f.imports[0]
+	h.f.mu.Unlock()
+	if source.Manual == nil || source.Manual.ID() != id {
+		t.Fatal("job lost the manual source")
+	}
+	if p, err := gamesource.Connect(t.Context(), source); err != nil || p.Port != 16384 || p.Install != id {
+		t.Fatalf("connect = %+v, %v", p, err)
+	}
+	other := newHarness(t, nil)
+	expect(t, other.do("GET", "/api/game-sources", ""), 200, &rows)
+	if len(rows) != 1 || rows[0].Name != "MuMu" {
+		t.Fatalf("folder survived the session: %+v", rows)
+	}
+}
 
 // The source list and a local source's browse carry the import's target (the instance the dialog is for), so the back
 // end can leave out and refuse a source the import could not use; a bad target is refused before the back end.

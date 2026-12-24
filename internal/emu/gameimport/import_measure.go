@@ -251,7 +251,11 @@ func (m *Service) estimateExternal(ctx context.Context, source gamesource.Source
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	players, err := listExternalSources(ctx)
+	list := listExternalSources
+	if source.Manual != nil {
+		list = source.Manual.List
+	}
+	players, err := list(ctx)
 	if err != nil {
 		return ImportEstimate{}, err
 	}
@@ -267,7 +271,7 @@ func (m *Service) estimateExternal(ctx context.Context, source gamesource.Source
 	if err != nil {
 		// The source can close while the sizes are counted. Then it cannot be estimated now; the check again only
 		// reads the list, and starting it to count again is not the estimate's to do.
-		if players, lerr := listExternalSources(ctx); lerr == nil && !sourceReadyPlayer(players, source) {
+		if players, lerr := list(ctx); lerr == nil && !sourceReadyPlayer(players, source) {
 			return ImportEstimate{}, errs.New(errs.NotReady, "源模拟器没有在运行，没法估算")
 		}
 		return ImportEstimate{}, err

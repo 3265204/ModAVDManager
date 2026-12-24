@@ -241,6 +241,27 @@ test('it has to be on; the sources are read then, and none is started by itself'
   assert.deepEqual([p.focused() === row('MuMu 12 · 小号 (1)'), ticked()], [true, []]);
 });
 
+test('choosing an installation explains its scope, merges sources and keeps a selection on cancel', async () => {
+  await importing();
+  const path = '/api/game-sources/pick';
+  const picked = { ...MUMU, name: 'Manual', installation: 'picked' };
+  assert.match(button(T.imp.chooseFolder).parentNode.textContent, /仅支持 MuMu 和雷电/);
+  for (const answer of [[picked, { ...picked, index: 1, name: 'Old' }], [picked]]) {
+    server.answer['POST ' + path] = answer;
+    await click(button(T.imp.chooseFolder));
+  }
+  assert.deepEqual(asked(path), [{}, {}]);
+  assert.deepEqual(lines('.is-pick').slice(0, 2), ['MuMu 12 · Manual', 'MuMu 12 · 主号']);
+  assert.equal(lines('.is-pick').length, SOURCES.length + 1);
+  assert.deepEqual(asked('/api/game-sources/browse'), []);
+  await click(row('MuMu 12 · Manual'));
+  assert.equal(asked('/api/game-sources/browse')[0].installation, 'picked');
+  server.answer['POST ' + path] = [];
+  await click(button(T.imp.chooseFolder));
+  assert.equal(row('MuMu 12 · Manual').getAttribute('aria-checked'), 'true');
+  assert.deepEqual(asked('/api/game-sources/browse/end'), []);
+});
+
 test('another source, or leaving: the one before is let go; no source, and one that cannot be read', async () => {
   await importing();
   await click(row('MuMu 12 · 主号'));
