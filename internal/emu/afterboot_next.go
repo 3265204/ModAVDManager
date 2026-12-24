@@ -132,6 +132,7 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 		needConsoleFallback = !boot.consoleQuiet
 		if mode == setupLaunched {
 			m.checkBootModel(ctx, inst)
+			m.checkBootNames(ctx, inst)
 		}
 		r.nextServices = boot.services
 		if inst.Engine.Runtime().Process == engine.WindowsNextProcess {
@@ -183,7 +184,7 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 			Basic:               func() adb.Result { return m.shell(ctx, i, "svc bluetooth disable", 0) },
 			DisablePreinstalled: disable,
 			Launcher:            func() string { return m.guestHome().Install(ctx, i, inst.Engine, rooted) },
-			Renderer:            func(mode string) (string, bool, bool) { return m.guestTune().RendererState(ctx, i, mode) },
+			Renderer:            func(mode string) (string, bool, bool) { return m.guestTune().RendererState(ctx, inst, mode) },
 		},
 		Check: func() error {
 			if err := ctxErr(ctx); err != nil {

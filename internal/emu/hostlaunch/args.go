@@ -106,6 +106,7 @@ type ArgsOptions struct {
 	NextPlay            bool
 	NextRamdisk         string
 	NextServiceID       string
+	NextDeviceNames     avd.DeviceNames
 	NextDeviceProfile   string
 	NextLinkerAlias     bool
 	NextDigitalis       string
@@ -177,6 +178,9 @@ func nextArgsFor(process engine.ProcessModel, avdName string, console, memoryMB 
 	if o.NextPlay {
 		boot = append(boot, fmt.Sprintf("sysctl.vm.dirty_expire_centisecs=%d sysctl.vm.dirty_writeback_centisecs=%d", guesttune.DirtyExpireCs, guesttune.DirtyWritebackCs))
 		if o.NextRamdisk != "" {
+			if avd.DeviceNamesSupported(process) {
+				boot = append(boot, strings.Fields(o.NextDeviceNames.BootArgs())...)
+			}
 			if profile, ok := avd.LookupDeviceProfile(o.NextDeviceProfile); ok {
 				boot = append(boot, avd.DeviceProfileBootArg+profile.ID)
 			}
