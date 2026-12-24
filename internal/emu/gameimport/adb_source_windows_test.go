@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"modavd/internal/errs"
 	"modavd/internal/gamesource"
@@ -157,6 +158,73 @@ func TestDirectADBSharedTransport(t *testing.T) {
 	}
 	if _, err := m.ADBSource(ctx, port); err != nil || drops != 1 {
 		t.Fatalf("existing transport: drops=%d err=%v", drops, err)
+	}
+}
+
+// The first connection to a device that has not allowed this computer yet is refused, but the server keeps the
+// transport for the prompt. Once the user has accepted, adb says it is there already: it is still ours to drop.
+func TestDirectADBDropsTransportAfterPrompt(t *testing.T) {
+	m := &Service{Root: managerTestRoot(t)}
+	const serial = "127.0.0.1:58526"
+	drops := make(chan string, 4)
+	allowed := false
+	connects := 0
+	setTestVar(t, &connectADBSource, func(m *Service, _ context.Context, _ int) (importDevice, error) {
+		connects++
+		d := importDevice{m: m, serial: serial, exec: func(_ context.Context, args ...string) (string, error) {
+			if args[0] == "disconnect" {
+				drops <- args[1]
+				return "", nil
+			}
+			return "1\npackage:/system/framework/framework-res.apk", nil
+		}}
+		if !allowed {
+			d.unauthorized = connects == 1
+			return d, errors.New("device unauthorized")
+		}
+		d.bootID = "first"
+		return d, nil
+	})
+	for range 2 { // the second try finds the transport of the first one, still without permission
+		if _, err := m.ADBSource(t.Context(), 58526); errs.CodeOf(err) != errs.NotReady || len(drops) != 0 {
+			t.Fatalf("waiting for the prompt: drops=%d err=%v", len(drops), err)
+		}
+	}
+	allowed = true
+	if _, err := m.ADBSource(t.Context(), 58526); err != nil || len(drops) != 1 {
+		t.Fatalf("accepted: drops=%d err=%v", len(drops), err)
+	}
+	if got := <-drops; got != serial {
+		t.Fatalf("dropped %q", got)
+	}
+	if _, err := m.ADBSource(t.Context(), 58526); err != nil || len(drops) != 0 {
+		t.Fatalf("a connection of somebody else: drops=%d err=%v", len(drops), err)
+	}
+
+	// Nobody answers the prompt: the transport does not stay for good.
+	setTestVar(t, &adbPromptWait, 10*time.Millisecond)
+	allowed, connects = false, 0
+	if _, err := m.ADBSource(t.Context(), 58526); err == nil {
+		t.Fatal("connected without permission")
+	}
+	select {
+	case got := <-drops:
+		if got != serial {
+			t.Fatalf("dropped %q", got)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the unanswered transport stayed")
+	}
+}
+
+func TestConnectUnauthorized(t *testing.T) {
+	for reply, want := range map[string]bool{
+		"failed to authenticate to 127.0.0.1:58526\r\n": true, "connected to 127.0.0.1:58526": false,
+		"already connected to 127.0.0.1:58526": false, "failed to connect to 127.0.0.1:58526": false,
+	} {
+		if got := connectUnauthorized(reply); got != want || got && connectIsNew(reply) {
+			t.Errorf("%q: %t", reply, got)
+		}
 	}
 }
 

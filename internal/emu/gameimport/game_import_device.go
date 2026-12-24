@@ -32,8 +32,10 @@ type importDevice struct {
 	exec     func(ctx context.Context, args ...string) (string, error) // replaces adb in tests
 	// fresh: this import made the connection to serial. One that was already on the script adb server belongs to
 	// whoever made it and is not ours to drop.
-	fresh   bool
-	release func() // share the transport across overlapping direct requests
+	fresh bool
+	// unauthorized: the device asks its user whether to allow debugging. The server keeps the transport meanwhile.
+	unauthorized bool
+	release      func() // share the transport across overlapping direct requests
 }
 
 func (d importDevice) command(ctx context.Context, args ...string) *exec.Cmd {
@@ -127,7 +129,7 @@ func (m *Service) connectImportDevice(ctx context.Context, port int) (importDevi
 		return d, err
 	}
 	d.serial = serial
-	d.fresh = connectIsNew(msg)
+	d.fresh, d.unauthorized = connectIsNew(msg), connectUnauthorized(msg)
 	id, err := d.shell(ctx, "cat /proc/sys/kernel/random/boot_id")
 	if err != nil {
 		return d, errs.Newf(errs.NotReady, "连不上 %s：%s", serial, strings.TrimSpace(msg)+" "+err.Error())
@@ -151,6 +153,11 @@ func importPortConflict(port int, instancePorts map[int]bool, reserved ...int) b
 // "already connected to <serial>" found one.
 func connectIsNew(reply string) bool {
 	return strings.HasPrefix(strings.TrimSpace(reply), "connected to ")
+}
+
+// connectUnauthorized: the transport was made, but the device has yet to accept this computer's key.
+func connectUnauthorized(reply string) bool {
+	return strings.HasPrefix(strings.TrimSpace(reply), "failed to authenticate to ")
 }
 
 // disconnect drops the transport this import created from the script adb server, which every script on the machine

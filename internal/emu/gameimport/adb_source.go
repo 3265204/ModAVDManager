@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"path"
-	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -45,10 +44,21 @@ type adbUse struct {
 	owner importDevice
 }
 
+// adbPrompt is a transport we made that the source device has not authorized
+// yet. Dropping it could take the prompt off the device's screen, so it stays
+// for a while, and the connection that follows is still ours to drop.
+type adbPrompt struct {
+	owner importDevice
+	timer *time.Timer
+}
+
+var adbPromptWait = 2 * time.Minute
+
 var directUses = struct {
 	sync.Mutex
-	active map[adbEndpoint]*adbUse
-}{active: make(map[adbEndpoint]*adbUse)}
+	active  map[adbEndpoint]*adbUse
+	prompts map[adbEndpoint]*adbPrompt
+}{active: make(map[adbEndpoint]*adbUse), prompts: make(map[adbEndpoint]*adbPrompt)}
 
 func (m *Service) acquireADBSource(ctx context.Context, port int) (importDevice, error) {
 	key := adbEndpoint{m.Root.ScriptAdbServerPort(), port}
@@ -66,7 +76,16 @@ func (m *Service) acquireADBSource(ctx context.Context, port int) (importDevice,
 	d.release = sync.OnceFunc(func() {
 		directUses.Lock()
 		defer directUses.Unlock()
-		if owner.fresh {
+		prompt := directUses.prompts[key]
+		switch {
+		case err != nil && (owner.unauthorized || prompt != nil && !owner.fresh):
+			keepADBPrompt(key, owner)
+		case owner.fresh || prompt != nil:
+			if prompt != nil {
+				prompt.timer.Stop()
+				delete(directUses.prompts, key)
+			}
+			owner.fresh = true
 			use.owner = owner
 		}
 		use.users--
@@ -78,8 +97,33 @@ func (m *Service) acquireADBSource(ctx context.Context, port int) (importDevice,
 	return d, err
 }
 
+// keepADBPrompt leaves the unauthorized transport to key for adbPromptWait
+// from now on. The caller holds directUses.
+func keepADBPrompt(key adbEndpoint, owner importDevice) {
+	if old := directUses.prompts[key]; old != nil {
+		old.timer.Stop()
+		owner = old.owner
+	}
+	owner.fresh, owner.release = true, nil
+	prompt := &adbPrompt{owner: owner}
+	prompt.timer = time.AfterFunc(adbPromptWait, func() {
+		directUses.Lock()
+		defer directUses.Unlock()
+		if directUses.prompts[key] != prompt {
+			return
+		}
+		delete(directUses.prompts, key)
+		if use := directUses.active[key]; use != nil {
+			use.owner = owner // its last user drops the transport
+			return
+		}
+		owner.disconnect()
+	})
+	directUses.prompts[key] = prompt
+}
+
 func (m *Service) directDevice(ctx context.Context, port int, expected string) (importDevice, error) {
-	if runtime.GOOS != "windows" {
+	if !directADBSupported {
 		return importDevice{}, errs.New(errs.Unsupported, "从模拟器导入游戏需要 Windows")
 	}
 	if port < 1 || port > 65535 {
