@@ -292,13 +292,13 @@ test('local ADB uses the selected boot for apps, files, estimate and import even
   const input = one('.import-port input');
   for (const value of ['0', '5037', '65536', '127.0.0.1:58526', '1e4']) {
     await type(input, value);
-    await click(button('连接'));
+    await click(button('连接设备'));
     assert.equal(asked('/api/game-sources/adb').length, 0);
   }
   const id = 'a'.repeat(64);
   server.answer['POST /api/game-sources/adb'] = { kind: 'adb', index: 58526, installation: id, name: '127.0.0.1:58526', running: true };
   await type(input, '58526');
-  await click(button('连接'));
+  await click(button('连接设备'));
   assert.deepEqual(asked('/api/game-sources/adb'), [{ port: 58526 }]);
   assert.equal(row('ADB · 127.0.0.1:58526').getAttribute('aria-checked'), 'true');
   assert.ok(tips().includes(T.imp.adbData));
@@ -321,7 +321,7 @@ test('editing the port clears the old ADB source and game selection even after r
   const input = one('.import-port input');
   server.answer['POST /api/game-sources/adb'] = { kind: 'adb', index: 58526, installation: 'a'.repeat(64), name: '127.0.0.1:58526' };
   await type(input, '58526');
-  await click(button('连接'));
+  await click(button('连接设备'));
   await click(row('c.unnamed'));
   await type(input, '58527');
   await click(button('刷新'));
@@ -342,7 +342,7 @@ test('local ADB reports a failed probe and never falls back to a vendor instance
   await importing();
   server.refuse['POST /api/game-sources/adb'] = { status: 422, code: 'not_ready', message: '请允许调试' };
   await type(one('.import-port input'), '58526');
-  await click(button('连接'));
+  await click(button('连接设备'));
   assert.deepEqual(notice(), ['err', T.imp.connectFailed, '请允许调试']);
   assert.deepEqual(asked('/api/game-sources/browse'), []);
   assert.deepEqual(ticked(), []);
