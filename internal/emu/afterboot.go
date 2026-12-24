@@ -435,7 +435,7 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 			if trackGPU {
 				gpuMode = inst.Config.Value("hw.gpu.mode")
 			}
-			m.firstBootInit(ctx, i, gpuMode)
+			m.firstBootInit(ctx, inst, gpuMode)
 			r.FirstBoot = true
 			prog.readyStep(readyStepTune)
 			return
