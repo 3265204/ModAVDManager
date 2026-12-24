@@ -657,6 +657,15 @@ export const T = {
 
   // importing games: from where, which, and how it went (pane-import.js)
   imp: {
+    adb: t('通过 ADB 连接'),
+    port: t('设备调试端口'),
+    connect: t('连接'),
+    connecting: t('正在连接'),
+    portHelp: t('先启动源设备并开启 ADB 调试，再输入本机调试端口。仅支持安卓主用户的应用。'),
+    adbData: t('游戏数据按原样复制。格式不兼容时，游戏可能无法读取存档或需要重新下载资源。覆盖前请先备份存档。'),
+    portRange: t('请输入 1 到 65535 之间的设备端口，不能使用 5037'),
+    connectFailed: t('无法连接源设备'),
+    checkFailed: t('无法读取游戏数据，请检查源设备的读取权限'),
     from: t('导入来源'),
     refresh: t('刷新'),
     on: t('运行中'),
@@ -665,7 +674,7 @@ export const T = {
     own: t('ModAVD 实例'),
     ld: t('雷电模拟器'),
     reading: t('正在读取导入来源'),
-    noFrom: t('暂无导入来源。可以从此电脑上的 MuMu、雷电模拟器或其他 ModAVD 实例导入游戏。'),
+    noFrom: t('未自动找到导入来源。可以通过 ADB 连接已开机的源设备。'),
     badFrom: t('无法读取导入来源'),
     games: t('游戏'),
     noGame: t('此来源中暂无可导入的游戏'),

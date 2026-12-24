@@ -33,6 +33,21 @@ func (s *server) handleGameList(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, rows)
 }
 
+func (s *server) handleADBSource(w http.ResponseWriter, r *http.Request) {
+	var b struct {
+		Port int `json:"port"`
+	}
+	if !decode(w, r, &b) {
+		return
+	}
+	player, err := s.mgr.ADBSource(r.Context(), b.Port)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, player)
+}
+
 // Keep the source index optional on the wire: zero is a real instance.
 type sourceInput struct {
 	Player  string `json:"player"`
@@ -58,7 +73,7 @@ func (in sourceInput) selection() (gamesource.Source, bool) {
 		return gamesource.Source{}, false
 	}
 	source := gamesource.Source{Kind: in.Player, Index: *in.Index, Install: in.Install}
-	return source, source.Valid()
+	return source, source.Valid() || source.DirectADB()
 }
 
 func (s *server) handleGameBrowse(w http.ResponseWriter, r *http.Request) {
