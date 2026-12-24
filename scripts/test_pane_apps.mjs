@@ -262,6 +262,29 @@ test('choosing an installation explains its scope, merges sources and keeps a se
   assert.deepEqual(asked('/api/game-sources/browse/end'), []);
 });
 
+test('identical instances in two picked installations keep distinct names when refresh reverses their order', async () => {
+  await importing();
+  const first = { ...MUMU, edition: 'MuMu', installation: 'abcd1234a' + '0'.repeat(55) };
+  const second = { ...first, installation: 'abcd1234b' + '0'.repeat(55) };
+  const pick = async (source) => {
+    server.answer['POST /api/game-sources/pick'] = [source];
+    await click(button(T.imp.chooseFolder));
+  };
+  await pick(first);
+  assert.equal(lines('[role="radio"]')[0], 'MuMu · 主号');
+  await pick(second);
+  const a = 'MuMu · 主号 (0) · #abcd1234a';
+  const b = 'MuMu · 主号 (0) · #abcd1234b';
+  assert.deepEqual(lines('[role="radio"]').slice(0, 2), [b, a]);
+  await click(row(a));
+  server.answer['GET /api/game-sources?target=0'] = [...SOURCES, first, second];
+  await click(button('刷新'));
+  assert.deepEqual(lines('[role="radio"]').slice(-2), [a, b]);
+  assert.equal(row(a).getAttribute('aria-checked'), 'true');
+  await click(row(b));
+  assert.deepEqual(asked('/api/game-sources/browse').map((x) => x.installation), [first.installation, second.installation]);
+});
+
 test('another source, or leaving: the one before is let go; no source, and one that cannot be read', async () => {
   await importing();
   await click(row('MuMu 12 · 主号'));

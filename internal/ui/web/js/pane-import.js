@@ -31,7 +31,16 @@ const makerOf = (p) => p.edition || (p.kind === 'mumu' ? 'MuMu' : T.imp.ld);
 // MuMu 12 · 主号; of a ModAVD instance its name. The number only where two would read the same
 function namesOf(list) {
   const plain = list.map((p) => (p.kind === 'modavd' ? label(instance(p.index) || { index: p.index, title: p.name }) : [makerOf(p), p.index >= 0 && p.name].filter(Boolean).join(' · ')));
-  return plain.map((name, k) => (plain.indexOf(name) !== plain.lastIndexOf(name) ? `${name} (${list[k].index})` : name));
+  const numbered = plain.map((name, k) => (plain.indexOf(name) !== plain.lastIndexOf(name) ? `${name} (${list[k].index})` : name));
+  // Instance numbers are local to each installation. A refresh can change their order.
+  return numbered.map((name, k) => {
+    const id = list[k].installation;
+    if (!id || numbered.indexOf(name) === numbered.lastIndexOf(name)) return name;
+    const others = list.filter((p, j) => numbered[j] === name && p.installation !== id);
+    let short = id.slice(0, 8);
+    while (short.length < id.length && others.some((p) => p.installation?.startsWith(short))) short = id.slice(0, short.length + 1);
+    return `${name} · #${short}`;
+  });
 }
 const under = (path, set) => [...set].some((x) => path.startsWith(x + '/'));
 const dataOf = (g) => [...g.paths].sort().filter((x) => !under(x, g.paths)); // a folder covers what is in it
