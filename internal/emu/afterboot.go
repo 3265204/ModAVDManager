@@ -93,6 +93,15 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 			return r, err
 		}
 		if !r.nextRestart {
+			// Windows Next Play advertises the virtual display mode through QEMU,
+			// but Android can still select its default 60 Hz render vote.
+			if inst.NextPlay() && (mode != setupAdopted || r.FirstBoot) {
+				trace.Run("guest-refresh", func() {
+					if !m.guestTune().SyncRefresh(ctx, inst, mode == setupLaunched) && ctx.Err() == nil {
+						m.Log.Warnf("实例 %d 未能同步 Android 刷新率，下次开机重试", i)
+					}
+				})
+			}
 			if captivePortalFallback(runtime.GOOS == "windows", inst.NextPlay(), settings) {
 				trace.Run("captive-portal", func() { m.startCaptivePortalFallback(ctx, i) })
 			} else {
@@ -375,7 +384,7 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 			if trackGPU {
 				gpuMode = inst.Config.Value("hw.gpu.mode")
 			}
-			m.firstBootInit(ctx, i, gpuMode)
+			m.firstBootInit(ctx, inst, gpuMode)
 			r.FirstBoot = true
 			prog.readyStep(readyStepTune)
 			return
@@ -435,12 +444,19 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 	stock := setupMode == engine.SetupStock
 	if stock {
 		refresh := func() {
-			// Finish a cancelled cold boot, but leave ordinary adoption and
-			// guest-only reboots alone. Resumes read QEMU's hardware snapshot.
-			if mode != setupLaunched && mode != setupOwed && !r.FirstBoot {
+			// Finish a cancelled cold boot, but leave ordinary adoption alone.
+			// Resumes read QEMU's hardware snapshot. A guest-only reboot keeps
+			// the settings and loses only the runtime policy.
+			var ok bool
+			switch {
+			case mode == setupLaunched || mode == setupOwed || r.FirstBoot:
+				ok = m.guestTune().SyncRefresh(ctx, inst, mode == setupLaunched)
+			case mode == setupNextRebooted:
+				ok = m.guestTune().RestoreRenderMode(ctx, inst)
+			default:
 				return
 			}
-			if !m.guestTune().SyncRefresh(ctx, inst, mode == setupLaunched) && ctx.Err() == nil {
+			if !ok && ctx.Err() == nil {
 				m.Log.Warnf("实例 %d 未能同步 Android 刷新率，下次开机重试", i)
 			}
 		}

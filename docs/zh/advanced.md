@@ -41,7 +41,7 @@
 | 进程优先级 | Windows | 将 qemu 设为「高于正常」优先级。 | — |
 | L3 绑核 | Windows | 仅在异构 L3 处理器（如 7950X3D、Ryzen AI 300）上启用，选择空闲比例最高且放得下 vCPU 的核组（扣减本机所有 qemu，含其他根目录与 AUTO-MAS）。 | — |
 | 同步小块写加速（`sync_io`） | Windows 经典引擎 | 附加 `-global virtio-blk-pci.ioeventfd=off` 与按核数生成的 ACPI 空闲表 `modavd-cst.aml`（等 I/O 时最多忙等 200 µs）；不改变落盘语义。不可用时退回 `mas-idlepoll.sh`（循环数受限于宿主剩余逻辑核）。 | `sync_io = false` / `MODAVD_SYNC_IO=0` |
-| 游戏下载盘（`download_disk`） | Windows | 将《明日方舟》（官服/B 服，B 服未单独实测）与《明日方舟：终末地》的下载目录挂载到 `/data/local/tmp/modavd-dldisk/<短名>/dl.img`（最大 16 GB 稀疏盘），每 3 秒提交一次，使 `fsync` 密集下载从约 `8–11 MiB/s` 提至约 `73–95 MiB/s`（下载高峰多占约 6 GB，剩余不足 2 GB 不建盘）。异常断电最多丢失最后 3 秒下载进度。 | `download_disk = false` / `MODAVD_DL_DISK=0` |
+| 游戏下载盘（`download_disk`） | Windows | 将《明日方舟》（官服/B 服，B 服未单独实测）与《明日方舟：终末地》的下载目录挂载到 `/data/local/tmp/modavd-dldisk/<短名>/dl.img`（最大 16 GB 稀疏盘），每 3 秒提交一次，使 `fsync` 密集下载从约 `8–11 MiB/s` 提至约 `73–95 MiB/s`（下载高峰多占约 6 GB，剩余不足 2 GB 不建盘）。异常断电最多丢失最后 3 秒下载进度。普通目录里没下完的资源会先复制到盘上，下次打开游戏接着下，原件留作后备；复制后剩余不足 2 GB 时继续用普通目录。关闭后，盘里的进度搬回普通目录；普通目录另有新进度时两边都保留。 | `download_disk = false` / `MODAVD_DL_DISK=0` |
 | 资源文件监视（`resource_watch`） | Windows | 只读监视《明日方舟》（官服/B 服）`Bundles` 中的 `*.idx`、`hot_update_list.json` 和 `persistent_res_list.json`，变更或加载失败时记录状态到客体日志。 | `resource_watch = false` / `MODAVD_RES_WATCH=0` |
 | 启动预读（`launch_prefetch`） | Windows | 游戏前台运行 2 分钟且无清单时记录最多 400 MiB 启动文件区间（存于 `/data/local/modavd-prefetch/`），下次开机后台低优先级预读（`start --launch` 仅预读目标应用）。客体内存不足 3.5 GiB 时预留 512 MiB 最多读 200 MiB，高内存压力或 zram ≥ 90% 时跳过。 | `launch_prefetch = false` / `MODAVD_LAUNCH_PREFETCH=0` |
 | 星铁 Vulkan 预设 | Windows | 为《崩坏：星穹铁道》（官服/B 服，B 服未单独实测）在未选过显示模式时写入 `vulkancaps.bin`、`customvulkancaps.bin`，避免首次启动选 OpenGL ES 导致闪退。不改动已手动配置或运行中的游戏。 | — |
@@ -78,10 +78,17 @@
 | `[guest] next_balloon` | `"on"` | — | 仅 Windows 新引擎（需 KernelSU 及支持空闲页上报的 QEMU）。空闲时回收未用内存；设 `"off"` 单独关闭气球设备。 |
 | `[guest] next_app_root` | `false` | — | 仅 Windows 新引擎（需 KernelSU）。是否允许向应用授予 root，对应 `modavd app-root`。 |
 | `[guest] next_minitouch` | 开 | — | Windows 新引擎的 Google Play 实例允许 `adb shell` 写入主屏触控设备（`virtio_input_multi_touch_1`），使 MAA / MaaFramework 的 `minitouch` 触控正常工作（ModAVD/ModAVD#333）。需要 KernelSU；通过专用 SELinux 类型（`modavd_touch_device`）仅放开主屏触控节点，SELinux 保持 Enforcing，普通应用、键盘、电源键及非主屏虚拟触控设备不受影响。在 `[guest]` 下写 `next_minitouch = "off"` 可恢复原版策略，KernelSU 照常运行；写 `"on"` 固定开启，写 `"auto"` 或不写则跟随推荐。改完下次冷启动生效；已有实例首次更新模块后在下一次冷启动生效。 |
+| `[guest] next_wifi` | 开 | — | Windows 新引擎的 Google Play 实例在安卓里显示已连接 Wi-Fi（网络名 `VirtWifi`），不算计费流量，网速和移动数据一样；移动数据留作备用，关掉 Wi-Fi 就走它。安卓按 Wi-Fi 对待后，Google Play 会在后台自动更新应用；电脑用的是按流量计费的网络时，可以关掉这个开关。需要 KernelSU。在 `[guest]` 下写 `next_wifi = "off"` 后只有移动数据；写 `"on"` 固定开启，写 `"auto"` 或不写则跟随推荐。改完下次冷启动生效；已有实例首次更新模块后在下一次冷启动生效。没建起来时照常走移动数据。 |
 | `[guest] captive_portal_https_url` | 安卓已有地址就不改；Windows 新引擎 Google Play 实例只在默认检测不通时改用小米的 | — | 安卓的 HTTPS 联网检测地址，详见下文。 |
 
 > [!NOTE]
 > 布尔型 `MODAVD_*` 环境变量支持 `1/0`、`on/off`、`true/false`、`yes/no`（不区分大小写）及 `auto`（视作未设）。名单类环境变量使用英文逗号分隔包名，`0` 表示空名单。
+
+### 移动数据提醒和上限
+
+Windows 新引擎的 Google Play 实例启用 KernelSU 后，管理器会在开机时关闭安卓默认的移动数据提醒和上限。已有实例在下次开机时补做一次。手动设置的提醒和上限、应用通知都不受影响。
+
+关闭 KernelSU 不会撤销已生效的设置。需要提醒时，可以在安卓的「流量使用情况」中重新开启，管理器不会再次关闭它。
 
 ### 游戏名单与客体库补丁
 
@@ -93,7 +100,7 @@
 
 ### HTTPS 联网探测地址（`captive_portal_https_url`）
 
-- Windows 新引擎的 Google Play 实例：不写这行或写 `"auto"`、安卓里也没有现成地址时，每次开机后客体里有个后台检查，等安卓对网络给出结论。默认检测通过就什么都不改；不通（联网被判受限，比如国内网络下 `www.google.com` 被解析到连不上的 IPv6 地址）就改用小米的 `https://connect.rom.miui.com/generate_204`，并重连一次移动网络，当次开机就能通过。地址存在安卓里，之后开机直接用它。小米也不通（宿主本身没网）时删掉这项设置，下次开机还从默认检测起步。改用小米后，小米能看到检测请求和来源 IP。结果在 logcat 标签 `modavd-netprobe` 下。其余镜像不检查、不改。
+- Windows 新引擎的 Google Play 实例：不写这行或写 `"auto"`、安卓里也没有现成地址时，每次开机后客体里有个后台检查，等安卓对网络给出结论。默认检测通过就什么都不改；不通（联网被判受限，比如国内网络下 `www.google.com` 被解析到连不上的 IPv6 地址）就改用小米的 `https://connect.rom.miui.com/generate_204`，并重连一次网络，当次开机就能通过。地址存在安卓里，之后开机直接用它。小米也不通（宿主本身没网）时删掉这项设置，下次开机还从默认检测起步。改用小米后，小米能看到检测请求和来源 IP。结果在 logcat 标签 `modavd-netprobe` 下。其余镜像不检查、不改。
 
 仅当 Android 显示联网受限且日志确认仅原 HTTPS 探测地址不可达时，在 `[guest]` 段添加你信任、返回 HTTP `204` 的公网 HTTPS 地址（不含账号、查询参数或片段）：
 

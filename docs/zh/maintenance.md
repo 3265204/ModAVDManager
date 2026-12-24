@@ -65,7 +65,7 @@ Apple Silicon 原生构建暂未接入远端发布资产（远端检查返回 `u
 
 ## 补全 Google 组件
 
-Google 的 `adb`（`platform-tools 37.0.1`）和系统镜像受《Android SDK 许可协议》约束，不随 ModAVD 分发，需通过 `modavd components fetch` 或管理器「组件 → 补全组件」下载。
+Google 的 `adb`（`platform-tools 37.0.1`）和系统镜像受《Android SDK 许可协议》约束，不随 ModAVD 分发，需通过 `modavd components fetch` 或管理器「组件 → 下载组件」下载。
 
 | 平台 | `components fetch` 支持情况 | 补全内容 |
 | --- | --- | --- |
@@ -105,13 +105,13 @@ Google 的 `adb`（`platform-tools 37.0.1`）和系统镜像受《Android SDK �
 经典引擎镜像自带 Play 服务但无商店，需通过五个文件（商店、Google 签名 Play 服务、GSF、合作伙伴设置、商店 fs-verity 证书）写入执行桥的可写系统覆盖层：
 
 1. **准备五个文件**（保存在 `sdk\playstore\`，不计入必需组件）：
-   - **导入自有文件**：Windows 上已不再提供 Android 14 商店下载。使用 `modavd components import-playstore <文件或文件夹>…`（或在管理器中选择「使用我自己的文件」），传入官方 `x86_64-34_r14.zip`（1,510,752,654 字节）或五个独立文件本身。文件仅读取、不下载、不问许可，任何不匹配或缺失都会拒收（退出码 `9`）。
+   - **导入自有文件**：Windows 上已不再提供 Android 14 商店下载。使用 `modavd components import-playstore <文件或文件夹>…`（或在管理器「组件 → 可选组件」中点击「选择文件…」，存在安卓 14 实例时显示），传入官方 `x86_64-34_r14.zip`（1,510,752,654 字节）或五个独立文件本身。文件仅读取、不下载、不问许可，任何不匹配或缺失都会拒收（退出码 `9`）。
 2. **安装 / 卸载**：
    - `modavd playstore <i> install`：要求实例具备执行桥且根目录已有五个文件。安装会替换测试签名组件、隐藏镜像占位应用 `LicenseChecker` 并冷启动一次。
    - `modavd playstore <i> uninstall`：停用商店、移除更新与文件、冷启动后恢复占位应用。安装商店后须先卸载商店才能卸载执行桥。
    - 若安装中途失败且无法完全回滚，状态会标记为 `partial`，可再执行 `install` 补全或 `uninstall` 移除。
 3. **未认证设备处理**：
-   - 实例未通过 Play 保护认证时，在线执行 `modavd playstore <i> gsfid`（或管理器「更多操作 → 复制 GSF ID」），获取十进制 / 十六进制 ID 后前往 <https://www.google.com/android/uncertified/> 登记。若提示 `no_gsf_id`，请保持联网等待 1–2 分钟重试。
+   - 实例未通过 Play 保护认证时，在线执行 `modavd playstore <i> gsfid`获取十进制 / 十六进制 ID，然后前往 <https://www.google.com/android/uncertified/> 登记。也可以在管理器的实例设置中打开「Play 商店」，按页面下方的步骤复制编号并打开登记页面。若提示 `no_gsf_id`，请保持联网等待 1–2 分钟重试。
    - 依赖 Play Integrity 的游戏多半无法通过校验（镜像为 userdebug 测试密钥）。
 
 ## KernelSU（实验）
@@ -120,7 +120,7 @@ Google 的 `adb`（`platform-tools 37.0.1`）和系统镜像受《Android SDK �
 > 第三方 KernelSU 模块在客体内以 **root 权限**运行，请仅使用可信来源。启用后客体原有 root 痕迹仍在，并会新增 KernelSU 管理应用与内核模块等特征，部分游戏可能拒绝运行或处罚账号。
 
 - **Windows 经典引擎（Android 14，API 34）**：
-  1. 准备组件（5 个文件：`kernelsu.ko`、`ksuinit`、`ksud`、KernelSU Manager APK、`meta-overlayfs.zip`）：在管理器「组件 → 可选组件」下载，或单独运行 `modavd components fetch --kernelsu`（官方 LKM 来自 [ModAVDKernelSU](https://github.com/ModAVD/ModAVDKernelSU/releases) 并核对大小与 SHA-256；**不可**与 `--engine`、`--accept-license`、`--mirror` 等其他 `fetch` 选项组合，否则返回 `usage`、退出码 `2`）。自编模块可通过 `modavd components import-ksu <文件或文件夹>… --lkm-sha256 <SHA256>` 导入，须匹配完整内核版本。
+  1. 准备组件（5 个文件：`kernelsu.ko`、`ksuinit`、`ksud`、KernelSU Manager APK、`meta-overlayfs.zip`）：在管理器「组件 → 可选组件」下载（存在安卓 14 实例时显示），或单独运行 `modavd components fetch --kernelsu`（官方 LKM 来自 [ModAVDKernelSU](https://github.com/ModAVD/ModAVDKernelSU/releases) 并核对大小与 SHA-256；**不可**与 `--engine`、`--accept-license`、`--mirror` 等其他 `fetch` 选项组合，否则返回 `usage`、退出码 `2`）。自编模块可通过 `modavd components import-ksu <文件或文件夹>… --lkm-sha256 <SHA256>` 导入，须匹配完整内核版本。
   2. 为单台实例启用与管理模块：
 
      ```powershell
@@ -131,6 +131,8 @@ Google 的 `adb`（`platform-tools 37.0.1`）和系统镜像受《Android SDK �
      modavd ksu 0 module remove <id> [--no-reboot]
      ```
   3. 异常恢复与卸载：运行 `modavd ksu 0 uninstall` 恢复原版启动（默认保留客体应用和数据）；加 `--purge --yes` 可同时清理受管理的 KernelSU 专用数据与管理应用（保留共享模块目录）。
+
+  以上操作也可以在管理器的实例设置中打开「KernelSU」完成：启用、查看和安装或卸载模块、停用。停用后仍可在此页面删除保留的 KernelSU 应用和授权记录。
 - **Windows 新引擎（Android 17）**：KernelSU 随整包提供，默认用于向 `adb shell` 提供 root。应用 Root 与关闭选项见[实例设置：应用 Root](instances.md#应用-root新引擎) 及 `modavd.toml` 的 `next_kernelsu`。
 - **Linux Next**：可选功能的组件目录与启用条件见 [Linux 指南](linux.md#机型和-arm64-转译)。
 

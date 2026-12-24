@@ -16,6 +16,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"modavd/internal/engine"
 	"modavd/internal/errs"
@@ -1093,35 +1094,23 @@ type CreateOptions struct {
 	Creating bool
 }
 
-// Create writes mas_<i>.ini and mas_<i>.avd\config.ini exactly like AUTO-MAS create_instance_files (template +
-// avd.id, avd.name, avd.ini.displayname, disk.dataPartition.size=<n>G, hw.cpu.ncore, hw.ramSize=<n>M (the new engine: a plain
-// <n>), hw.lcd.width,
-// hw.lcd.height, hw.lcd.density, hw.lcd.vsync, image.sysdir.1 appended in that order; the .ini holds
-// avd.ini.encoding, path=<absolute dir>, path.rel=avd\mas_<i>.avd, target) and sets instances.<i> = memoryMb,
-// initialized=false, createdAt (local ISO seconds). Options must already be validated. errs.InvalidArgument for a
-// bad index, errs.AlreadyExists when the .ini or the directory exists.
-//
-// "Appended" is a dict update: hw.lcd.vsync is already in the template, so it keeps its place there. The options are
-// checked again anyway (same rules as ValidateOptions / ValidateFPS; zero values fail). Before writing anything
-// mas-avd.json must be readable, and when it cannot be updated (or the .ini written after it fails) the new files
-// are removed again, so a failed Create leaves nothing behind (AUTO-MAS would keep the files, or overwrite an
-// unreadable mas-avd.json).
-func Create(r *root.Root, i int, opt CreateOptions) (*Instance, error) {
-	if !root.ValidIndex(i) {
-		return nil, errs.Newf(errs.InvalidArgument, "实例编号 %d 不可用（只能是 0–9，5 除外）", i)
-	}
-	spec, err := CreateSpec(opt.Engine)
-	if err != nil {
-		return nil, err
-	}
-	if opt.DataEncryption, err = NormalizeDataEncryption(opt.DataEncryption); err != nil {
-		return nil, err
-	}
+// ConfigForArchivedInstance builds a host-local configuration, accepting an existing Next
+// refresh rate that is valid for boot even if it is no longer offered for new instances.
+func ConfigForArchivedInstance(i int, spec engine.Spec, opt CreateOptions) (*Ini, error) {
+	return configForNewInstance(i, spec, &opt, true)
+}
+
+func configForNewInstance(i int, spec engine.Spec, opt *CreateOptions, saved bool) (*Ini, error) {
 	memory, cpu, dataGB, err := ValidateOptionsFor(spec.Kind, &opt.MemoryMB, &opt.CPU, &opt.DataPartitionGB)
 	if err != nil {
 		return nil, err
 	}
-	fps, _, err := ValidateFPSFor(spec.Kind, &opt.FPS)
+	var fps int
+	if saved && spec.Kind == engine.Next {
+		fps, err = nextFPSSetting(strconv.Itoa(opt.FPS))
+	} else {
+		fps, _, err = ValidateFPSFor(spec.Kind, &opt.FPS)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -1145,19 +1134,6 @@ func Create(r *root.Root, i int, opt CreateOptions) (*Instance, error) {
 		return nil, err
 	}
 	name := root.AvdName(i)
-	dir, iniPath := Dir(r, i), IniPath(r, i)
-	if pathExists(iniPath) || pathExists(dir) {
-		return nil, errs.Newf(errs.AlreadyExists, "实例 %s 已存在", name)
-	}
-	if _, err := r.ReadMetadata(); err != nil {
-		return nil, err
-	}
-	if spec.Setup == engine.SetupModules {
-		if err := requireNextParts(r, spec); err != nil {
-			return nil, err
-		}
-	}
-
 	title := opt.Title
 	if title == "" {
 		title = name
@@ -1197,6 +1173,53 @@ func Create(r *root.Root, i int, opt CreateOptions) (*Instance, error) {
 	} {
 		cfg.Set(kv[0], kv[1])
 	}
+	return cfg, nil
+}
+
+// Create writes mas_<i>.ini and mas_<i>.avd\config.ini exactly like AUTO-MAS create_instance_files (template +
+// avd.id, avd.name, avd.ini.displayname, disk.dataPartition.size=<n>G, hw.cpu.ncore, hw.ramSize=<n>M (the new engine: a plain
+// <n>), hw.lcd.width,
+// hw.lcd.height, hw.lcd.density, hw.lcd.vsync, image.sysdir.1 appended in that order; the .ini holds
+// avd.ini.encoding, path=<absolute dir>, path.rel=avd\mas_<i>.avd, target) and sets instances.<i> = memoryMb,
+// initialized=false, createdAt (local ISO seconds). Options must already be validated. errs.InvalidArgument for a
+// bad index, errs.AlreadyExists when the .ini or the directory exists.
+//
+// "Appended" is a dict update: hw.lcd.vsync is already in the template, so it keeps its place there. The options are
+// checked again anyway (same rules as ValidateOptions / ValidateFPS; zero values fail). Before writing anything
+// mas-avd.json must be readable, and when it cannot be updated (or the .ini written after it fails) the new files
+// are removed again, so a failed Create leaves nothing behind (AUTO-MAS would keep the files, or overwrite an
+// unreadable mas-avd.json).
+func Create(r *root.Root, i int, opt CreateOptions) (*Instance, error) {
+	if !root.ValidIndex(i) {
+		return nil, errs.Newf(errs.InvalidArgument, "实例编号 %d 不可用（只能是 0–9，5 除外）", i)
+	}
+	spec, err := CreateSpec(opt.Engine)
+	if err != nil {
+		return nil, err
+	}
+	if opt.DataEncryption, err = NormalizeDataEncryption(opt.DataEncryption); err != nil {
+		return nil, err
+	}
+	cfg, err := configForNewInstance(i, spec, &opt, false)
+	if err != nil {
+		return nil, err
+	}
+	memory, _ := (&Instance{Config: cfg}).MemoryMB()
+	title := cfg.Value("avd.ini.displayname")
+	name := root.AvdName(i)
+	dir, iniPath := Dir(r, i), IniPath(r, i)
+	if pathExists(iniPath) || pathExists(dir) {
+		return nil, errs.Newf(errs.AlreadyExists, "实例 %s 已存在", name)
+	}
+	if _, err := r.ReadMetadata(); err != nil {
+		return nil, err
+	}
+	if spec.Setup == engine.SetupModules {
+		if err := requireNextParts(r, spec); err != nil {
+			return nil, err
+		}
+	}
+
 	ini := NewIni()
 	ini.Set("avd.ini.encoding", "UTF-8")
 	ini.Set("path", dir)
@@ -1223,7 +1246,7 @@ func Create(r *root.Root, i int, opt CreateOptions) (*Instance, error) {
 		return nil, errs.Wrap(errs.Internal, err, fmt.Sprintf("建不了目录 %s：%v", dir, err))
 	}
 	rollback := func() {
-		os.RemoveAll(dir)
+		RemoveTree(dir)
 		os.Remove(iniPath)
 	}
 	if err := WriteIni(filepath.Join(dir, "config.ini"), cfg); err != nil {
@@ -1511,6 +1534,7 @@ func FreeIndex(plan root.PortPlan, existing map[int]bool, busy func(ports []int)
 }
 
 type UpdateOptions struct {
+	DeviceNames
 	DeviceProfile *string
 	Title         *string
 	MemoryMB      *int
@@ -1581,6 +1605,14 @@ func Update(r *root.Root, i int, opt UpdateOptions) (map[string]any, error) {
 			return nil, errs.New(errs.Unsupported, "这个系统镜像不支持改数据盘大小或磁盘模式")
 		}
 	}
+	if opt.DeviceNames.Changed() {
+		if in.Engine != engine.Next || !DeviceNamesSupported(in.Engine.Runtime().Process) {
+			return nil, errs.New(errs.Unsupported, "CPU 和 GPU 名称设置仅适用于 Windows 和 Linux 新引擎")
+		}
+		if err := opt.DeviceNames.Validate(); err != nil {
+			return nil, err
+		}
+	}
 	if opt.DeviceProfile != nil {
 		if in.Engine != engine.Next {
 			return nil, errs.New(errs.Unsupported, "机型预设仅适用于新引擎")
@@ -1593,7 +1625,7 @@ func Update(r *root.Root, i int, opt UpdateOptions) (map[string]any, error) {
 		return nil, soundModeInvalid()
 	}
 	// Sound alone also works with an old out-of-range data disk.
-	if opt.Sound != nil && opt.DeviceProfile == nil && opt.Title == nil && opt.MemoryMB == nil && opt.CPU == nil && opt.FPS == nil &&
+	if opt.Sound != nil && !opt.DeviceNames.Changed() && opt.DeviceProfile == nil && opt.Title == nil && opt.MemoryMB == nil && opt.CPU == nil && opt.FPS == nil &&
 		opt.Resolution == nil && opt.DPI == nil && opt.Orientation == nil && opt.DataPartitionGB == nil && !opt.DataDiskAuto {
 		if _, err := r.ReadMetadata(); err != nil {
 			return nil, err
@@ -1692,6 +1724,11 @@ func Update(r *root.Root, i int, opt UpdateOptions) (map[string]any, error) {
 	}
 
 	var changes [][2]string
+	for _, f := range opt.DeviceNames.Fields() {
+		if f.Value != nil {
+			changes = append(changes, [2]string{"modavd." + f.Key, *f.Value})
+		}
+	}
 	if opt.DeviceProfile != nil {
 		changes = append(changes, [2]string{deviceProfileKey, *opt.DeviceProfile})
 	}
@@ -1763,6 +1800,11 @@ func Update(r *root.Root, i int, opt UpdateOptions) (map[string]any, error) {
 		}
 	}
 	applied := map[string]any{}
+	for _, f := range opt.DeviceNames.Fields() {
+		if f.Value != nil {
+			applied[f.Key] = *f.Value
+		}
+	}
 	if opt.DeviceProfile != nil {
 		applied["device_profile"] = *opt.DeviceProfile
 	}
@@ -1892,6 +1934,19 @@ func Delete(r *root.Root, i int) error {
 	return err
 }
 
+// RemoveTree deletes dir and what is in it. Windows does not delete a file that somebody has open, and one of an instance may
+// be open for a moment: the list of instances is read all the time, and virus scanners look at what has just changed. So it is
+// tried again for a good second before that is an error; what is gone by then stays gone.
+func RemoveTree(dir string) error {
+	for wait := 20 * time.Millisecond; ; wait *= 2 {
+		err := os.RemoveAll(dir)
+		if err == nil || wait > 700*time.Millisecond {
+			return err
+		}
+		time.Sleep(wait)
+	}
+}
+
 func deleteInstanceFiles(r *root.Root, i int) error {
 	dir := Dir(r, i)
 	if fi, err := os.Lstat(dir); err == nil {
@@ -1899,7 +1954,7 @@ func deleteInstanceFiles(r *root.Root, i int) error {
 			return errs.Newf(errs.Unsupported, "实例目录 %s 是链接，不能跟着它删除", dir).
 				WithAdvice("请手动删除这个链接和它指向的数据")
 		}
-		if err := os.RemoveAll(dir); err != nil {
+		if err := RemoveTree(dir); err != nil {
 			return errs.Wrap(errs.Internal, err, fmt.Sprintf("删除 %s 失败：%v", dir, err)).
 				WithAdvice("可能有文件正被占用（实例还开着？）；关掉占用它的程序后再试")
 		}

@@ -52,15 +52,24 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 	}
 	needConsoleFallback := rooted
 	if !rooted {
+		var state string
+		if running && !settings.Unreadable() && !appRootInvalid {
+			state, err = m.appRootService().SettleCleared(inst, p)
+			if err != nil {
+				m.Log.Warnf("实例 %d 应用 root 设置尚未生效：%v", i, err)
+			}
+		} else {
+			state, _ = readAppRoot(inst)
+		}
 		if appRoot {
 			m.Log.Warnf("给应用 root 需要 KernelSU，请将 next_kernelsu 改为 on 或 auto 并重新开机")
-		} else if state, _ := readAppRoot(inst); state != "" && !appRootInvalid {
+		} else if state != "" && !appRootInvalid {
 			m.Log.Warnf("待清除授权并重启，需带 KernelSU 开机")
 		}
 		m.Log.Infof("实例 %d 没带 root 底座，跳过 linker64 别名、语言设置、原生桌面移除、内核日志调节和应用启动预读", i)
 	} else if inst.NextPlay() {
 		ksu := trace.Begin("kernel-su")
-		boot, err := m.ensureNextKernelSU(ctx, inst, mode, prog, opts, settings.NextBalloon != "off", settings.NextMinitouch != "off")
+		boot, err := m.ensureNextKernelSU(ctx, inst, mode, prog, opts, settings.NextBalloon != "off", settings.NextMinitouch != "off" || settings.NextWiFi != "off")
 		ksu.Finish(err)
 		if err != nil {
 			if ctx.Err() != nil {
@@ -123,9 +132,20 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 		}
 		needConsoleFallback = !boot.consoleQuiet
 		if mode == setupLaunched {
-			m.ksuService().CheckBootModel(ctx, inst)
+			ksuService := m.ksuService()
+			ksuService.CheckBootModel(ctx, inst)
+			ksuService.CheckBootNames(ctx, inst)
 		}
 		r.nextServices = boot.services
+		if inst.Engine.Runtime().Process == engine.WindowsNextProcess {
+			if settings.NextWiFi != "off" {
+				trace.Run("wifi", func() { m.guestTune().SetupNextWiFi(ctx, i) })
+			}
+			// Mobile data remains available as a fallback even with Wi-Fi enabled.
+			if mode == setupLaunched || mode == setupNextRebooted {
+				trace.Run("data-alerts", func() { m.guestTune().SetupNextDataAlerts(ctx, i) })
+			}
+		}
 	}
 	// Before the setup, which then runs at the raised priority too.
 	trace.Run("host-scheduling", func() { m.tuneNextHost(inst, p, running, logPath, settings) })
@@ -166,7 +186,7 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 			Basic:               func() adb.Result { return m.shell(ctx, i, "svc bluetooth disable", 0) },
 			DisablePreinstalled: disable,
 			Launcher:            func() string { return m.guestHome().Install(ctx, i, inst.Engine, rooted) },
-			Renderer:            func(mode string) (string, bool, bool) { return m.guestTune().RendererState(ctx, i, mode) },
+			Renderer:            func(mode string) (string, bool, bool) { return m.guestTune().RendererState(ctx, inst, mode) },
 		},
 		Check: func() error {
 			if err := ctxErr(ctx); err != nil {

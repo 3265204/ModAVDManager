@@ -279,9 +279,15 @@ func TestOpenFolders(t *testing.T) {
 	// the project page: a fixed address, never one the page names
 	expectError(t, h.do("POST", "/api/open", `{"what":"homepage","url":"https://example.invalid/"}`), 400, errs.Usage)
 	expect(t, h.do("POST", "/api/open", `{"what":"homepage"}`), 200, nil)
+	expect(t, h.do("POST", "/api/open", `{"what":"uncertified"}`), 200, nil)
+	expect(t, h.do("POST", "/api/open", `{"what":"windows-features"}`), 200, nil)
+	expect(t, h.do("POST", "/api/open", `{"what":"firewall"}`), 200, nil)
+	expectError(t, h.do("POST", "/api/open", `{"what":"module-source","url":"https://example.invalid/"}`), 400, errs.Usage)
+	expect(t, h.do("POST", "/api/open", `{"what":"module-source"}`), 200, nil)
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	want := []string{r.Dir, r.LogsDir(), inst, "https://github.com/ModAVD/ModAVD"}
+	want := []string{r.Dir, r.LogsDir(), inst, "https://github.com/ModAVD/ModAVD", "https://www.google.com/android/uncertified/",
+		filepath.Join(os.Getenv("SystemRoot"), "System32", "OptionalFeatures.exe"), "firewall", "https://github.com/ModAVD/ModAVDRemote"}
 	if strings.Join(h.opened, "|") != strings.Join(want, "|") {
 		t.Fatalf("opened %v, want %v", h.opened, want)
 	}
@@ -328,7 +334,7 @@ func TestInstallUpload(t *testing.T) {
 	body, ct := multipartBody(t, "apk", "游戏 1.2.apk", "PK\x03\x04 fake apk")
 	var j jobView
 	expect(t, h.do("POST", "/api/instances/3/install", body, withHeader("Content-Type", ct)), http.StatusAccepted, &j)
-	if j.Kind != kindInstall || j.Index != 3 {
+	if j.Kind != kindInstall || j.Index != 3 || j.Target != "游戏 1.2.apk" {
 		t.Fatalf("install job %+v", j)
 	}
 	var done struct {

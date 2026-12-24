@@ -58,6 +58,7 @@ internal/ui/install.go	server.handleInstall	os.RemoveAll	2	2	2
 internal/ui/kernelsu.go	receiveBoundedImport	os.RemoveAll	1	1	1
 internal/ui/kernelsu.go	server.handleImportKernelSU	os.RemoveAll	2	2	2
 internal/ui/kernelsu.go	server.handleKernelSUModuleInstall	os.RemoveAll	2	2	2
+internal/ui/phone.go	server.handleRemoteImport	os.RemoveAll	1	1	1
 internal/ui/playstore.go	receiveImport	os.RemoveAll	1	1	1
 internal/ui/playstore.go	saveImportPart	os.OpenFile	1	1	1
 internal/ui/playstore.go	server.handleImportPlayStore	os.RemoveAll	2	2	2
@@ -88,7 +89,7 @@ internal/emu/engine.go	engineCaps	root.CurrentPlatform	1	1	1
 internal/emu/manager.go	Manager.RootInfo	root.CurrentPlatform	6	6	6
 
 [N2] SDK creation, legacy visibility, registration and encryption still depend on platform defaults.
-internal/avd/avd.go	Create	root.CurrentPlatform	1	1	1
+internal/avd/avd.go	configForNewInstance	root.CurrentPlatform	1	1	1
 internal/avd/avd.go	CreateSpec	root.CurrentPlatform	1	1	1
 internal/avd/avd.go	Delete	root.CurrentPlatform	1	1	1
 internal/avd/avd.go	Instance.VisibleOnHost	root.CurrentPlatform	1	1	1
@@ -136,7 +137,7 @@ internal/emu/diag/screenshot_shm.go	WarnStaleScreenshotShm	root.CurrentPlatform	
 
 [N3] Existing backend ADB, proxy metadata and stop coordination.
 internal/ui/backend.go	managerBackend.AdbRun	adb.Client.Run	1	1	1
-internal/ui/handlers.go	server.handleStop	runtime.GOOS	2	2	2
+internal/ui/handlers.go	server.stopInstanceJob	runtime.GOOS	2	2	2
 internal/ui/jobs.go	server.stopStarts	runtime.GOOS	1	1	1
 internal/ui/proxy.go	server.persistProxyPackages	root.Root.EditInstanceMetaContext	1	1	1
 internal/ui/shotrotation.go	watchDisplayRotation	adb.BinaryShell.Close	1	1	1
@@ -169,7 +170,6 @@ internal/emu/smart_memory.go	smartMemorySupported	root.CurrentPlatform	1	1	1
 internal/emu/start.go	Manager.start	root.CurrentPlatform	2	2	2
 internal/emu/start.go	Manager.startBooted	root.CurrentPlatform	1	1	1
 internal/emu/stop_backend.go	Manager.stopOpsFor	root.CurrentPlatform	1	1	1
-internal/emu/watch/bootwatch.go	RunBootWatch	runtime.GOOS	1	1	1
 internal/emu/watch/reswatch.go	Service.SetupResWatch	root.CurrentPlatform	1	1	1
 
 [N3] Existing log rotation and atomic writes still live with the shared boot formats.
@@ -413,6 +413,11 @@ internal/update/updater.go	unsupportedUpdatePlatform	root.CurrentPlatform	2	2	2
 internal/macos/generation_darwin.go	OpenGenerationStore	posix/generation.OpenStore	1	0	0
 internal/macos/generation_darwin.go	import	modavd/internal/posix/generation	1	0	0
 
+[adapter] The Linux desktop opens manager-selected folders and the fixed project URL.
+internal/ui/open_linux.go	shellOpen	os/exec.Cmd.Start	0	1	0
+internal/ui/open_linux.go	shellOpen	os/exec.Cmd.Wait	0	1	0
+internal/ui/open_linux.go	shellOpen	os/exec.Command	0	1	0
+
 [adapter] Guest-side Linux proxy starts its daemon and applies routing rules.
 internal/appproxy/daemon_linux.go	cmdStart	os/exec.Cmd.Start	0	1	0
 internal/appproxy/daemon_linux.go	cmdStart	os/exec.Command	0	1	0
@@ -459,6 +464,7 @@ internal/host/windows.go	MoveFileReplaceThrough	win.MoveFileReplaceThrough	0	0	1
 internal/host/windows.go	ReplaceFileDurable	win.MoveFileReplaceThrough	0	0	1
 internal/host/windows.go	RunBound	win.RunBound	0	0	1
 internal/host/windows.go	SetEmulatorWindowsVisible	win.SetEmulatorWindowsVisible	0	0	1
+internal/host/windows.go	RaiseWindow	win.RaiseWindow	0	0	1
 internal/host/windows.go	SetWindowProgramWindowsVisible	win.SetWindowProgramWindowsVisible	0	0	1
 internal/host/windows.go	SpawnHelperMain	win.SpawnHelperMain	0	0	1
 internal/host/windows.go	StartDetached	win.StartDetached	0	0	1
@@ -481,6 +487,11 @@ internal/testutil/guestsh.go	SkipGuestShellOnWindows	runtime.GOOS	1	1	1
 internal/testutil/userdirs.go	RunWithTempUserDirs	runtime.GOOS	1	1	1
 internal/tools/macossdk/main.go	run	runtime.GOARCH	1	1	1
 internal/tools/macossdk/main.go	run	runtime.GOOS	1	1	1
+
+[adapter] The remote access module a user imports is a child of the manager for the phone port, not a part of the engine.
+internal/remotemodule/start_windows.go	Start	win.Bound.Kill	0	0	1
+internal/remotemodule/start_windows.go	Start	win.Bound.Wait	0	0	1
+internal/remotemodule/start_windows.go	Start	win.StartBound	0	0	1
 
 [adapter] macOS desktop, diagnostics, launch and hardware probes call system programs.
 internal/macos/desktop_darwin.go	LaunchManagerWindow	os/exec.Cmd.Start	1	0	0

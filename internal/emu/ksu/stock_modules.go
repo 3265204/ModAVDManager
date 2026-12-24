@@ -10,10 +10,11 @@ import (
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/instsettings"
+	"modavd/internal/kernelsu"
 )
 
 // Auto means stock on Linux, even when the optional files have been installed.
-// A preset, Digitalis or linker aliases must also be selected to load the ramdisk.
+// A preset, CPU or GPU names, Digitalis or linker aliases must also be selected to load the ramdisk.
 func stockKernelSUOptIn(in *avd.Instance, settings instsettings.Settings) bool {
 	return in.NextPlay() && in.Engine.Runtime().Process == engine.LinuxNextProcess &&
 		!settings.Unreadable() && !settings.Invalid(instsettings.KeyNextKernelSU) &&
@@ -22,7 +23,7 @@ func stockKernelSUOptIn(in *avd.Instance, settings instsettings.Settings) bool {
 
 // StockModules is the set of optional modules selected for a Linux Next boot.
 type StockModules struct {
-	Profile, Digitalis, Linker bool
+	Profile, Digitalis, Linker bool // Profile: the device model, the CPU and GPU names or both
 }
 
 func (m StockModules) Any() bool { return m.Profile || m.Digitalis || m.Linker }
@@ -34,7 +35,7 @@ func SelectStockModules(in *avd.Instance, settings instsettings.Settings) StockM
 	}
 	_, profile := avd.LookupDeviceProfile(in.DeviceProfile())
 	return StockModules{
-		Profile: profile,
+		Profile: profile || in.DeviceNames().HasValues(),
 		Digitalis: !settings.Invalid(instsettings.KeyNextTranslator) &&
 			settings.Source(instsettings.KeyNextTranslator) == instsettings.File && settings.NextTranslator == "digitalis",
 		Linker: settings.NextLinkerAlias && !settings.Invalid(instsettings.KeyNextLinkerAlias) &&
@@ -80,20 +81,32 @@ func (s Service) PrepareStockModules(ctx context.Context, in *avd.Instance, modu
 	if !modules.Profile {
 		return reason, nil
 	}
-	profileRestart, err := EnsureStockProfile(guest, profile, dir, trace)
-	if err != nil {
-		return "", errs.WithBootResult(
-			errs.Wrap(errs.LaunchFailed, err, "新引擎 KernelSU 初始化失败："+err.Error()),
-			errs.BootResultKernelSUSetupFailed)
-	}
-	if profileRestart {
-		if reason == "" {
+	selected, ok := avd.LookupDeviceProfile(in.DeviceProfile())
+	names := in.DeviceNames()
+	for _, module := range []struct {
+		enabled bool
+		ensure  func(GuestIO, kernelsu.Profile, string, Trace) (bool, error)
+	}{{ok, EnsureStockProfile}, {names.HasValues(), EnsureDeviceNames}} {
+		if !module.enabled {
+			continue
+		}
+		staged, err := module.ensure(guest, profile, dir, trace)
+		if err != nil {
+			return "", errs.WithBootResult(
+				errs.Wrap(errs.LaunchFailed, err, "新引擎 KernelSU 初始化失败："+err.Error()),
+				errs.BootResultKernelSUSetupFailed)
+		}
+		if staged && reason == "" {
 			reason = profileRestartReason
 		}
+	}
+	if reason != "" {
 		return reason, nil
 	}
-	selected, ok := avd.LookupDeviceProfile(in.DeviceProfile())
-	if !ok || !s.bootModelMatches(ctx, in, selected) {
+	if name := s.missingBootName(ctx, in); name != "" {
+		return "", errs.WithBootResult(errs.Newf(errs.LaunchFailed, "实例 %d 未应用 CPU 或 GPU 名称（%s），请检查 KernelSU 和 ANGLE，或清空名称后冷启动", in.Index, name), errs.BootResultKernelSUSetupFailed)
+	}
+	if ok && !s.bootModelMatches(ctx, in, selected) {
 		return "", errs.WithBootResult(
 			errs.Newf(errs.LaunchFailed, "实例 %d：Android 未应用所选机型 %s，请检查 KernelSU 或恢复默认后冷启动", in.Index, in.DeviceProfile()),
 			errs.BootResultKernelSUSetupFailed)

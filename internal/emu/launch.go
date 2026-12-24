@@ -218,6 +218,12 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 	o.NextRamdisk = ramdisk
 	o.NextServiceID = serviceID
 	o.NextDeviceProfile = inst.DeviceProfile()
+	if spec.Process == engine.WindowsNextProcess || stock.Profile {
+		o.NextDeviceNames = inst.DeviceNames()
+		if err := o.NextDeviceNames.Validate(); err != nil {
+			return nil, err
+		}
+	}
 	o.NextLinkerAlias = stock.Linker
 	if stock.Digitalis {
 		o.NextDigitalis = ksu.DigitalisDigest
@@ -233,6 +239,7 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 		span.End("omitted")
 	}
 	o.NextMinitouch = m.nextMinitouchEnabled(modules, settings, ramdisk)
+	o.NextWiFi = m.nextWiFiEnabled(modules, settings, ramdisk)
 	args, err := launchArgsFor(k, inst, port, memoryMB, o, m.qemuPassthroughArgs(k, inst, settings)...)
 	if err != nil {
 		return nil, err
@@ -272,6 +279,11 @@ func (m *Manager) nextBalloonEnabled(settings instsettings.Settings, ramdisk str
 // and relabels the primary touchscreen node during post-fs-data.
 func (m *Manager) nextMinitouchEnabled(modules bool, settings instsettings.Settings, ramdisk string) bool {
 	return modules && ramdisk != "" && settings.NextKernelSU != "off" && settings.NextMinitouch == "on"
+}
+
+// Only the Play KernelSU modavd module makes wlan0 from the second NIC.
+func (m *Manager) nextWiFiEnabled(modules bool, settings instsettings.Settings, ramdisk string) bool {
+	return modules && ramdisk != "" && settings.NextKernelSU != "off" && settings.NextWiFi == "on"
 }
 
 // qemuPassthroughArgs keeps the classic engine's synchronous-I/O globals

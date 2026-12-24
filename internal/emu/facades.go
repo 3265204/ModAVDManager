@@ -837,6 +837,10 @@ func (m *Manager) SourcePlayers(ctx context.Context, target int) ([]gamesource.P
 	return m.gameImporter().SourcePlayers(ctx, target)
 }
 
+func (m *Manager) ADBSource(ctx context.Context, port int) (gamesource.Player, error) {
+	return m.gameImporter().ADBSource(ctx, port)
+}
+
 func (m *Manager) SourcePackages(ctx context.Context, source gamesource.Source) ([]string, error) {
 	return m.gameImporter().SourcePackages(ctx, source)
 }
@@ -1315,7 +1319,11 @@ func (m *Manager) creationAttempt() provision.Attempt {
 	}
 }
 func (m *Manager) allocator() provision.Allocator {
-	return provision.Allocator{Root: m.Root, DiskFree: hostDiskFree}
+	return provision.Allocator{Root: m.Root, DiskFree: hostDiskFree, CreateLockHeld: func(i int) bool {
+		// The Windows probe can create its lock file. Do not materialize locks
+		// for unused slots merely by looking for an available index.
+		return fileOrDirExists(m.lockPath(i, "create")) && m.creationAttempt().Held(i)
+	}}
 }
 func (m *Manager) FreeIndex() (int, error)          { return m.allocator().FreeIndex() }
 func (m *Manager) FreeIndexes(n int) ([]int, error) { return m.allocator().FreeIndexes(n) }
@@ -1646,6 +1654,16 @@ func init() {
 	emuwatch.ShareDefaultAdbServer = func(ctx context.Context, console int) (bool, error) {
 		return shareDefaultAdbServer(ctx, console)
 	}
+}
+
+// HostMemory is the physical memory of this computer in bytes and how much of it is available now; zeros where the system
+// does not say (read on Windows only).
+func HostMemory() (total, available uint64) {
+	m, err := systemMemory()
+	if err != nil {
+		return 0, 0
+	}
+	return m.TotalPhys, m.AvailPhys
 }
 
 // Hooks set in init so watchService does not statically reference Start/overlay (avoids init cycles).
@@ -3360,14 +3378,15 @@ func (m *Manager) setupOrientation(ctx context.Context, inst *avd.Instance, orie
 }
 
 // firstBootInit binds the SDK initialization to the already selected guest.
-func (m *Manager) firstBootInit(ctx context.Context, i int, gpuMode string) {
+func (m *Manager) firstBootInit(ctx context.Context, inst *avd.Instance, gpuMode string) {
+	i := inst.Index
 	emuboot.InitializeSDK(ctx, m.Root, i, gpuMode, m.Log, emuboot.ClassicInitialization{
 		Basic: func() adb.Result {
 			return m.shell(ctx, i, "svc bluetooth disable ; settings put secure immersive_mode_confirmations confirmed", 0)
 		},
 		DisablePreinstalled: func() string { return m.guestTune().DisableClassicPreinstalled(ctx, i) },
 		Launcher:            func() string { return m.guestHome().Install(ctx, i, engine.Classic, true) },
-		Renderer:            func(mode string) (string, bool, bool) { return m.guestTune().RendererState(ctx, i, mode) },
+		Renderer:            func(mode string) (string, bool, bool) { return m.guestTune().RendererState(ctx, inst, mode) },
 	})
 }
 

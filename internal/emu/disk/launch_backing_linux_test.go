@@ -1,6 +1,6 @@
 //go:build linux
 
-package disk
+package disk_test
 
 import (
 	"context"
@@ -14,6 +14,7 @@ import (
 
 	"modavd/internal/avd"
 	"modavd/internal/emu/boot"
+	"modavd/internal/emu/disk"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/jsonord"
@@ -92,17 +93,17 @@ func TestLinuxNextKeyDiskCaseOnlyMove(t *testing.T) {
 		before[p] = string(b)
 	}
 	backing := previous
-	key := KeyOverlay{Path: overlay, Base: base}
+	key := disk.KeyOverlay{Path: overlay, Base: base}
 	key.Run = func(_ context.Context, _ time.Duration, args ...string) ([]byte, []byte, int, error) {
 		if !slices.Equal(args, []string{"info", "--output=json", overlay}) {
 			t.Fatalf("unexpected disk operation: %v", args)
 		}
-		b, err := json.Marshal(QemuImgInfoResult{
+		b, err := json.Marshal(disk.QemuImgInfoResult{
 			Format: "qcow2", VirtualSize: 7, BackingFilename: backing, BackingFilenameFmt: "raw",
 		})
 		return b, nil, 0, err
 	}
-	s := &Service{Root: r, Initialized: func(i int) bool { return boot.Initialized(r, i) }}
+	s := &disk.Service{Root: r, Initialized: func(i int) bool { return boot.Initialized(r, i) }}
 	check := func() error { return s.PrepareKeyOverlay(t.Context(), in, spec, key, false) }
 	if err := check(); errs.CodeOf(err) != errs.PrecheckFailed || !strings.Contains(err.Error(), previous) {
 		t.Fatalf("missing original backing path must stop launch and name the missing file: %v", err)

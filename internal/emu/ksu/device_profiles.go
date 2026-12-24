@@ -58,6 +58,27 @@ func (s Service) CheckBootModel(ctx context.Context, in *avd.Instance) {
 	}
 }
 
+// CheckBootNames is CheckBootModel for the CPU and GPU names.
+func (s Service) CheckBootNames(ctx context.Context, in *avd.Instance) {
+	if name := s.missingBootName(ctx, in); name != "" {
+		s.Log.Warnf("实例 %d 未应用 CPU 或 GPU 名称（%s），请检查 KernelSU 和 ANGLE，或清空名称后冷启动", in.Index, name)
+	}
+}
+
+// missingBootName is the property of the first set name that the guest does not report, "" when it has all of them.
+func (s Service) missingBootName(ctx context.Context, in *avd.Instance) string {
+	for _, field := range in.DeviceNames().Fields() {
+		if field.Value == nil {
+			continue
+		}
+		r := s.Shell(ctx, in.Index, "getprop "+field.Property, 0)
+		if r.Code != 0 || strings.TrimSpace(r.Out) != *field.Value {
+			return field.Property
+		}
+	}
+	return ""
+}
+
 func (s Service) bootModelMatches(ctx context.Context, in *avd.Instance, p avd.DeviceProfile) bool {
 	r := s.Shell(ctx, in.Index, "getprop ro.product.manufacturer; getprop ro.product.brand; getprop ro.product.model", 0)
 	lines := strings.Split(strings.TrimSpace(strings.ReplaceAll(r.Out, "\r", "")), "\n")

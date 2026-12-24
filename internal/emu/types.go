@@ -43,6 +43,7 @@ type Screencap struct {
 }
 
 type InstanceConfig struct {
+	avd.DeviceNames
 	// NextTranslator is the ARM64 translator chosen in modavd.toml (auto, google or digitalis), Windows Next Play only.
 	NextTranslator  string `json:"next_translator,omitempty"`
 	ShowWindowFPS   bool   `json:"show_window_fps"`
@@ -129,6 +130,9 @@ type InstanceInfo struct {
 	// cleared by uninstall; kernelsu.go). Read from that record only; `ksu <i> status` asks the guest.
 	KernelSU        bool `json:"kernelsu"`
 	KernelSUPartial bool `json:"kernelsu_partial,omitempty"`
+	// KernelSUData: the guest has files that enabling KernelSU put there and uninstall --purge can delete; they stay when
+	// KernelSU is turned off without it.
+	KernelSUData bool `json:"kernelsu_data,omitempty"`
 	// GLES32: the guest is told to report OpenGL ES 3.2 (instances.<i>.gles32, set by `gles32 <i> on`; guesttune.go).
 	// Read from that record only; `gles32 <i> status` asks the guest.
 	GLES32 bool `json:"gles32"`
@@ -251,11 +255,14 @@ type CreateRequest struct {
 	LogToInstance bool `json:"-"`
 	// Resume runs the setup again on instance *Index, whose setup failed; the other options are not used.
 	Resume bool
+	// Reservation holds the slot selected when the manager admitted a batch. Not a wire option.
+	Reservation *CreateReservation `json:"-"`
 	// filesOnly: only the files, no setup (the first start sets the instance up, as before 0.2.0). Tests.
 	filesOnly bool
 }
 
 type UpdateRequest struct {
+	avd.DeviceNames
 	NextTranslator *string // auto, google or digitalis, from the next cold boot
 	ShowWindowFPS  *bool
 	DeviceProfile  *string

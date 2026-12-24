@@ -39,6 +39,7 @@ import (
 	"modavd/internal/errs"
 	"modavd/internal/guestpatch"
 	"modavd/internal/host"
+	"modavd/internal/hostmem"
 	"modavd/internal/instsettings"
 	"modavd/internal/jsonord"
 	"modavd/internal/kernelsu"
@@ -119,6 +120,35 @@ func TestShellNotRunning(t *testing.T) {
 }
 
 // ==================== batch_windows_test.go ====================
+// A create/clone can be requested while import holds the target create lock
+// but has not published its instance directory or registration yet.
+func TestAllocationSkipsUnpublishedCreateLock(t *testing.T) {
+	m, _ := opsTestManager(t)
+	first, err := m.FreeIndex()
+	if err != nil {
+		t.Fatal(err)
+	}
+	lock, err := m.creationAttempt().Begin(t.Context(), first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	func() {
+		defer lock.Unlock()
+		if next, err := m.FreeIndex(); err != nil || next == first {
+			t.Fatalf("held slot %d returned by FreeIndex: next=%d err=%v", first, next, err)
+		}
+		if batch, err := m.FreeIndexes(2); err != nil || slices.Contains(batch, first) {
+			t.Fatalf("held slot %d in batch: %v err=%v", first, batch, err)
+		}
+		if next, err := m.nextArchiveIndex(); err != nil || next == first {
+			t.Fatalf("another import selected held slot %d: next=%d err=%v", first, next, err)
+		}
+	}()
+	if next, err := m.FreeIndex(); err != nil || next != first {
+		t.Fatalf("released slot %d lost: next=%d err=%v", first, next, err)
+	}
+}
+
 // TestFreeIndexes: a batch create's indexes follow FreeIndex, in order and skipping instances; asking for more
 // than are free is refused, saying how many are (ModAVD/ModAVD#240).
 func TestFreeIndexes(t *testing.T) {
@@ -1031,7 +1061,7 @@ func TestCheckClassicImageOnlyWithAClassicInstance(t *testing.T) {
 		if it.Advice != root.ClassicImageMissing {
 			t.Errorf("advice = %q, want %q", it.Advice, root.ClassicImageMissing)
 		}
-		if strings.Contains(it.Advice, "components fetch") || strings.Contains(it.Advice, "补全组件") {
+		if strings.Contains(it.Advice, "components fetch") || strings.Contains(it.Advice, "下载组件") {
 			t.Errorf("the retired image still offers a download: %q", it.Advice)
 		}
 		si := got.res.SystemImage
@@ -2172,6 +2202,63 @@ func TestCloneRollsBack(t *testing.T) {
 
 }
 
+// A canceled copy whose files somebody has open: for a moment, and it is gone as well; for longer, and the error does not
+// say it was deleted but how to do that, which then works.
+func TestCloneCanceledWhileAFileIsOpen(t *testing.T) {
+	m, _, _ := cloneTestSetup(t)
+	cancelHolding := func(hold func(*os.File)) error {
+		t.Helper()
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		held := false
+		_, err := m.Clone(ctx, 0, CloneRequest{Progress: func(p Progress) {
+			if p.Done != 1000 || held {
+				return
+			}
+			f, err := os.Open(filepath.Join(avd.Dir(m.Root, 1), "userdata-qemu.img.qcow2"))
+			if err != nil {
+				t.Error(err)
+			} else {
+				held = true
+				hold(f)
+			}
+			cancel()
+		}})
+		if !held || errs.CodeOf(err) != errs.Canceled {
+			t.Fatalf("held %v: %v", held, err)
+		}
+		return err
+	}
+
+	closed := make(chan struct{})
+	err := cancelHolding(func(f *os.File) {
+		go func() {
+			defer close(closed)
+			time.Sleep(150 * time.Millisecond)
+			f.Close()
+		}()
+	})
+	<-closed
+	nothingOf1(t, m, "open for a moment")
+	if strings.Contains(err.Error(), "没有删掉") {
+		t.Errorf("open for a moment: %v", err)
+	}
+
+	var open *os.File
+	err = cancelHolding(func(f *os.File) { open = f })
+	open.Close()
+	e := errs.As(err)
+	if !strings.Contains(e.Message, "实例 1 的部分文件没有删掉") || !strings.Contains(e.Advice, "modavd delete 1 --yes") {
+		t.Errorf("open all the time: %q, advice %q", e.Message, e.Advice)
+	}
+	if len(provision.Leftovers(m.Root, 1)) == 0 {
+		t.Error("open all the time: nothing left, the case tests nothing")
+	}
+	if _, err := m.Delete(context.Background(), 1); err != nil {
+		t.Fatal(err)
+	}
+	nothingOf1(t, m, "deleted afterwards")
+}
 func TestCloneBackings(t *testing.T) {
 	m, fake, src := cloneTestSetup(t)
 	outside := filepath.Join(t.TempDir(), "base.img")
@@ -6465,8 +6552,8 @@ func TestKernelSUInstallUninstallAndLaunchArgs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !m.instanceInfo(ctx, in, nil, nil).KernelSU {
-		t.Fatal("InstanceInfo.KernelSU should be true after install")
+	if info := m.instanceInfo(ctx, in, nil, nil); !info.KernelSU || !info.KernelSUData {
+		t.Fatal("InstanceInfo.KernelSU and KernelSUData should be true after install")
 	}
 
 	// Uninstall removes ramdisk and clears metadata.
@@ -6478,8 +6565,9 @@ func TestKernelSUInstallUninstallAndLaunchArgs(t *testing.T) {
 	if len(kernelSUTestLaunchArgs(t, m, i)) != 0 {
 		t.Fatal("expected no -ramdisk after uninstall")
 	}
-	if m.instanceInfo(ctx, in, nil, nil).KernelSU {
-		t.Fatal("InstanceInfo.KernelSU should be false after uninstall")
+	// what it put into the guest stays without --purge
+	if info := m.instanceInfo(ctx, in, nil, nil); info.KernelSU || !info.KernelSUPartial || !info.KernelSUData {
+		t.Fatal("InstanceInfo after uninstall should have only KernelSU's data")
 	}
 }
 
@@ -6594,12 +6682,20 @@ func TestKernelSURestoresEarlierBootAndPreservesSourceOnFailure(t *testing.T) {
 		}
 		return &StartResult{}, nil
 	}
-	if _, err := m.KernelSU(context.Background(), i, "install", false); errs.CodeOf(err) != errs.LaunchFailed {
-		t.Fatalf("install returned %v", err)
+	_, installErr := m.KernelSU(context.Background(), i, "install", false)
+	if errs.CodeOf(installErr) != errs.LaunchFailed || errs.DetailsOf(installErr)["kernelsu_restored"] != "true" {
+		t.Fatalf("install returned %v %v", installErr, errs.DetailsOf(installErr))
 	}
 	got, err := os.ReadFile(path)
 	if err != nil || string(got) != "old" || len(overrides) != 3 || overrides[0] == "" || overrides[0] != overrides[1] || overrides[2] != "" {
 		t.Fatalf("rollback: ramdisk %q, err %v, trial launches %v", got, err, overrides)
+	}
+	// a busy instance ends the install where it is: nothing was put back, and nothing may say so
+	ksuStart = func(*Manager, context.Context, int, StartOptions) (*StartResult, error) {
+		return nil, errs.New(errs.Busy, "busy")
+	}
+	if _, err := m.KernelSU(context.Background(), i, "install", false); errs.CodeOf(err) != errs.Busy || errs.DetailsOf(err)["kernelsu_restored"] != "" {
+		t.Fatalf("busy install returned %v %v", err, errs.DetailsOf(err))
 	}
 }
 
@@ -7715,6 +7811,50 @@ func TestKeeperNeedsTheWindowProgramsWholeIdentity(t *testing.T) {
 	}
 }
 
+// A headless boot has no boot screen, but the computer's load is recorded for it as well, from the launch on; and so it is
+// for an instance that an older manager started without a watch.
+func TestStartNextHeadlessStartsTheWatch(t *testing.T) {
+	m, _ := opsTestManager(t)
+	m.ADB.Exec = fakeAdbInProcess
+	i := nextInstance(t, m)
+	launcher, _ := startSleeper(t)
+	q, _ := startSleeper(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	withVar(t, &startFindQemu, func(*Manager, int) (host.Process, bool, error) { return host.Process{}, false, nil })
+	withVar(t, &startPrepareLaunch, func(_ *Manager, _ context.Context, in *avd.Instance, _ instsettings.Settings, window bool, _ ...string) (*launchPlan, error) {
+		if window || in.Engine != engine.Next {
+			t.Fatal("not a headless Next launch")
+		}
+		return &launchPlan{engine: engine.Next, args: []string{"-no-window"}, logPath: filepath.Join(m.Root.LogsDir(), "launch.log")}, nil
+	})
+	withVar(t, &spawnBootOverlay, func(*Manager, int, string) (host.Process, error) {
+		t.Error("a headless boot got a boot screen")
+		return host.Process{}, errors.New("no boot screen")
+	})
+	var watches [][]string
+	withVar(t, &spawnBootProcess, func(exe string, args []string, _ host.StartOptions) (host.Process, error) {
+		if exe == launcherExe(m.Root, engine.Next) {
+			return launcher, nil
+		}
+		watches = append(watches, slices.Clone(args))
+		return host.Process{}, nil
+	})
+	withVar(t, &waitBootFindQemu, func(*Manager, int) (host.Process, bool, error) { return q, true, nil })
+	withVar(t, &waitBootProbe, func(*Manager, context.Context, int, time.Duration, bool) (bool, bool) {
+		cancel()
+		return false, false
+	})
+	res, err := m.Start(ctx, i, StartOptions{NoBridge: true, Timeout: time.Second})
+	if errs.CodeOf(err) != errs.Canceled || res == nil || !res.Launched {
+		t.Fatalf("cold start: result %+v, error %v", res, err)
+	}
+	want := []string{BootWatchArg, m.Root.Dir, strconv.Itoa(i), strconv.FormatUint(uint64(q.PID), 10), strconv.FormatUint(q.Created, 10), "--overlay-only"}
+	if len(watches) != 1 || !slices.Equal(watches[0], want) {
+		t.Fatalf("watches %q, want one %q", watches, want)
+	}
+}
+
 // Start with no running instance: the cover starts before the first observed
 // qemu. End the start there, then lose the overlay too. Only the detached
 // recovery watch remains to give the separate window program its input back.
@@ -7783,13 +7923,19 @@ func TestStartNextWindowedColdBootOnlyWatchesOverlay(t *testing.T) {
 	})
 	done := make(chan struct{})
 	var code int
-	go func() { code = RunBootWatch(watchArgs, io.Discard); close(done) }()
+	var log bytes.Buffer // read after done
+	go func() { code = RunBootWatch(watchArgs, &log); close(done) }()
 	defer func() {
 		endQemu()
 		select {
 		case <-done:
 			if code != 0 || m.lockHeld(i, "watch") {
 				t.Errorf("watch exit code %d or lock leaked", code)
+			}
+			// What the computer was doing is recorded, without a window state: qemu has none to read.
+			if out := log.String(); !strings.Contains(out, fmt.Sprintf(`"%s":{"instance":%d,"qemu_pid":%d,`, hostmem.Field, i, q.PID)) ||
+				!strings.Contains(out, "内存退出汇总") || strings.Contains(out, `"window"`) || strings.Contains(out, "无头") {
+				t.Errorf("host usage record:\n%s", out)
 			}
 			if probes.Load() != 0 || win.OrphanHelper != "" {
 				t.Error("the recovery watch started classic guest maintenance")

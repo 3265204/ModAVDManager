@@ -253,7 +253,7 @@ func TestDataEncryptionRejectsMalformedFakeImagesAndMetadata(t *testing.T) {
 	}
 	meta := jsonord.NewObject().Obj()
 	meta.Set(avd.DataEncryptionKey, jsonord.NewString("something-else"))
-	if _, err := dataEncryptionMode(meta); err == nil {
+	if _, err := DataEncryptionMode(meta); err == nil {
 		t.Fatal("invalid metadata value was accepted")
 	}
 }

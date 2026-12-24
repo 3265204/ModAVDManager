@@ -51,6 +51,10 @@ func TestStockProfileOptIn(t *testing.T) {
 			if got := SelectStockModules(in, settings); got != (StockModules{Profile: tc.launch}) || got.Any() != tc.launch {
 				t.Fatalf("modules = %+v, want profile only = %t", got, tc.launch)
 			}
+			in.Config.Set("modavd.gl_renderer", "Custom GPU")
+			if SelectStockModules(in, settings).Profile != tc.optIn {
+				t.Fatal("device names must require opt-in but not a model")
+			}
 		})
 	}
 }

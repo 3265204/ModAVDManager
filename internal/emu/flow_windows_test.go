@@ -632,6 +632,7 @@ func TestAfterBootNextModuleUpgrade(t *testing.T) {
 		{"balloon off", "8", fix, "", false},
 		{"minitouch", "11", fix, "/modavd.zip", true},
 		{"minitouch on v8", "8", fix, "/modavd.zip", true},
+		{"wifi on v8", "8", fix, "/modavd.zip", true},
 		{"profile v11 defer", "11", fix, "/modavd.zip", true},
 		{"profile v11 stage", "11", fix, "", false},
 		{"profile v8 upgrades", "8", fix, "", false},
@@ -659,7 +660,7 @@ func TestAfterBootNextModuleUpgrade(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			f := &nextBootFake{}
-			if tc.name == "balloon" || tc.name == "balloon off" || tc.name == "minitouch" || tc.name == "minitouch on v8" ||
+			if tc.name == "balloon" || tc.name == "balloon off" || tc.name == "minitouch" || tc.name == "minitouch on v8" || tc.name == "wifi on v8" ||
 				tc.name == "profile v11 defer" || tc.name == "profile v11 stage" || tc.name == "profile v8 upgrades" {
 				markNextBalloonSupported(t, m)
 			}
@@ -671,7 +672,7 @@ func TestAfterBootNextModuleUpgrade(t *testing.T) {
 				switch {
 				case strings.HasSuffix(cmd, nextProbe):
 					fmt.Fprintln(out, "installed\nprintk=7")
-					if tc.name == "balloon" || tc.name == "balloon off" || tc.name == "minitouch" || tc.name == "minitouch on v8" ||
+					if tc.name == "balloon" || tc.name == "balloon off" || tc.name == "minitouch" || tc.name == "minitouch on v8" || tc.name == "wifi on v8" ||
 						tc.name == "profile v11 defer" || tc.name == "profile v11 stage" || tc.name == "profile v8 upgrades" {
 						fakeModuleProbe(out, orig, fix, tc.version)
 					} else if tc.version != "" {
@@ -693,10 +694,12 @@ func TestAfterBootNextModuleUpgrade(t *testing.T) {
 			settings := instsettings.Defaults()
 			if tc.name == "balloon off" || tc.name == "profile v8 upgrades" {
 				settings.NextBalloon = "off"
-				settings.NextMinitouch = "off"
+				settings.NextMinitouch, settings.NextWiFi = "off", "off"
 			} else if tc.name == "minitouch on v8" {
 				settings.NextBalloon = "off"
-				settings.NextMinitouch = "on"
+				settings.NextMinitouch, settings.NextWiFi = "on", "off"
+			} else if tc.name == "wifi on v8" {
+				settings.NextBalloon, settings.NextMinitouch = "off", "off"
 			}
 			got, err := m.afterBoot(ctx, in, settings, setupLaunched, "", time.Time{}, "", "", &progressor{})
 			if tc.name == "balloon off" {
@@ -2528,7 +2531,11 @@ func TestClassicFirstBootNoNextDebloatPackages(t *testing.T) {
 		commands = append(commands, strings.Join(args, " "))
 		return 0
 	}
-	m.firstBootInit(context.Background(), i, "")
+	inst, err := m.instance(i)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.firstBootInit(context.Background(), inst, "")
 	joined := strings.Join(commands, "\n")
 	for _, pkg := range []string{"com.google.android.apps.bard", "com.google.android.apps.safetyhub"} {
 		if strings.Contains(joined, pkg) {
@@ -2768,7 +2775,12 @@ func TestBootTimingNextStart(t *testing.T) {
 				}
 				return &launchPlan{engine: engine.Next, args: []string{"-no-window"}, logPath: filepath.Join(m.Root.LogsDir(), "offline-launch.log")}, nil
 			})
-			withVar(t, &spawnBootProcess, func(exe string, _ []string, _ host.StartOptions) (host.Process, error) {
+			watched := map[string]bool{} // by the PID of the emulator
+			withVar(t, &spawnBootProcess, func(exe string, args []string, _ host.StartOptions) (host.Process, error) {
+				if len(args) == 6 && args[0] == BootWatchArg {
+					watched[args[3]] = true
+					return host.Process{}, nil
+				}
 				if exe != launcherExe(m.Root, engine.Next) || spawns >= len(standins) {
 					t.Fatal("unexpected boot process")
 				}
@@ -2807,6 +2819,11 @@ func TestBootTimingNextStart(t *testing.T) {
 			}
 			if spawns != wantSpawns || stopped != tc.rounds-1 {
 				t.Fatalf("runtime behavior differs: spawns %d stops %d", spawns, stopped)
+			}
+			for _, q := range standins[:wantSpawns] {
+				if !watched[strconv.FormatUint(uint64(q.PID), 10)] {
+					t.Errorf("no watch for emulator %d: %v", q.PID, watched)
+				}
 			}
 			logPath := filepath.Join(m.Root.LogsDir(), root.AvdName(i)+"-boot-timing.log")
 			data, err := os.ReadFile(logPath)
@@ -8003,6 +8020,42 @@ func (m *Manager) windowProgramEnv(i int) ([]string, error) {
 }
 
 // ==================== window_test.go ====================
+// TestRaiseWindow: the window that was shown is brought to the front, by the process it belongs to; there is nothing to
+// raise without one, and a window that cannot be raised is still shown.
+func TestRaiseWindow(t *testing.T) {
+	m := New(managerTestRoot(t, 1), nil)
+	logs := &logx.Collector{}
+	m.Log = logx.New(logs.Sink())
+	scan, set, raise := qemuScan, setEmulatorWindowsVisible, raiseWindow
+	t.Cleanup(func() { qemuScan, setEmulatorWindowsVisible, raiseWindow = scan, set, raise })
+	qemuScan = func([]int) map[int]win.Process { return map[int]win.Process{1: {PID: 4242}} }
+	windows := 2
+	setEmulatorWindowsVisible = func(uint32, bool) (int, error) { return windows, nil }
+	var raised []uint32
+	var raiseErr error
+	raiseWindow = func(pid uint32, program bool) (bool, error) {
+		if program {
+			t.Error("a classic instance has no window program")
+		}
+		raised = append(raised, pid)
+		return raiseErr == nil, raiseErr
+	}
+	if res, err := m.RaiseWindow(context.Background(), 1); err != nil || res.Windows != 2 || !slices.Equal(raised, []uint32{4242}) {
+		t.Fatalf("%+v %v, raised %v", res, err, raised)
+	}
+	raiseErr = errors.New("test raise failed")
+	if res, err := m.RaiseWindow(context.Background(), 1); err != nil || res.Windows != 2 || len(logs.Messages()) == 0 {
+		t.Fatalf("%+v %v, log %q", res, err, logs.Messages())
+	}
+	windows, raised = 0, nil
+	if res, err := m.RaiseWindow(context.Background(), 1); err != nil || res.Windows != 0 || len(raised) != 0 {
+		t.Fatalf("headless: %+v %v, raised %v", res, err, raised)
+	}
+	if _, err := m.RaiseWindow(context.Background(), 11); errs.CodeOf(err) != errs.InvalidArgument {
+		t.Fatalf("index 11: %v", err)
+	}
+}
+
 // An instance whose qemu does not run has no window to show or hide: zero windows, no error, no warning (scripts call
 // this every round); the running check is the Manager's own process scan.
 func TestSetWindowVisibleNotRunning(t *testing.T) {

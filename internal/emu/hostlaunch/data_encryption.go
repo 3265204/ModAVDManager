@@ -63,7 +63,8 @@ type dataEncryptionImageMeta struct {
 	PatchedLineLength int64 `json:"patched_line_length"`
 }
 
-func dataEncryptionMode(meta *jsonord.Obj) (string, error) {
+// DataEncryptionMode is the encryption setting of the instance the metadata belongs to.
+func DataEncryptionMode(meta *jsonord.Obj) (string, error) {
 	if meta == nil {
 		return "encrypted", nil
 	}
@@ -127,7 +128,7 @@ func (m SystemImages) dataEncryptionSystemImage(ctx context.Context, in *avd.Ins
 	if err != nil {
 		return "", err
 	}
-	mode, err := dataEncryptionMode(meta)
+	mode, err := DataEncryptionMode(meta)
 	if err != nil {
 		if errs.CodeOf(err) == errs.PrecheckFailed {
 			return "", errs.WithBootResult(err, errs.BootResultPrecheckDataEncryption)
@@ -383,7 +384,7 @@ func CleanupDataEncryptionImageIfUnused(r *root.Root) error {
 	for _, in := range instances {
 		meta, err := r.ReadInstanceMeta(in.Index)
 		if err == nil {
-			mode, _ := dataEncryptionMode(meta)
+			mode, _ := DataEncryptionMode(meta)
 			if mode == avd.DataEncryptionNone {
 				return nil
 			}

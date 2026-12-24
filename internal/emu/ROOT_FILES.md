@@ -11,7 +11,7 @@
 | 宿主启动与镜像 | [launch.go](launch.go) | 在修改启动标记前调用 [disk](disk/) 核对后备镜像，交给 [hostlaunch](hostlaunch/) 准备参数、环境和系统镜像 |
 | 窗口与旋转 | [window.go](window.go)、[window_orientation.go](window_orientation.go) | 核验窗口归属，绑定标题栏旋转回调。窗口进程、关窗事件、排列与老板键在 [window](window/) |
 | macOS Next 生命周期 | [next_lease.go](next_lease.go)、[display_darwin.go](display_darwin.go)、[display_other.go](display_other.go) | 按同一实例和进程绑定 ADB 会话、窗口和启停锁。租约在 [boot](boot/next_lease.go)，同步关机在 [shutdown](shutdown/next.go)，窗口授权在 [window](window/display_darwin.go) |
-| 创建与复制 | [crud.go](crud.go)、[createinit.go](createinit.go)、[clone.go](clone.go) | 在锁内安排首次启停、注册和回滚。创建事务在 [provision](provision/)，复制计划在 [clonetree](clonetree/) |
+| 创建、复制与归档 | [crud.go](crud.go)、[create_reservation.go](create_reservation.go)、[createinit.go](createinit.go)、[clone.go](clone.go)、[instance_archive.go](instance_archive.go) | 在锁内安排首次启停、注册和回滚，批量创建先占住编号。创建事务在 [provision](provision/)，复制计划在 [clonetree](clonetree/)，单实例归档和还原在 [instancearchive](instancearchive/) |
 | 删除与设置 | [instance_delete.go](instance_delete.go)、[instance_update.go](instance_update.go) | 确认允许删除的文件范围，校验并提交配置，提供机型选项。模块可用性及转译层选择在 [ksu](ksu/) |
 | 关机 | [stop.go](stop.go)、[stop_instance.go](stop_instance.go)、[stop_backend.go](stop_backend.go) | 持锁核验目标、绑定 ADB 和进程操作。[shutdown](shutdown/) 决定顺序、回执和回退 |
 | 执行桥及恢复 | [bridge.go](bridge.go)、[bridge_recovery.go](bridge_recovery.go)、[bridge_update.go](bridge_update.go)、[bridgeboot.go](bridgeboot.go)、[bridge_next_control.go](bridge_next_control.go) | 保持原实例的事务锁，协调跨重启互斥、恢复和客体操作。经典执行桥在 [bridge](bridge/)，Next 列表规则在 [nextbridge](nextbridge/) |
@@ -26,10 +26,12 @@
 
 | 范围 | 集成测试 |
 | --- | --- |
-| 跨平台 | [core_logic_test.go](core_logic_test.go)、[bridge_logic_test.go](bridge_logic_test.go)、[guest_logic_test.go](guest_logic_test.go)、[next_logic_test.go](next_logic_test.go) |
+| 跨平台 | [core_logic_test.go](core_logic_test.go)、[bridge_logic_test.go](bridge_logic_test.go)、[guest_logic_test.go](guest_logic_test.go)、[next_logic_test.go](next_logic_test.go)、[next_wifi_test.go](next_wifi_test.go) |
 | Windows 核心与生命周期 | [core_windows_test.go](core_windows_test.go)、[flow_windows_test.go](flow_windows_test.go)、[next_windows_test.go](next_windows_test.go) |
-| Windows 专项 | [guest_windows_test.go](guest_windows_test.go)、[disk_windows_test.go](disk_windows_test.go)、[bridge_next_windows_test.go](bridge_next_windows_test.go)、[translator_windows_test.go](translator_windows_test.go) |
+| Windows 专项 | [guest_windows_test.go](guest_windows_test.go)、[disk_windows_test.go](disk_windows_test.go)、[bridge_next_windows_test.go](bridge_next_windows_test.go)、[translator_windows_test.go](translator_windows_test.go)、[refresh_afterboot_windows_test.go](refresh_afterboot_windows_test.go)、[app_root_noroot_windows_test.go](app_root_noroot_windows_test.go)、[app_icons_windows_test.go](app_icons_windows_test.go) |
 | Windows 外部测试包 | [create_report_windows_test.go](create_report_windows_test.go) |
+| Windows 创建、复制与归档 | [create_reservation_windows_test.go](create_reservation_windows_test.go)、[create_copy_collision_windows_test.go](create_copy_collision_windows_test.go)、[instance_archive_windows_test.go](instance_archive_windows_test.go)、[archive_export_mode_windows_test.go](archive_export_mode_windows_test.go) |
 | 非 Windows | [gates_other_test.go](gates_other_test.go)、[testmain_other_test.go](testmain_other_test.go) |
 | Linux 和 Linux x64 游戏会话 | [linux_only_test.go](linux_only_test.go)、[game_linux_test.go](game_linux_test.go) |
 | Apple Silicon macOS，启用 cgo | [next_darwin_test.go](next_darwin_test.go) |
+| macOS | [create_reservation_darwin_test.go](create_reservation_darwin_test.go) |
