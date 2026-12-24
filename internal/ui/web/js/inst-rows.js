@@ -7,7 +7,7 @@
 // is done at once, of several the user picks from a menu. An entry that has become a page of the panel has page instead: the name of that page.
 
 import { T } from './copy.js';
-import { S, ksuOffered } from './store.js';
+import { S, ksuOffered, instanceArchiveOffered } from './store.js';
 import { can, engineCapsOf } from './enginecaps.js';
 import { label, shortBytes } from './format.js';
 import * as A from './actions.js';
@@ -95,6 +95,10 @@ export function moreRows(inst, read = {}) {
     can(inst, 'change') && (inst.boss_key || read.boss) && { key: 'boss', icon: 'eyeOff', label: T.page.boss, value: inst.boss_key || T.val.noKey, page: 'boss' },
     hasModels(inst) && { key: 'model', icon: 'phone', label: T.page.model, value: read.model,
       dirty: edited.includes('device_profile'), page: 'model' },
+    instanceArchiveOffered() && inst.engine === 'next' && { key: 'export-instance', icon: 'file', label: T.job['export-instance'],
+      disabled: inst.status !== 'offline' || inst.initialized === false || taken || !!inst.busy,
+      title: inst.status !== 'offline' ? T.archive.off : (taken || inst.busy) ? T.menu.taken : '',
+      run: async () => (await import('./instance-archive.js')).openInstanceArchive(i) },
     inst.engine === 'next' && can(inst, 'clone') && { key: 'clone', icon: 'copy', label: T.page.clone, page: 'clone' },
   ].filter(Boolean);
 }
@@ -134,7 +138,9 @@ export const appsNow = (inst) => { const v = viewState(inst); return appsLook(in
 // The left one: 后台开机 while the instance is off, 强制关机 while it is not.
 export function powerRow(inst) {
   const { v, held, running } = stateOf(inst);
-  if (running || held || v.key === 'stopping') {
+  // Export and copy take the start, stop and bridge locks even though the instance stays off.
+  const busyOff = inst.status === 'offline' && !inst.running && (HOLDS.has(v.kind) || inst.busy === 'bridging');
+  if (!busyOff && (running || held || v.key === 'stopping')) {
     // 正在关机 only because the guest stopped answering and nobody is stopping it (InstanceInfo.closing_itself): a window
     // closed, Android powered off, or an emulator that hangs and is no longer ended for it, for as long as it hangs
     // (ModAVD/ModAVD#352). 强制关机 stays open then; a stop that we, the command line or another process run keeps it

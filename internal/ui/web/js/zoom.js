@@ -7,6 +7,7 @@ import { T } from './copy.js';
 import { h, icon, btn, attr } from './dom.js';
 import { S, instance, update } from './store.js';
 import { livePicture } from './live.js';
+import { toast } from './ui.js';
 import * as A from './actions.js';
 
 // The cards are moving to other places: for this long a click is the second one of a double click, meant for what was there.
@@ -140,6 +141,7 @@ export function dress(c) {
   const win = key('window', T.act.win, once(A.showWindow));
   const keys = h('div', { class: 'card-keys' }, needs, win);
   c.screen.insertBefore(live.el, c.sun);
+  c.screen.addEventListener('pointerdown', live.press);
   c.foot.insertBefore(keys, c.power.parentNode);
   c.live = live;
   on = { c, live, keys, needs, win };
@@ -150,6 +152,7 @@ export function undress() {
   if (!on) return;
   const { c, live, keys } = on;
   const { drawn } = live.state;
+  c.screen.removeEventListener('pointerdown', live.press);
   live.run(false);
   keys.remove();
   on = c.live = null;
@@ -179,7 +182,7 @@ export function refresh(inst, showing) {
 
 // a click on its picture
 export function tap(e) {
-  const point = on?.live.tap(e);
+  const point = on?.live.tap(e, () => toast({ tone: 'info', title: T.stage.waitingRotation }));
   if (!point) return;
   const { screen } = on.c;
   const box = screen.getBoundingClientRect();
