@@ -1,4 +1,5 @@
 {
+  "ModAVD 实例 %d 启动失败：%s": "ModAVD instance %d failed to start: %s",
   "实例 %d 已关闭 UWB，但没能保存记录，下次开机重试: %v": "Instance %d turned off UWB but could not save the record. Will retry on the next boot: %v",
   "实例 %d 未能确认 UWB 已关闭，下次开机重试（退出码 %d）": "Instance %d could not confirm that UWB is off. Will retry on the next boot (exit code %d)",
   "实例 %d 没能读取 UWB 设置记录，下次开机重试: %v": "Instance %d could not read the UWB setup record. Will retry on the next boot: %v",
