@@ -67,7 +67,7 @@ func (s *server) updateViewAfterCheck(fresh *update.Status) updateView {
 		st.RequiredUpdater, st.NextOnly, st.GitHubNewer = c.RequiredUpdater, c.NextOnly, c.GitHubNewer
 		if latest, ok := update.ParseVersion(c.LatestVersion); ok {
 			cur, known := update.ParseVersion(st.CurrentVersion)
-			st.UpdateAvailable = !known || cur.Less(latest)
+			st.UpdateAvailable = known && cur.Less(latest) || !known && u.Offers(latest)
 		}
 		if c == fresh && st.Updatable && c.Updatable && st.CurrentVersion == c.CurrentVersion && st.UpdateAvailable == c.UpdateAvailable {
 			// This response and its event can use the scan from the check that
@@ -76,10 +76,13 @@ func (s *server) updateViewAfterCheck(fresh *update.Status) updateView {
 			st.UpdaterUpgradeRequired, st.Advice, st.Message = c.UpdaterUpgradeRequired, c.Advice, c.Message
 		} else {
 			u.RefreshUpdaterRequirement(st)
+			if latest, ok := update.ParseVersion(c.LatestVersion); ok && st.UpdateAvailable && !st.UpdaterUpgradeRequired {
+				st.Message = u.RepairMessage(latest)
+			}
 		}
 	}
 	can := s.canInstall()
-	v := updateView{Status: st, Checking: p.checking, Error: p.err, InstallByCLI: !can, CanInstall: can, PreparedUpdate: stagedNewer(st),
+	v := updateView{Status: st, Checking: p.checking, Error: p.err, InstallByCLI: !can, CanInstall: can, PreparedUpdate: stagedNewer(u, st),
 		Handoff: p.handoff, LastUpdateFailure: lastFailure}
 	v.CDKTail, v.GitHubTokenTail = update.LoadSettings().Tails()
 	if !p.at.IsZero() {

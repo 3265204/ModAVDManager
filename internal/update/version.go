@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"modavd/internal/errs"
 	"modavd/internal/root"
 )
 
@@ -70,6 +71,49 @@ func displayVersion(text string) string {
 func LocalVersion(r *root.Root) (Version, bool) {
 	major, minor, patch, ok := r.InstalledVersion()
 	return Version{major, minor, patch}, ok
+}
+
+// damagedVersion is the package version of a root whose engine lost files or no longer matches its marker;
+// LocalVersion is unknown there. ok=false for an intact root and for one that cannot be identified.
+func damagedVersion(r *root.Root) (Version, bool) {
+	major, minor, patch, ok := r.DamagedNextVersion()
+	return Version{major, minor, patch}, ok
+}
+
+// Offers reports whether v may be installed over what is there: a newer version or, to put back what a damaged
+// engine lost, the same one again. A damaged root is not taken back to an older version.
+func (u *Updater) Offers(v Version) bool {
+	if local, ok := LocalVersion(u.Root); ok {
+		return local.Less(v)
+	}
+	if damaged, ok := damagedVersion(u.Root); ok {
+		return !v.Less(damaged)
+	}
+	return true
+}
+
+// stagedUsable reports whether an earlier preparation may be installed without asking the source again: the root has
+// to be identified, damaged or not, and staged has to fit it.
+func (u *Updater) stagedUsable(staged Version) bool {
+	_, known := LocalVersion(u.Root)
+	if !known {
+		_, known = damagedVersion(u.Root)
+	}
+	return known && u.Offers(staged)
+}
+
+// RepairMessage says that installing v puts back what a damaged engine lost; "" when the engine is not damaged.
+func (u *Updater) RepairMessage(v Version) string {
+	if _, damaged := damagedVersion(u.Root); !damaged || !u.Offers(v) {
+		return ""
+	}
+	return fmt.Sprintf("引擎文件不完整，安装 %s 可以补齐", v.Display())
+}
+
+// errRepairUnavailable: the engine is damaged and the sources only have versions older than the installed package.
+func errRepairUnavailable() error {
+	return errs.New(errs.UpdateUnavailable, "引擎文件不完整，更新源上还没有可以补齐的版本").
+		WithAdvice("请稍后再试，或从 ModAVD 发布页下载当前版本的整包，解压覆盖到原目录")
 }
 
 func manifestVersion(dir string) (Version, bool) {
