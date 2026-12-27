@@ -37,7 +37,7 @@ const (
 // cloneSkipDirs and cloneSkipFiles are left out of the copy (names inside the instance directory, any case).
 var (
 	cloneSkipDirs  = []string{"snapshots", "tmpAdbCmds"}
-	cloneSkipFiles = []string{"hardware-qemu.ini", "emu-launch-params.txt", disk.UserdataCompactTmp, "userdata.cmp"}
+	cloneSkipFiles = []string{root.StorageOwner, "hardware-qemu.ini", "emu-launch-params.txt", disk.UserdataCompactTmp, "userdata.cmp"}
 )
 
 // File is one file of the copy: rel inside the instance directory, size in bytes (the logical length), alloc
@@ -49,10 +49,11 @@ type File struct {
 	alloc int64
 	// rebase: the backing is the absolute path of a file inside the source directory; the copy gets this relative
 	// name instead (qemu-img rebase -u). flatten: the backing is outside; the copy is a standalone image.
-	rebase    string
-	rebaseFmt string
-	flatten   bool
-	isDir     bool // a directory (created, not copied)
+	rebase     string
+	rebaseFmt  string
+	sharedBase string // verified raw backing of a relative shared overlay
+	flatten    bool
+	isDir      bool // a directory (created, not copied)
 }
 
 // Occupied is what path really occupies on the host (sparse holes excluded), size when the platform cannot say
@@ -234,6 +235,9 @@ func (m Copier) cloneSharedBacking(ctx context.Context, src string, f *File, ima
 	if !same {
 		return errs.New(errs.PrecheckFailed, "原实例磁盘引用的系统镜像与这台实例不符，不能复制").WithOutput(fmt.Sprintf("%s: %s; expected %s", path, b, want)).
 			WithAdvice("请恢复原实例配套的系统镜像再复制")
+	}
+	if !filepath.IsAbs(info.BackingFilename) {
+		f.sharedBase = want
 	}
 	if fi, err := os.Stat(want); err != nil || !fi.Mode().IsRegular() {
 		return errs.New(errs.PrecheckFailed, "缺少原实例磁盘依赖的系统镜像，不能复制").WithOutput(path + ": " + want).

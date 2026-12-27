@@ -338,11 +338,13 @@ func writeFileSync(path string, data []byte) error {
 
 // Instance is one mas_<i> found on disk.
 type Instance struct {
-	Index  int
-	Name   string // mas_<i>
-	Title  string // avd.ini.displayname, or Name
-	Dir    string // <root>\avd\mas_<i>.avd
-	Config *Ini
+	StorageUnavailable bool
+	StorageRootMoved   bool
+	Index              int
+	Name               string // mas_<i>
+	Title              string // avd.ini.displayname, or Name
+	Dir                string // <root>\avd\mas_<i>.avd
+	Config             *Ini
 	// Engine is instances.<i>.engine, read from mas-avd.json: Classic when the
 	// key is absent (every instance before it). A key that is there but not a
 	// string is Unknown, never Classic; an unknown value is kept as it is.
@@ -540,8 +542,8 @@ func orientationFor(cfg *Ini) string {
 }
 
 func IniPath(r *root.Root, i int) string    { return filepath.Join(r.AvdHome(), root.AvdName(i)+".ini") } // <root>\avd\mas_<i>.ini
-func Dir(r *root.Root, i int) string        { return filepath.Join(r.AvdHome(), root.AvdName(i)+".avd") } // <root>\avd\mas_<i>.avd
-func ConfigPath(r *root.Root, i int) string { return filepath.Join(Dir(r, i), "config.ini") }             // <root>\avd\mas_<i>.avd\config.ini
+func Dir(r *root.Root, i int) string        { return r.InstanceDir(i) }
+func ConfigPath(r *root.Root, i int) string { return filepath.Join(Dir(r, i), "config.ini") } // <root>\avd\mas_<i>.avd\config.ini
 
 // indexOfIniName matches AUTO-MAS's glob "mas_*.ini" (case-insensitive, as pathlib globs on Windows) and its
 // stem[len("mas_"):].isdecimal() check: "mas_3.ini" and "MAS_03.INI" are both index 3. Only ASCII digits are taken
@@ -612,7 +614,14 @@ func List(r *root.Root) ([]*Instance, error) {
 		if !ok {
 			continue
 		}
-		cfgPath := ConfigPath(r, i)
+		dir, storageErr := r.ResolveInstanceDir(i)
+		if storageErr != nil {
+			name := root.AvdName(i)
+			found[i] = &Instance{Index: i, Name: name, Title: name, Dir: r.InstanceDir(i), Engine: engine.Next, Config: NewIni(),
+				StorageUnavailable: true, StorageRootMoved: errs.DetailsOf(storageErr)[errs.Reason] == "storage_root_moved"}
+			continue
+		}
+		cfgPath := filepath.Join(dir, "config.ini")
 		if !isRegularFile(cfgPath) {
 			continue
 		}
@@ -631,7 +640,7 @@ func List(r *root.Root) ([]*Instance, error) {
 		if eng == engine.Next && metaErr == nil {
 			nextBridge, _ = meta.Get(NextBridgeKey).Str()
 		}
-		found[i] = &Instance{Index: i, Name: name, Title: title, Dir: Dir(r, i), Config: cfg, Engine: eng,
+		found[i] = &Instance{Index: i, Name: name, Title: title, Dir: dir, Config: cfg, Engine: eng,
 			BridgeDisabled: metaErr != nil || BridgeDisabledMeta(meta), NextBridge: nextBridge}
 	}
 	out := make([]*Instance, 0, len(found))
@@ -740,6 +749,12 @@ func Get(r *root.Root, i int) (*Instance, error) {
 	}
 	for _, in := range list {
 		if in.Index == i {
+			if in.StorageUnavailable {
+				if _, err := r.ResolveInstanceDir(i); err != nil {
+					return nil, err
+				}
+				return nil, errs.Newf(errs.NotReady, "实例 %d 的登记路径与存放目录不符", i)
+			}
 			return in, nil
 		}
 	}
@@ -1066,6 +1081,10 @@ func requireNextParts(r *root.Root, spec engine.Spec) error {
 }
 
 type CreateOptions struct {
+	StorageDir string
+	// RegisterStorage binds a freshly created external directory and returns
+	// its rollback. The manager supplies it only for external storage.
+	RegisterStorage func(index int, dir string) (rollback func() error, err error)
 	// Engine is the instance's engine: "" (or Classic) is the classic engine,
 	// Next the new one. It is fixed for the instance's life.
 	Engine          engine.Kind
@@ -1207,12 +1226,26 @@ func Create(r *root.Root, i int, opt CreateOptions) (*Instance, error) {
 	memory, _ := (&Instance{Config: cfg}).MemoryMB()
 	title := cfg.Value("avd.ini.displayname")
 	name := root.AvdName(i)
-	dir, iniPath := Dir(r, i), IniPath(r, i)
-	if pathExists(iniPath) || pathExists(dir) {
+	dir, iniPath := r.DefaultInstanceDir(i), IniPath(r, i)
+	if pathExists(iniPath) || pathExists(dir) || pathExists(r.StorageRecord(i)) {
 		return nil, errs.Newf(errs.AlreadyExists, "实例 %s 已存在", name)
 	}
 	if _, err := r.ReadMetadata(); err != nil {
 		return nil, err
+	}
+	external := opt.StorageDir != ""
+	if external {
+		if !spec.Features.StorageDir {
+			return nil, errs.New(errs.Unsupported, "只有 Windows 新引擎支持选择实例存放目录")
+		}
+		if opt.RegisterStorage == nil {
+			return nil, fs.ErrInvalid
+		}
+		parent, err := r.StorageParent(opt.StorageDir)
+		if err != nil {
+			return nil, err
+		}
+		dir = filepath.Join(parent, name+".avd")
 	}
 	if spec.Setup == engine.SetupModules {
 		if err := requireNextParts(r, spec); err != nil {
@@ -1223,7 +1256,11 @@ func Create(r *root.Root, i int, opt CreateOptions) (*Instance, error) {
 	ini := NewIni()
 	ini.Set("avd.ini.encoding", "UTF-8")
 	ini.Set("path", dir)
-	ini.Set("path.rel", filepath.Join(root.AvdDir, name+".avd"))
+	if !external {
+		ini.Set("path.rel", filepath.Join(root.AvdDir, name+".avd"))
+	} else {
+		ini.Set(root.ExternalStorageKey, "true")
+	}
 	ini.Set("target", spec.TargetAPI)
 
 	if err := os.MkdirAll(r.AvdHome(), 0o755); err != nil {
@@ -1235,7 +1272,7 @@ func Create(r *root.Root, i int, opt CreateOptions) (*Instance, error) {
 		return nil, err
 	}
 	defer l.Unlock()
-	if pathExists(iniPath) {
+	if pathExists(iniPath) || pathExists(r.StorageRecord(i)) || pathExists(r.DefaultInstanceDir(i)) {
 		return nil, errs.Newf(errs.AlreadyExists, "实例 %s 已存在", name)
 	}
 	// Mkdir, not MkdirAll: a second creator racing for the same index loses here instead of sharing the directory.
@@ -1245,13 +1282,27 @@ func Create(r *root.Root, i int, opt CreateOptions) (*Instance, error) {
 		}
 		return nil, errs.Wrap(errs.Internal, err, "无法创建此实例的文件夹").WithOutput(fmt.Sprintf("建不了目录 %s：%v", dir, err))
 	}
-	rollback := func() {
-		RemoveTree(dir)
-		os.Remove(iniPath)
+	var undoStorage func() error
+	if external {
+		undoStorage, err = opt.RegisterStorage(i, dir)
+		if err != nil {
+			os.Remove(dir)
+			return nil, err
+		}
+	}
+	rollback := func(cause error) error {
+		if external {
+			if left := undoStorage(); left != nil {
+				return errors.Join(cause, left)
+			}
+		} else {
+			RemoveTree(dir)
+			os.Remove(iniPath)
+		}
+		return cause
 	}
 	if err := WriteIni(filepath.Join(dir, "config.ini"), cfg); err != nil {
-		rollback()
-		return nil, err
+		return nil, rollback(err)
 	}
 	// instances.<i> before mas_<i>.ini, which makes the instance listed: a list in between must not find it without
 	// its metadata (a create's "creating" in particular).
@@ -1286,11 +1337,10 @@ func Create(r *root.Root, i int, opt CreateOptions) (*Instance, error) {
 		return nil
 	})
 	if err != nil {
-		rollback()
-		return nil, err
+		return nil, rollback(err)
 	}
 	if err := WriteIni(iniPath, ini); err != nil {
-		rollback()
+		err = rollback(err)
 		r.RemoveInstanceMeta(i)
 		return nil, err
 	}
@@ -1429,7 +1479,11 @@ func RegisterCopy(r *root.Root, i int, src *Ini, title string, meta *jsonord.Obj
 	ini := NewIni()
 	ini.Set("avd.ini.encoding", "UTF-8")
 	ini.Set("path", dir)
-	ini.Set("path.rel", filepath.Join(root.AvdDir, name+".avd"))
+	if dir == r.DefaultInstanceDir(i) {
+		ini.Set("path.rel", filepath.Join(root.AvdDir, name+".avd"))
+	} else {
+		ini.Set(root.ExternalStorageKey, "true")
+	}
 	ini.Set("target", target)
 
 	l, err := r.LockInstanceConfig(i)
@@ -1907,8 +1961,9 @@ func writeInstanceConfig(r *root.Root, i int, changes [][2]string) error {
 // mas-avd.json must be readable first (it is never overwritten when it is not, so instances.<i> could not go). An
 // instance directory that is a link or junction is refused, as Python's shutil.rmtree refuses it: deleting through it
 // would wipe data stored elsewhere. Runs under the instance's root.LockInstanceConfig, whose file goes too once the
-// delete succeeded.
-func Delete(r *root.Root, i int) error {
+// delete succeeded. Only the manager can supply the external directory
+// cleanup, which also removes the registration under the same lock.
+func Delete(r *root.Root, i int, removeStorage func(int, string) error) error {
 	if i < 0 {
 		return errs.Newf(errs.InvalidArgument, "实例编号 %d 不可用（只能是 0–9，5 除外）", i)
 	}
@@ -1923,7 +1978,7 @@ func Delete(r *root.Root, i int) error {
 		// no avd directory: only instances.<i> can be left
 		return r.RemoveInstanceMeta(i)
 	}
-	err = deleteInstanceFiles(r, i)
+	err = deleteInstanceFiles(r, i, removeStorage)
 	l.Unlock()
 	// On Linux unlinking a lock under a waiting writer creates two independent flocks.
 	if err == nil && !root.CurrentPlatform().Linux() {
@@ -1934,12 +1989,22 @@ func Delete(r *root.Root, i int) error {
 	return err
 }
 
+var errStorageOwner = errors.New("external instance ownership marker present")
+
 // RemoveTree deletes dir and what is in it. Windows does not delete a file that somebody has open, and one of an instance may
 // be open for a moment: the list of instances is read all the time, and virus scanners look at what has just changed. So it is
 // tried again for a good second before that is an error; what is gone by then stays gone.
 func RemoveTree(dir string) error {
 	for wait := 20 * time.Millisecond; ; wait *= 2 {
-		err := os.RemoveAll(dir)
+		// A different bundle may own this directory. Recheck on every retry,
+		// including broken links, and never treat a failed lookup as absence.
+		_, err := os.Lstat(filepath.Join(dir, root.StorageOwner))
+		if err == nil {
+			return errStorageOwner
+		}
+		if errors.Is(err, fs.ErrNotExist) {
+			err = os.RemoveAll(dir)
+		}
 		if err == nil || wait > 700*time.Millisecond {
 			return err
 		}
@@ -1947,20 +2012,40 @@ func RemoveTree(dir string) error {
 	}
 }
 
-func deleteInstanceFiles(r *root.Root, i int) error {
-	dir := Dir(r, i)
-	if fi, err := os.Lstat(dir); err == nil {
-		if fi.Mode()&(fs.ModeSymlink|fs.ModeIrregular) != 0 {
-			return errs.New(errs.Unsupported, "实例文件夹是链接，不能通过它删除数据").WithOutput(dir).
-				WithAdvice("请先核对链接实际指向的文件夹")
-		}
-		if err := RemoveTree(dir); err != nil {
-			return errs.Wrap(errs.Internal, err, "无法删除实例的数据文件夹").WithOutput(fmt.Sprintf("删除 %s 失败：%v", dir, err)).
-				WithAdvice("可能有文件正被占用（实例还开着？）；关掉占用它的程序后再试")
-		}
+func deleteInstanceFiles(r *root.Root, i int, removeStorage func(int, string) error) error {
+	dir, err := r.ResolveDeleteDir(i)
+	if err != nil {
+		return err
 	}
-	if err := os.Remove(IniPath(r, i)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return errs.Wrap(errs.Internal, err, "无法删除实例的登记文件").WithOutput(fmt.Sprintf("删除 %s 失败：%v", IniPath(r, i), err))
+	if dir != r.DefaultInstanceDir(i) {
+		if reg, e := ReadIni(IniPath(r, i)); e == nil && !ManagedPathEqual(reg.Value("path"), dir) {
+			return errs.Newf(errs.NotReady, "实例 %d 的登记路径与存放目录不符，无法删除", i)
+		} else if e != nil && !errors.Is(e, fs.ErrNotExist) {
+			return e
+		}
+		if removeStorage == nil {
+			return fs.ErrInvalid
+		}
+		if err := removeStorage(i, dir); err != nil {
+			return err
+		}
+	} else {
+		if fi, err := os.Lstat(dir); err == nil {
+			if fi.Mode()&(fs.ModeSymlink|fs.ModeIrregular) != 0 {
+				return errs.New(errs.Unsupported, "实例文件夹是链接，不能通过它删除数据").WithOutput(dir).
+					WithAdvice("请先核对链接实际指向的文件夹")
+			}
+			if err := RemoveTree(dir); err != nil {
+				if errors.Is(err, errStorageOwner) {
+					return errs.Newf(errs.NotReady, "实例 %d 的默认目录中有外部实例归属标记，无法删除", i)
+				}
+				return errs.Wrap(errs.Internal, err, "无法删除实例的数据文件夹").WithOutput(fmt.Sprintf("删除 %s 失败：%v", dir, err)).
+					WithAdvice("可能有文件正被占用（实例还开着？）；关掉占用它的程序后再试")
+			}
+		}
+		if err := os.Remove(IniPath(r, i)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return errs.Wrap(errs.Internal, err, "无法删除实例的登记文件").WithOutput(fmt.Sprintf("删除 %s 失败：%v", IniPath(r, i), err))
+		}
 	}
 	return r.RemoveInstanceMeta(i)
 }

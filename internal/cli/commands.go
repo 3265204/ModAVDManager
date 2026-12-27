@@ -235,7 +235,8 @@ func init() {
 	createMemory, createCPU, createFPS, createNoBridge := optMemory, optCPU, optFPS, optNoBridge
 	createArgs := "[--index N | --count N] [--title T] [--memory 6G] [--cpu N] [--data-gb auto|N] [--data-encryption none] [--fps F] [--resolution 1080|720] [--dpi auto|N] [--orientation landscape|portrait] [--language host|preserve|语言] [--timezone host|preserve|IANA] [--no-bridge] [--timeout 1200] | --resume N"
 	componentsArgs := "[status]"
-	if _, ok := engine.For(engine.Next); ok {
+	nextSpec, nextOK := engine.For(engine.Next)
+	if nextOK {
 		// The new engine runs on this host: its option is part of the help (the
 		// preview mechanism only hides engines still marked PreviewOnly).
 		createArgs = strings.Replace(createArgs, "[--no-bridge]", "[--engine next]", 1)
@@ -266,6 +267,14 @@ func init() {
 	createFlags := []flagSpec{optIndex, optCount, optTitle, createMemory, createCPU, optDataGB, optDataEncryption, createFPS, optResolution, optDPI, optOrientation, optLanguage, optTimeZone}
 	if !nextOnly {
 		createFlags = append(createFlags, createNoBridge, optKeepStock)
+	}
+	cloneArgs, cloneFlags := "<i> [--title T]", []flagSpec{optTitle}
+	if nextOK && nextSpec.Features.StorageDir {
+		createArgs = strings.Replace(createArgs, "[--title T]", "[--title T] [--storage-dir DIR]", 1)
+		flag := flagSpec{"storage-dir", kindString, "DIR", "实例存放目录，填写整包外已有本地文件夹的绝对路径，每台实例使用单独的子目录"}
+		createFlags = append(createFlags, flag)
+		cloneArgs += " [--storage-dir DIR]"
+		cloneFlags = append(cloneFlags, flag)
 	}
 	createFlags = append(createFlags, createEngineFlag, optCreateTimeout, optResume)
 	componentFlags := append(slices.Clone(fetchFlags), optLegacyYes, flagSpec{name: "lkm-sha256", kind: kindString, arg: "SHA256", help: "显式信任自编 KernelSU 模块的 SHA-256"})
@@ -358,12 +367,20 @@ func init() {
 			run:   runDelete, human: humanDelete, exit: exitBatch,
 		},
 		{
-			name: "clone", args: "<i> [--title T]", summary: "把一台已关机的实例复制成一台新实例（连同游戏、登录状态和设置）",
+			name: "forget-storage", args: "<i> --yes", summary: "外部存放位置不可用时，移除实例的本地登记（Windows）",
+			details:  "只移除整包中的登记，不删除外部目录或游戏数据。如果磁盘只是暂时断开，请先恢复原路径。移除后，恢复原路径也不会自动找回实例。",
+			flags:    []flagSpec{{"yes", kindBool, "", "确认移除这台实例的本地登记"}},
+			posNames: []string{"实例编号"}, minPos: 1, maxPos: 1,
+			final: true,
+			run:   runForgetStorage, human: humanOf(formatForgetStorage),
+		},
+		{
+			name: "clone", args: cloneArgs, summary: "把一台已关机的实例复制成一台新实例（连同游戏、登录状态和设置）",
 			details: "新实例用最大编号之后的第一个空编号（后面没有了才用前面的空位；所以有自己的端口和 adb 序列号），其余设置照源实例：内存、核数、帧率、分辨率、声音、语言、时区、数据盘方式等；" +
 				"--title 给新实例起名，不给就叫它的实例名。数据盘整份复制，两台互不影响，所以要和源实例差不多大的可用空间；不够就报错（precheck_failed），什么都不复制。" +
 				"源实例在运行或正在开关机时拒绝（busy）。复制失败或按 Ctrl+C 取消时，复制到一半的新实例会删掉。" +
 				"两台的安卓设备标识（Android ID、GSF ID）一样，同时开着登同一个游戏账号可能被顶掉。",
-			flags:    []flagSpec{optTitle},
+			flags:    cloneFlags,
 			posNames: []string{"实例编号"}, minPos: 1, maxPos: 1,
 			final: true,
 			run:   runClone, human: humanOf(formatClone),
@@ -802,7 +819,7 @@ type ComponentsSourceResult struct {
 // ---- request building (pure, tested directly) --------------------------------------------------------------------
 
 func buildCreateRequest(inv *invocation) (emu.CreateRequest, error) {
-	req := emu.CreateRequest{Title: inv.strOpt("title"), Engine: engine.DefaultForHost(), LogToInstance: true}
+	req := emu.CreateRequest{StorageDir: inv.strOpt("storage-dir"), Title: inv.strOpt("title"), Engine: engine.DefaultForHost(), LogToInstance: true}
 	var err error
 	req.Language, req.TimeZone, err = regionalOptions(inv)
 	if err != nil {
@@ -860,7 +877,7 @@ func buildCreateRequest(inv *invocation) (emu.CreateRequest, error) {
 		req.Timeout = time.Duration(n) * time.Second
 	}
 	if inv.isSet("resume") {
-		for _, o := range []string{"index", "title", "memory", "cpu", "data-gb", "data-encryption", "fps", "resolution", "dpi", "orientation", "language", "timezone", "no-bridge", "engine"} {
+		for _, o := range []string{"index", "title", "storage-dir", "memory", "cpu", "data-gb", "data-encryption", "fps", "resolution", "dpi", "orientation", "language", "timezone", "no-bridge", "engine"} {
 			if inv.isSet(o) {
 				return req, errs.Newf(errs.Usage, "--resume 只重做初始化，不能再给 --%s", o)
 			}
@@ -1230,6 +1247,28 @@ func runDelete(c *cmdCtx) (any, error) {
 	return r, nil
 }
 
+type ForgetStorageResult struct {
+	Index int `json:"index"`
+}
+
+func runForgetStorage(c *cmdCtx) (any, error) {
+	i, err := parseIndex(c.inv.pos[0])
+	if err != nil {
+		return nil, err
+	}
+	if !c.inv.boolOpt("yes") {
+		return nil, errs.Newf(errs.Usage, "要移除实例 %d 的本地登记，外部数据不会删除，确认请加 --yes", i)
+	}
+	m, err := c.mgr()
+	if err != nil {
+		return nil, err
+	}
+	if err := m.ForgetStorage(c.ctx, i); err != nil {
+		return nil, err
+	}
+	return &ForgetStorageResult{Index: i}, nil
+}
+
 func runClone(c *cmdCtx) (any, error) {
 	i, err := parseIndex(c.inv.pos[0])
 	if err != nil {
@@ -1240,7 +1279,7 @@ func runClone(c *cmdCtx) (any, error) {
 		return nil, err
 	}
 	last := -5 // so 0 % gets its line
-	req := emu.CloneRequest{Title: c.inv.strOpt("title"), Progress: func(p emu.Progress) {
+	req := emu.CloneRequest{StorageDir: c.inv.strOpt("storage-dir"), Title: c.inv.strOpt("title"), Progress: func(p emu.Progress) {
 		// one line per 5 %: a copy of 100 GB takes minutes
 		if pct := p.Percent(); pct/5 != last/5 {
 			last = pct
@@ -1326,7 +1365,7 @@ func createBatch(c *cmdCtx, m manager, req emu.CreateRequest, n int) (*CreateBat
 			fail(i, errs.Wrap(errs.Canceled, err, "已取消"))
 			continue
 		}
-		if err := m.CreateSpaceError(); err != nil {
+		if err := m.CreateSpaceError(req.StorageDir); err != nil {
 			for _, rest := range indexes[k:] {
 				fail(rest, err)
 			}

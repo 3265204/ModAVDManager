@@ -68,6 +68,7 @@ func (s *server) handleGet(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) handleCreate(w http.ResponseWriter, r *http.Request) {
 	var body struct {
+		StorageDir      string  `json:"storage_dir"`
 		Language        *string `json:"language"`
 		TimeZone        *string `json:"time_zone"`
 		Title           *string `json:"title"`
@@ -86,7 +87,7 @@ func (s *server) handleCreate(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &body) {
 		return
 	}
-	req := emu.CreateRequest{Engine: engine.DefaultForHost(), Index: body.Index, MemoryMB: body.MemoryMB, CPU: body.CPU,
+	req := emu.CreateRequest{StorageDir: body.StorageDir, Engine: engine.DefaultForHost(), Index: body.Index, MemoryMB: body.MemoryMB, CPU: body.CPU,
 		Language: body.Language, TimeZone: body.TimeZone,
 		DataPartitionGB: body.DataPartitionGB, DataEncryption: body.DataEncryption, FPS: body.FPS, Resolution: body.Resolution,
 		DPI: body.DPI, Orientation: body.Orientation}
@@ -279,10 +280,47 @@ func (s *server) handleDelete(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
+	s.dropInstanceCaches(i)
+	writeJSON(w, http.StatusOK, res)
+}
+
+type forgetStorageResult struct {
+	Index int `json:"index"`
+}
+
+func (s *server) handleForgetStorage(w http.ResponseWriter, r *http.Request) {
+	i, ok := pathIndex(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		Confirm bool `json:"confirm_forget_storage"`
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	if !body.Confirm {
+		writeError(w, errs.Newf(errs.Usage, "仅移除实例 %d 的登记需要单独确认", i))
+		return
+	}
+	release, err := s.beginInstanceAction(kindForgetStorage, i)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	defer release()
+	if err := s.mgr.ForgetStorage(detached(r), i); err != nil {
+		writeError(w, err)
+		return
+	}
+	s.dropInstanceCaches(i)
+	writeJSON(w, http.StatusOK, forgetStorageResult{Index: i})
+}
+
+func (s *server) dropInstanceCaches(i int) {
 	s.shots.forget(i)
 	s.hub.dropCached()
 	s.hub.requestRefresh()
-	writeJSON(w, http.StatusOK, res)
 }
 
 func (s *server) handleArrangeWindows(w http.ResponseWriter, r *http.Request) {
@@ -305,13 +343,14 @@ func (s *server) handleClone(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Title string `json:"title"`
+		Title      string `json:"title"`
+		StorageDir string `json:"storage_dir"`
 	}
 	if !decode(w, r, &body) {
 		return
 	}
 	s.respondJob(w)(s.startJob(kindClone, i, func(ctx context.Context, j *job, b backend) (any, error) {
-		res, err := b.Clone(ctx, i, emu.CloneRequest{Title: body.Title, Progress: s.progressFn(j)})
+		res, err := b.Clone(ctx, i, emu.CloneRequest{StorageDir: body.StorageDir, Title: body.Title, Progress: s.progressFn(j)})
 		s.hub.dropCached()
 		s.hub.requestRefresh()
 		return res, err
@@ -581,7 +620,7 @@ func (s *server) handleOpen(w http.ResponseWriter, r *http.Request) {
 			writeError(w, errs.Newf(errs.InvalidArgument, "实例编号 %d 不可用（只能是 0–9，5 除外）", *body.Index))
 			return
 		}
-		dir = filepath.Join(s.root.AvdHome(), root.AvdName(*body.Index)+".avd")
+		dir = s.root.InstanceDir(*body.Index)
 		if st, err := os.Stat(dir); err != nil || !st.IsDir() {
 			writeError(w, errs.Newf(errs.NotFound, "找不到实例 %d 的文件夹", *body.Index).WithOutput(dir))
 			return

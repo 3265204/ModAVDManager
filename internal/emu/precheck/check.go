@@ -77,10 +77,15 @@ func (c *Checker) log() *logx.Logger {
 }
 
 func (c *Checker) diskFree(path string) (uint64, error) {
-	if c.DiskFree != nil {
-		return c.DiskFree(path)
+	probe := c.DiskFree
+	if probe == nil {
+		probe = host.DiskFree
 	}
-	return host.DiskFree(path)
+	free, err := probe(path)
+	if err != nil {
+		c.log().Infof("disk free %s: %v", path, err)
+	}
+	return free, err
 }
 
 func (c *Checker) rootInfo() contract.RootInfo {
@@ -799,10 +804,34 @@ func (c *Checker) DiskItemNow() CheckItem {
 	target := DiskExistingAncestor(c.Root.AvdHome())
 	drive := DiskDrive(target)
 	free, err := c.diskFree(target)
-	if err != nil {
-		c.log().Infof("disk free %s: %v", target, err)
+	it := DiskItem(drive, free, err)
+	// A storage record pins its instance to this bundle's absolute path.
+	// Even an offline disk must not prompt the user to move the bundle.
+	if it.OK != nil && !*it.OK {
+		for i := 0; i <= root.MaxIndex; i++ {
+			if root.ValidIndex(i) && fileOrDirExists(c.Root.StorageRecord(i)) {
+				it.Advice = fmt.Sprintf("请清理 %s 的空间后重试", drive)
+				break
+			}
+		}
 	}
-	return DiskItem(drive, free, err)
+	return it
+}
+
+// ExternalDiskItem checks the selected existing directory itself. Unlike the
+// default location it has no earlier check, so an unreadable volume must stop
+// create and launch instead of falling back to another directory.
+func (c *Checker) ExternalDiskItem(dir string) CheckItem {
+	free, err := c.diskFree(dir)
+	drive := DiskDrive(dir)
+	it := DiskItem(drive, free, err)
+	if err != nil {
+		it.OK = checkOK(false)
+	} else if it.OK != nil && !*it.OK {
+		// Moving the bundle does not move an external instance.
+		it.Advice = fmt.Sprintf("请清理 %s 的空间后重试", drive)
+	}
+	return it
 }
 
 // DiskExistingAncestor is path or its nearest existing parent.

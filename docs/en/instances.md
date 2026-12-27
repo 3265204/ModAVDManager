@@ -26,6 +26,26 @@ Available ranges depend on the engine (see [CLI: Engine resource limits](cli.md#
 - **Classic**: Memory `3 / 4 / 5 / 6 / 8 GB`, CPU cores `2 / 4 / 6`, frame rate `15 / 30 / 60` (default `60`; `30` gives the most even pacing for 30 fps-capped games; `15` is for idling only). Other frame rates are rounded down to the nearest step (above 60 becomes 60).
 - **Next (Android 17)**: Memory `1024–6144 MB` (any integer), CPU cores `1–6`, refresh-rate presets `15 / 30 / 60 / 75 / 90 / 100 / 120 / 144 / 165 / 180 / 200 / 240 / 280 / 300 / 360 / 480 / 500 Hz` (defaults: `6` cores, `6144 MB`, `60 Hz`). Existing exact values in `1–1000 Hz` stay intact until changed. For frame-capped games, pick a multiple of the cap for smoother pacing.
 
+## Instance storage location
+
+When creating or cloning a Windows Next instance, enter the absolute path of an existing folder outside the bundle under **Instance storage location**, or pass `--storage-dir DIR` to `create` or `clone`. Use a regular folder on a fixed local drive outside all ModAVD installations. The path must be free of symbolic links and junctions. Prefer ASCII paths because some versions of the disk tool cannot open paths containing Chinese characters. Leave it blank to keep using the bundle’s `avd` folder. A batch shares one parent folder. Each instance gets a new `mas_<index>.avd` subfolder and existing folders are never overwritten.
+
+**The current Windows emulator window cannot use or edit key mappings for external instances.** Keep the default location if you need key mapping.
+
+When opening the emulator window, the manager temporarily creates `mas_<index>.ini` beside the external `mas_<index>.avd` folder and removes it after the window starts. If a file with that name already exists, the manager leaves it alone and the instance can still run headless. If the window fails to open after an interrupted launch, check the file and its origin first.
+
+The system check shows free space on the bundle’s default drive. If low space on that drive is the only blocker, you can still create or start an instance on another drive. The external drive must have at least 8 GiB available. Creation and startup also stop if ModAVD cannot check its free space.
+
+For instances with automatic disk growth, the manager shows one low-space warning per drive. Dismissing a warning on one drive leaves warnings for other drives visible.
+
+The program, system image and instance registration stay in the bundle. Keep the original paths of the bundle, instance and registration files. If a drive is temporarily disconnected, the index stays reserved. Reconnect it with the original drive letter. If you moved the bundle or opened it through a junction, open ModAVD at its original path.
+
+If the drive failed or was reformatted and you no longer need the instance, select **Remove registration** on the unavailable instance and confirm, or run `modavd forget-storage <index> --yes`. This releases the index and leaves the external folder and its data untouched. **Reconnecting the drive later will not restore the registration.** The manager refuses the operation if the registration is damaged or the instance is in use.
+
+Deleting an instance removes its own data folder, so back it up first. If an open file interrupted a previous deletion, close the program holding it and retry `modavd delete <index> --yes`.
+
+To move data to another drive, shut down the source and clone it to the new location. Check the copy before deciding whether to keep the original. The copy has a new index but shares device identifiers and login sessions with the source. Export omits the host storage path. Import creates a new instance in the bundle’s `avd` folder.
+
 ## Data disk
 
 Choose `--data-gb auto|N` when creating an instance. Growing an existing disk and offline compaction below apply to Windows. Growing preserves game data; shrinking is not supported.
