@@ -246,6 +246,9 @@ func init() {
 		createStore = "新建的 Android 17 实例自带 Google Play 商店。"
 		createMemory.help = "内存：1024–6144 MB，也可写 6G"
 		createCPU.help = "核数：1–6 之间的整数"
+		if engine.NextMaxCPU() > avd.DefaultCPU {
+			createCPU.help = "核数：1–6，可按可用逻辑处理器数增加，最多 32 核"
+		}
 		createFPS.help = "帧率：15 / 30 / 60 / 75 / 90 / 100 / 120 / 144 / 165 / 180 / 200 / 240 / 280 / 300 / 360 / 480 / 500 Hz；默认 60，不会自动取整"
 		// Keep parsing the previously accepted option for AUTO-MAS and other scripts.
 		createNoBridge.help = "兼容旧脚本；新建 Android 17 实例时没有作用"

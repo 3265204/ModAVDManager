@@ -63,3 +63,18 @@ func TestInstanceLauncher(t *testing.T) {
 		}
 	}
 }
+
+func TestNextMaxCPU(t *testing.T) {
+	for _, tc := range []struct {
+		host          string
+		logical, want int
+	}{
+		{"linux", 2, 6}, {"linux", 6, 6}, {"linux", 7, 7},
+		{"linux", 16, 16}, {"linux", 32, 32}, {"linux", 64, 32},
+		{"win", 32, 6}, {"macos", 32, 6}, {"", 32, 6},
+	} {
+		if got := nextMaxCPU(root.Platform{MirrorOS: tc.host}, tc.logical); got != tc.want {
+			t.Errorf("%s with %d processors: max = %d, want %d", tc.host, tc.logical, got, tc.want)
+		}
+	}
+}

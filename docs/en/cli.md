@@ -44,7 +44,7 @@ Jump to: [Queries and help](#queries-and-help) · [Instance lifecycle](#instance
 | Setting | Classic engine (`classic`) | Next engine (`next`, Android 17) |
 | --- | --- | --- |
 | Memory | `3072 / 4096 / 5120 / 6144 / 8192 MB` (default `6144`) | Any integer `1024–6144 MB` (default `6144`) |
-| CPU cores | `2 / 4 / 6` (default `6`) | Any integer `1–6` (default `6`) |
+| CPU cores | `2 / 4 / 6` (default `6`) | `1–6`. Linux x64 also accepts higher counts up to the available logical processors, capped at `32` (default `6`) |
 | Frame / refresh rate | `15 / 30 / 60 Hz` (default `60`; other values round down, >60 becomes 60) | `15 / 30 / 60 / 75 / 90 / 100 / 120 / 144 / 165 / 180 / 200 / 240 / 280 / 300 / 360 / 480 / 500 Hz` (default `60`; legacy `1–1000 Hz` kept until changed) |
 
 ### `create`

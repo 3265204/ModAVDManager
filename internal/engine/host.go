@@ -2,6 +2,7 @@ package engine
 
 import (
 	"os"
+	"runtime"
 	"strings"
 
 	"modavd/internal/jsonord"
@@ -11,6 +12,14 @@ import (
 // The process boundary for existing callers. Keep host discovery out of the
 // registry and policy. Polling paths need only a definition, not a full Spec.
 var hostPlatform = root.CurrentPlatform()
+
+// NextMaxCPU keeps the existing six-core range even on small hosts.
+// Linux Next Preview reads hw.cpu.ncore directly. The Android 17 x86_64
+// Play kernel supports up to 32 vCPUs. Limit extra cores to the logical
+// processors available to the manager at process startup.
+func NextMaxCPU() int {
+	return nextMaxCPU(hostPlatform, runtime.NumCPU())
+}
 
 // PreviewEnv enables explicit entry points for preview-only engines.
 const PreviewEnv = "MODAVD_PREVIEW_ENGINES"
