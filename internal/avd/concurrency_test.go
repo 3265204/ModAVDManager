@@ -115,7 +115,7 @@ func TestDeleteLeftovers(t *testing.T) {
 	exists := func(p string) bool { _, err := os.Lstat(p); return err == nil }
 	check := func(label string, i int) {
 		t.Helper()
-		if err := Delete(r, i); err != nil {
+		if err := Delete(r, i, nil); err != nil {
 			t.Fatalf("%s: %v", label, err)
 		}
 		for _, p := range []string{IniPath(r, i), Dir(r, i), r.ConfigLockPath(i)} {
@@ -155,7 +155,7 @@ func TestDeleteLeftovers(t *testing.T) {
 	// No avd directory at all: the metadata goes, nothing is created.
 	r2 := newRoot(t)
 	writeFile(t, r2.MetadataPath(), []byte(`{"instances": {"6": {"memoryMb": 4096}}}`))
-	if err := Delete(r2, 6); err != nil {
+	if err := Delete(r2, 6, nil); err != nil {
 		t.Fatal(err)
 	}
 	if r2.HasInstanceMeta(6) || exists(r2.AvdHome()) {
@@ -179,7 +179,7 @@ func TestDeleteWhileAFileIsRead(t *testing.T) {
 		time.Sleep(150 * time.Millisecond)
 		reader.Close()
 	}()
-	err = Delete(r, 0)
+	err = Delete(r, 0, nil)
 	<-closed
 	if err != nil {
 		t.Fatal(err)
@@ -211,5 +211,40 @@ func TestReadIniSharesDelete(t *testing.T) {
 	}
 	if in, err := Get(r, 0); err != nil || in.Title != "方舟" {
 		t.Fatalf("Get: %+v %v", in, err)
+	}
+}
+
+func TestDeleteExternalWhileAFileIsRead(t *testing.T) {
+	for _, hold := range []time.Duration{20 * time.Millisecond, 150 * time.Millisecond, 600 * time.Millisecond} {
+		t.Run(hold.String(), func(t *testing.T) {
+			r := nextRoot(t)
+			mustCreate(t, r, 1, storageOptions(r, t.TempDir()))
+			dir := Dir(r, 1)
+			path := filepath.Join(dir, "modavd.toml")
+			writeFile(t, path, []byte("# settings\n"))
+			reader, err := os.Open(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			closed := make(chan struct{})
+			go func() {
+				defer close(closed)
+				time.Sleep(hold)
+				reader.Close()
+			}()
+			err = Delete(r, 1, r.RemoveStorage)
+			<-closed
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, p := range []string{dir, IniPath(r, 1), r.StorageRecord(1)} {
+				if _, err := os.Lstat(p); !os.IsNotExist(err) {
+					t.Fatalf("left %s: %v", p, err)
+				}
+			}
+			if r.HasInstanceMeta(1) {
+				t.Fatal("instance metadata remains")
+			}
+		})
 	}
 }

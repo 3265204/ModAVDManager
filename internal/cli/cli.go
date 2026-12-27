@@ -15,6 +15,7 @@
 //	proxy <i> [on|off] [--server URL|auto | --clear] [--add P] [--remove P] [--apps P]   emu.AppProxyResult
 //	proxy <i> test                                        emu.AppProxyTestResult
 //	delete <i> --yes                                      emu.DeleteResult (without --yes: usage error)
+//	forget-storage <i> --yes                              ForgetStorageResult {index}
 //	clone <i> [--title T]                                 emu.CloneResult {source,instance,copied_bytes}
 //	export <i> <file.modavd>                               emu.InstanceArchiveResult {path,instance}
 //	import <file.modavd> [--title T]                       emu.InstanceArchiveResult {path,instance}
@@ -174,9 +175,10 @@ type manager interface {
 	// FreeIndexes and ReserveCreateIndexes select and reserve a batch up front; CreateSpaceError checks each member.
 	FreeIndexes(n int) ([]int, error)
 	ReserveCreateIndexes(context.Context, []int) ([]*emu.CreateReservation, error)
-	CreateSpaceError() error
+	CreateSpaceError(storageDir string) error
 	Update(ctx context.Context, i int, req emu.UpdateRequest) (*emu.UpdateResult, error)
 	Delete(ctx context.Context, i int) (*emu.DeleteResult, error)
+	ForgetStorage(ctx context.Context, i int) error
 	Clone(ctx context.Context, i int, req emu.CloneRequest) (*emu.CloneResult, error)
 	ExportInstance(context.Context, int, string, func(emu.Progress)) (*emu.InstanceArchiveResult, error)
 	ImportInstance(context.Context, string, string, func(emu.Progress)) (*emu.InstanceArchiveResult, error)

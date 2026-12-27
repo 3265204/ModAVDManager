@@ -4,6 +4,7 @@ package precheck
 
 import (
 	"errors"
+	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -224,6 +225,47 @@ func TestDiskItem(t *testing.T) {
 	}
 	if got := DiskExistingAncestor(`C:\Windows\no-such-dir-modavd\a\b`); !strings.EqualFold(got, `C:\Windows`) {
 		t.Fatalf("DiskExistingAncestor = %q", got)
+	}
+}
+
+func TestDiskItemNowWithExternalStorage(t *testing.T) {
+	r := &root.Root{Dir: t.TempDir()}
+	c := Checker{Root: r, DiskFree: func(string) (uint64, error) { return 1, nil }}
+	if err := os.MkdirAll(r.AvdHome(), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if it := c.DiskItemNow(); !strings.Contains(it.Advice, "放到空间更大的盘") {
+		t.Fatal(it)
+	}
+	// Only the local registration is needed. Do not access the external drive.
+	if err := os.WriteFile(r.StorageRecord(root.MaxIndex), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if it := c.DiskItemNow(); it.Advice != "请清理 "+DiskDrive(r.AvdHome())+" 的空间后重试" {
+		t.Fatal(it)
+	}
+}
+
+func TestExternalDiskItemAdvice(t *testing.T) {
+	const dir = `E:\Instances`
+	free := uint64(8<<30 - 1)
+	var readErr error
+	c := Checker{DiskFree: func(path string) (uint64, error) {
+		if path != dir {
+			t.Fatalf("checked %q instead of %q", path, dir)
+		}
+		return free, readErr
+	}}
+	if it := c.ExternalDiskItem(dir); it.OK == nil || *it.OK || it.Advice != `请清理 E:\ 的空间后重试` {
+		t.Fatalf("short: %+v", it)
+	}
+	free++
+	if it := c.ExternalDiskItem(dir); it.OK == nil || !*it.OK || it.Advice != "" {
+		t.Fatalf("enough: %+v", it)
+	}
+	readErr = errors.New("denied")
+	if it := c.ExternalDiskItem(dir); it.OK == nil || *it.OK || it.Advice != "" {
+		t.Fatalf("unreadable: %+v", it)
 	}
 }
 
