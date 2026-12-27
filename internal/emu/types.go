@@ -76,6 +76,8 @@ type InstanceConfig struct {
 }
 
 type InstanceInfo struct {
+	StorageUnavailable bool `json:"storage_unavailable,omitempty"`
+	StorageRootMoved   bool `json:"storage_root_moved,omitempty"`
 	// Translator is what the last cold boot ran ARM64 code with, Windows Next Play only.
 	Translator *TranslatorStatus `json:"translator,omitempty"`
 	Regional   *RegionalConfig   `json:"regional,omitempty"`
@@ -221,6 +223,7 @@ type ListResult struct {
 }
 
 type CreateRequest struct {
+	StorageDir string
 	// Engine: "" / classic is the classic engine, next the new one (fixed for the
 	// instance's life; see engine.PreviewEnv for engines still behind the preview
 	// mechanism).

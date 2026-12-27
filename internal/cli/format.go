@@ -211,6 +211,9 @@ func formatList(w io.Writer, r *emu.ListResult) {
 }
 
 func listNotes(in emu.InstanceInfo) []string {
+	if in.StorageUnavailable {
+		return []string{"实例存放位置不可用"}
+	}
 	var notes []string
 	if in.Diagnostics {
 		notes = append(notes, "诊断模式")
@@ -611,6 +614,10 @@ func formatUpdate(w io.Writer, r *emu.UpdateResult) {
 
 func formatDelete(w io.Writer, r *emu.DeleteResult) {
 	fmt.Fprintf(w, "已删除实例 %d（%s），连同数据目录 %s\n", r.Index, r.Name, r.Path)
+}
+
+func formatForgetStorage(w io.Writer, r *ForgetStorageResult) {
+	fmt.Fprintf(w, "已移除实例 %d 的本地登记，未删除外部数据\n", r.Index)
 }
 
 func formatClone(w io.Writer, r *emu.CloneResult) {

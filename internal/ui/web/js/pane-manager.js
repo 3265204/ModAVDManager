@@ -234,7 +234,7 @@ function generalPart({ signal }) {
   const path = h('span', { class: 'line-value is-mono' });
   const folder = ibtn('folder', T.gen.openRoot, () => { if (folder.getAttribute('aria-disabled') !== 'true') A.openFolder('root'); });
 
-  // the monthly count of starts (internal/bootcount): off limits until the saved choice is known
+  // the daily count of starts (internal/bootcount): off limits until the saved choice is known
   let stat = null;
   let asking = false;
   const ask = async (request) => {
@@ -329,7 +329,7 @@ function usagePart({ signal }) {
         setText(r.note, T.usage.parts(fmtBytes(x.data_bytes), fmtBytes(x.overlay_bytes), fmtBytes(x.other_bytes)));
         setText(r.size, fmtBytes(x.total_bytes));
       });
-      setText(notes, [data.unreadable > 0 && T.usage.unread(data.unreadable), data.skipped_links > 0 && T.usage.links(data.skipped_links)].filter(Boolean).join('\n'));
+      setText(notes, [data.external_instances && T.storage.total, data.unreadable > 0 && T.usage.unread(data.unreadable), data.skipped_links > 0 && T.usage.links(data.skipped_links)].filter(Boolean).join('\n'));
       notes.hidden = !notes.textContent;
     },
   };
