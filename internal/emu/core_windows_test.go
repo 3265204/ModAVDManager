@@ -8235,7 +8235,7 @@ func deadProcess(t *testing.T) win.Process {
 	return p
 }
 
-func withVar[T any](t *testing.T, v *T, val T) {
+func withVar[T any](t testing.TB, v *T, val T) {
 	t.Helper()
 	saved := *v
 	*v = val
