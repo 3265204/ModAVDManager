@@ -33,7 +33,8 @@ func managedRate(pair string) bool {
 
 // New records store original,owned. During a two-key write, also persist
 // the intended pair. Recover only the previous, partial or complete write.
-// Old records have no owner. Never overwrite a different pair on that evidence.
+// A legacy Linux backup has only the original pair. On the first upgrade,
+// accept the exact high-rate format the previous manager used as well.
 func refreshOriginal(saved, current string) (string, bool) {
 	if saved == "null" {
 		return current, true
@@ -49,7 +50,7 @@ func refreshOriginal(saved, current string) (string, bool) {
 	}
 	switch len(parts) {
 	case 1:
-		return parts[0], current == parts[0]
+		return parts[0], current == parts[0] || managedRate(current)
 	case 2:
 		return parts[0], managedRate(parts[1]) && current == parts[1]
 	default:
@@ -81,4 +82,23 @@ func (m Service) ownsRefresh(ctx context.Context, i, hz int) bool {
 	}
 	_, owned := refreshOriginal(saved, current)
 	return owned
+}
+
+// An aborted preflight must not claim the other writer's values on the next
+// boot. Only undo our own pending record. All pairs have been validated.
+// For a legacy backup, retain the known preflight pair, not a fresh guess
+// about who wrote the values after it changed.
+func abortRefreshCommand(saved, current, pending string) string {
+	if saved != "null" && !strings.Contains(saved, ",") {
+		if saved == current {
+			saved = "null"
+		} else {
+			saved += "," + current
+		}
+	}
+	undo := "settings --user 0 delete " + refreshBackup
+	if saved != "null" {
+		undo = "settings --user 0 put " + refreshBackup + " " + saved
+	}
+	return `if [ "$(` + readRefreshBackup + `)" = "` + pending + `" ]; then ` + undo + "; fi"
 }

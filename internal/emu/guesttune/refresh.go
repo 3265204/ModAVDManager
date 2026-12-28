@@ -164,6 +164,11 @@ func (m Service) syncRefresh(ctx context.Context, i, hz int, track bool) bool {
 			record, values, sep := strings.Cut(strings.ReplaceAll(out, "\r\n", "\n"), "\n")
 			check, valid := parseRefreshValues(values)
 			if !ok || !sep || record != pending || !valid || check != current {
+				// No system setting has been written. A failure after
+				// starting the write below must keep its recovery record.
+				if record == pending {
+					run(abortRefreshCommand(saved, current, pending))
+				}
 				return false
 			}
 		}
