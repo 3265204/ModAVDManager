@@ -57,6 +57,8 @@ jobs:
         run: python -B -I -X utf8 scripts/test_component_release.py
       - name: trim measurement tests
         run: python -B -I -X utf8 scripts/test_measure_trim.py
+      - name: offline guest isolation tests
+        run: python -B -I -X utf8 scripts/test_guest_isolation.py
       # go.mod's go line is "go 1.26", which setup-go resolves to the newest 1.26.x; build.ps1 wants the exact
       # toolchain line.
       - name: go version

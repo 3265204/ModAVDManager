@@ -140,6 +140,9 @@ Linux 的 GTK 窗口也使用 Wails，`release.yml` 的 `linux` 作业会在 Xvf
 
 ### 客体验收与助手重建
 
+分辨率和区域设置验收都依赖 Python 断言，运行时请勿使用 `-O` 或 `-OO`。可离线运行 `python -B -I -X utf8 scripts/test_guest_isolation.py` 检查隔离条件。
+
+- **分辨率客体验收**用 `python scripts/test_resolution_guest.py --root <独立测试根> --legacy-cli <旧版 CLI> --out <报告路径>`。使用没有实例、含独立 SDK 副本的 Windows 测试根。在 `mas-avd.json` 里设置独立的 `portBase`、`adbServerPort` 和 `scriptAdbServerPort`，并将 `shareDefaultAdbServer` 设为布尔值 `false`。
 - **区域设置客体验收**：`python scripts/test_regional_guest.py --root <独立测试根> --legacy-cli <旧版 CLI> --lock <锁文件>`（须配置独立 `portBase: 34100`、`adbServerPort: 34198`、`scriptAdbServerPort: 34199`、`shareDefaultAdbServer: false`）。
 - **应用保活客体验收**：将 `scripts/test_app_keepalive_guest.sh` 推至 Android 14 测试实例，运行 `sh test_app_keepalive_guest.sh /data/local/tmp/modavd-app-keepalive.sh`（约 70 秒）。
 - **区域助手 DEX**：源码附带编译好的 DEX，普通构建无需 Java/Android SDK；修改 `internal/guest/regional/Regional.java` 后运行 `python internal/guest/regional/generate.py --r8 <r8-8.3.37.jar> --check`。
