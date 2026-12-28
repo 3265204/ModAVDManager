@@ -33,7 +33,7 @@ func (s Service) NextKernelSU() (kernelsu.Profile, string, error) {
 	if err != nil {
 		return kernelsu.Profile{}, "", err
 	}
-	return p, p.NextDir(s.Root.EngineEmulatorDir()), nil
+	return p, p.NextDir(s.Root.NextGuestDir()), nil
 }
 
 func (s Service) NextRamdisk() (string, error) {

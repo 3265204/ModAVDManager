@@ -114,7 +114,9 @@ See the [CLI reference](cli.md#play) for launching a game and waiting for it to 
 
 ## Device profiles and ARM64 translation
 
-Linux Next uses the system model by default. Experimental device profiles require a Play image, a matching kernel and verified KernelSU files. Place `ksuinit`, `ksud` and `kernelsu.ko` in `<root>/sdk/emulator/engine-next/kernelsu/3.3.2/android16-6.12/` for the current profile. Device profiles do not require `manager.apk`.
+The full Linux x64 package includes Digitalis and KernelSU in `ui/flutter/data/engine-next/`. Once the Android SDK and image above are ready, the manager can use both components, even with an external `sdkRoot`. Package updates replace them together and preserve your SDK files. KernelSU runs inside Android and **gives the guest ADB shell root access**. Apps receive no grant by default. To disable it, set `next_kernelsu = "off"` under `[guest]` in the instance's `modavd.toml` and cold boot.
+
+For a standalone manager, FlutterUI preview or older package without these files, place `ksuinit`, `ksud` and `kernelsu.ko` in `emulator/engine-next/kernelsu/3.3.2/android16-6.12/` in your SDK. Translation and device profiles work without `manager.apk`. Linux Next uses the system model by default. Experimental device profiles require a Play image, a matching kernel and verified KernelSU files.
 
 Back up the instance and explicitly set `next_kernelsu = "on"` under `[guest]` in its `modavd.toml`, then choose a preset. A preset changes the reported Android manufacturer, brand and model. It cannot change hardware or guarantee higher frame rates.
 
@@ -129,6 +131,8 @@ Installing a device preset, custom names, Digitalis and symbol aliases together 
 ### Digitalis
 
 The default `auto` setting loads KernelSU for verified [Digitalis](https://github.com/ModAVD/ModAVDDigitalis) without requiring a device preset. The manager does not download components at startup. Auto requires a match with the Digitalis entry in the package manifest. If there is no manifest or no such entry, Auto accepts only the official v1.2.5 release.
+
+Start at step 3 if your package includes these components. If you also installed Digitalis manually, Auto prefers the bundled version. Explicit `"digitalis"` prefers the copy in your SDK.
 
 1. Shut down the instance, back it up and put the KernelSU files in place as described above.
 2. Download the ZIP and `SHA256SUMS.txt` of the same version from the [ModAVDDigitalis v1.2.5 release](https://github.com/ModAVD/ModAVDDigitalis/releases/tag/v1.2.5) into an empty directory. Verify and unpack them there. `ROOT` is your actual root. If the SDK is not in its `sdk/` directory, use the actual path. When changing versions, delete the old `digitalis` directory first.

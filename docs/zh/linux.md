@@ -114,7 +114,9 @@ Linux Next 以 `-no-window -no-qt` 启动预览版引擎。要从管理器或用
 
 ## 机型和 ARM64 转译
 
-Linux Next 默认使用系统机型。实验性的机型选择仅在 Google Play 镜像、内核匹配且 KernelSU 组件通过校验时可用。当前匹配的组件为 `ksuinit`、`ksud` 和 `kernelsu.ko`，目录是 `<根目录>/sdk/emulator/engine-next/kernelsu/3.3.2/android16-6.12/`。机型功能不需要 `manager.apk`。
+Linux x64 整包在 `ui/flutter/data/engine-next/` 下自带 Digitalis 和 KernelSU。准备好上面的 Android SDK 和系统镜像后即可使用。使用外部 `sdkRoot` 也从整包读取这两个组件。整包更新会一起更新它们，保留 SDK 中的文件。KernelSU 仅在 Android 客体内加载，**客体 ADB shell 可获得 root**，普通应用默认没有授权。要关闭，请在实例 `modavd.toml` 的 `[guest]` 下设 `next_kernelsu = "off"` 后冷启动。
+
+单独的管理器、FlutterUI 预览包或旧版整包没有这些文件时，可在 SDK 的 `emulator/engine-next/kernelsu/3.3.2/android16-6.12/` 下准备 `ksuinit`、`ksud` 和 `kernelsu.ko`。转译和机型功能都无需 `manager.apk`。Linux Next 默认使用系统机型。实验性的机型选择需要 Google Play 镜像、匹配的内核和校验通过的 KernelSU。
 
 请先备份实例，在该实例的 `modavd.toml` 的 `[guest]` 下明确设置 `next_kernelsu = "on"`，再从机型列表选择内置预设。机型只影响 Android 报告的制造商、品牌和型号，不会改变实际硬件或保证游戏开放高帧率。
 
@@ -129,6 +131,8 @@ Android 17 x86_64 Google Play 实例默认优先使用 [Digitalis](#digitalis) �
 ### Digitalis
 
 默认的 `auto` 会为通过校验的 [Digitalis](https://github.com/ModAVD/ModAVDDigitalis) 自动加载 KernelSU，无需选择机型。启动时不会下载组件。整包清单列出了 Digitalis 时，组件必须匹配清单。没有清单或清单未列出该组件时，自动模式只接受官方 v1.2.5。
+
+使用自带这两个组件的整包时，直接从第 3 步开始。若已手动安装 Digitalis，自动模式优先使用整包版本，显式选择 `"digitalis"` 则优先使用 SDK 中的版本。
 
 1. 关闭并备份实例，按上文放好 KernelSU 组件。
 2. 从 [ModAVDDigitalis v1.2.5](https://github.com/ModAVD/ModAVDDigitalis/releases/tag/v1.2.5) 把同一版本的 ZIP 和 `SHA256SUMS.txt` 下载到一个空目录，在其中核对并解压。`ROOT` 是实际根目录，SDK 不在它的 `sdk/` 下时改用实际路径。更换版本时先删除旧的 `digitalis` 目录。

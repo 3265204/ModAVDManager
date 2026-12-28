@@ -87,12 +87,12 @@ func TestStockDigitalisReleaseTrust(t *testing.T) {
 	r := &root.Root{Dir: t.TempDir()}
 	check := func(want string) {
 		t.Helper()
-		if got := digitalisRelease(r, linuxDigitalis125, true); got != want {
+		if got := digitalisRelease(r, PlayDigitalisDir(r.EngineEmulatorDir()), linuxDigitalis125, true); got != want {
 			t.Fatalf("got %q, want %q", got, want)
 		}
 	}
 	check("1.2.5")
-	if got := digitalisRelease(r, linuxDigitalis125, false); got != "custom" {
+	if got := digitalisRelease(r, PlayDigitalisDir(r.EngineEmulatorDir()), linuxDigitalis125, false); got != "custom" {
 		t.Fatal("the Windows loader accepted a standalone Linux release")
 	}
 	for _, test := range []struct{ manifest, want string }{
@@ -107,6 +107,60 @@ func TestStockDigitalisReleaseTrust(t *testing.T) {
 			t.Fatal(err)
 		}
 		check(test.want)
+	}
+}
+
+func TestLinuxPackageGuestFiles(t *testing.T) {
+	r, local, d := playTestComponent(t)
+	if r.NextGuestDir() != r.EngineEmulatorDir() {
+		t.Fatal("standalone install ignored SDK")
+	}
+	managed := filepath.Join(r.Dir, root.LinuxGuestDir)
+	bundled := PlayDigitalisDir(managed)
+	if err := os.CopyFS(bundled, os.DirFS(local)); err != nil {
+		t.Fatal(err)
+	}
+	if r.NextGuestDir() != managed {
+		t.Fatal("package did not select managed components")
+	}
+	m := SelectStockModules(stockPlayInstance(t), instsettings.Defaults())
+	if got := digitalisRelease(r, bundled, linuxDigitalis125, true); got != "custom" {
+		t.Fatal("accepted an undeclared package component")
+	}
+	writeTranslatorManifest(t, r, d.Digest)
+	if _, err := m.CheckDigitalis(r); err == nil {
+		t.Fatal("accepted a manifest entry for the SDK path")
+	}
+	data, err := os.ReadFile(r.ManifestPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest := strings.ReplaceAll(string(data), "sdk/emulator/engine-next/", root.LinuxGuestDir+"/")
+	if err := os.WriteFile(r.ManifestPath(), []byte(manifest), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(local, digitalisLibrary), []byte("local"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := m.CheckDigitalis(r); err != nil || got != d.Digest {
+		t.Fatalf("auto did not use packaged Digitalis: %s, %v", got, err)
+	}
+	m.autoDigitalis = false
+	if _, err := m.CheckDigitalis(r); err == nil {
+		t.Fatal("ignored the explicit SDK override")
+	}
+	if err := os.RemoveAll(local); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.CheckDigitalis(r); err != nil {
+		t.Fatal("explicit setting without SDK override", err)
+	}
+	m.autoDigitalis = true
+	if err := os.Remove(filepath.Join(bundled, digitalisLibrary)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.CheckDigitalis(r); err == nil {
+		t.Fatal("incomplete bundle")
 	}
 }
 
