@@ -121,28 +121,34 @@ func TestMain(m *testing.M) {
 					fmt.Println("6ed16d5f-1444-40ad-a42e-b0f2b84420ad")
 				}
 			}
+		case strings.Contains(args, "settings --user 0 put secure modavd_refresh_rate_backup null:null,144.0:144.0,null:null && "):
+			const pending = "null:null,144.0:144.0,null:null"
+			if err := os.WriteFile(filepath.Join(dir, "refresh-backup"), []byte(pending), 0600); err != nil {
+				panic(err)
+			}
+			fmt.Println(pending + "\n144.0\n144.0")
+		case strings.Contains(args, "settings --user 0 delete secure modavd_refresh_rate_backup >/dev/null && "):
+			if err := os.Remove(filepath.Join(dir, "refresh-backup")); err != nil {
+				panic(err)
+			}
+			fmt.Println("null")
 		case strings.HasSuffix(args, "settings --user 0 get secure modavd_refresh_rate_backup"):
 			if err := os.WriteFile(filepath.Join(dir, "refresh"), nil, 0600); err != nil {
 				panic(err)
 			}
-			if _, err := os.Stat(filepath.Join(dir, "refresh-backup")); err == nil {
-				fmt.Println("null:null")
+			if record, err := os.ReadFile(filepath.Join(dir, "refresh-backup")); err == nil {
+				fmt.Println(string(record))
 			} else {
 				fmt.Println("null")
 			}
 		case strings.HasSuffix(args, "settings --user 0 get system min_refresh_rate"):
-			if _, err := os.Stat(filepath.Join(dir, "refresh-restored")); err == nil {
+			if strings.Contains(args, "settings --user 0 delete system peak_refresh_rate && settings --user 0 delete system min_refresh_rate") {
+				if err := os.WriteFile(filepath.Join(dir, "refresh-restored"), nil, 0600); err != nil {
+					panic(err)
+				}
 				fmt.Println("null\nnull")
 			} else {
 				fmt.Println("144.0\n144.0")
-			}
-		case strings.HasSuffix(args, "settings --user 0 delete system peak_refresh_rate && settings --user 0 delete system min_refresh_rate"):
-			if err := os.WriteFile(filepath.Join(dir, "refresh-restored"), nil, 0600); err != nil {
-				panic(err)
-			}
-		case strings.HasSuffix(args, "settings --user 0 delete secure modavd_refresh_rate_backup"):
-			if err := os.Remove(filepath.Join(dir, "refresh-backup")); err != nil {
-				panic(err)
 			}
 		case strings.HasSuffix(args, "shell sync"):
 			os.WriteFile(filepath.Join(dir, "synced"), nil, 0600)
@@ -390,7 +396,7 @@ func TestLinuxNextLifecycle(t *testing.T) {
 	}
 	write(store.Path(0), marker)
 	write(filepath.Join(r.AvdHome(), "mas_0.avd", "hardware-qemu.ini"), []byte("hw.lcd.vsync = 60\n"))
-	write(filepath.Join(dir, "refresh-backup"), nil)
+	write(filepath.Join(dir, "refresh-backup"), []byte("null:null,144.0:144.0"))
 	if start := run(true, "start", "0", "--headless"); start["launched"] != false {
 		t.Fatalf("resuming setup relaunched QEMU: %+v", start)
 	}
