@@ -52,7 +52,7 @@ func (s Service) NextRamdisk() (string, error) {
 	}
 	advice := NextPackageAdvice
 	if root.CurrentPlatform().Linux() {
-		advice = "请检查新引擎随包的 KernelSU 组件是否齐全"
+		advice = "请检查 engine-next/kernelsu 下的 KernelSU 组件是否齐全"
 	}
 	e := errs.WrapCause(errs.NotReady, err, "未能准备新引擎的 KernelSU 启动文件：%s")
 	if e.Advice == "" {

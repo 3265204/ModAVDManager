@@ -341,7 +341,7 @@ type StartOptions struct {
 	// kernelSURamdisk is a private trial boot override used during KernelSU installation.
 	kernelSURamdisk string
 	nextRestarted   bool // one cold restart for Play setup or app root revocation
-	// translatorGoogle: this cold restart leaves a Digitalis boot that did not check out (ksu/translator.go)
+	// translatorGoogle: this cold restart leaves a Digitalis boot that did not check out
 	translatorGoogle bool
 	bootTraceReason  string // diagnostic reason only for this immediate launch
 	stopTraceOrigin  string // label only the immediate cold restart, not subsequent boots
