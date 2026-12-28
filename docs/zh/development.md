@@ -90,6 +90,8 @@ GOOS=linux GOARCH=amd64 go vet ./...
 node --experimental-vm-modules --test scripts/test_*.mjs
 ```
 
+Windows 上的磁盘整理验证入口在 [tests/verify/](../../tests/verify/)。[磁盘整理契约](../protocols/COMPACT.md)列出了真实镜像验证和离线测试的命令。
+
 ### 可选测试环境变量
 
 所有测试须使用临时根目录，切勿读取或修改生产根目录及真实用户数据。

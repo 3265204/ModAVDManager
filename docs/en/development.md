@@ -90,6 +90,8 @@ When modifying scripts under `internal/ui/web/` or of the phone page, `internal/
 node --experimental-vm-modules --test scripts/test_*.mjs
 ```
 
+The Windows disk compaction checks live in [tests/verify/](../../tests/verify/). See the [compaction contract](../protocols/COMPACT.md) for the real-image and offline test commands.
+
 ### Optional test environment variables
 
 Always use temporary root folders in tests—never read or touch production roots or real user data.
