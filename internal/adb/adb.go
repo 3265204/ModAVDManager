@@ -434,7 +434,7 @@ func (c *Client) ensure(ctx context.Context, k serverKind, port int, timeout tim
 	switch {
 	case err != nil:
 	case up:
-		c.rememberServer(port)
+		c.rememberServer(port, client)
 		c.countServerStart(port)
 	case ctx.Err() == nil:
 		c.reportServerLog(k, port, timeout)
@@ -483,18 +483,41 @@ func clientFailed(p host.Process) bool {
 // (RegisterBooted). Returns whether the new server listens. The port plan check comes first, like EnsureServer's: a
 // root whose server ports are the production ones is refused.
 func (c *Client) RestartServer(ctx context.Context) (bool, error) {
-	if err := c.Root.CheckAdbPorts(); err != nil {
+	if err := c.stopPrivateServer(ctx, true); err != nil {
 		return false, err
+	}
+	return c.EnsureServer(ctx, serverStartTimeout)
+}
+
+// StopPrivateServer is for the final shutdown only. The caller excludes
+// new boots until the old listener is gone. Never start a missing server.
+func (c *Client) StopPrivateServer(ctx context.Context) error {
+	return c.stopPrivateServer(ctx, false)
+}
+
+func (c *Client) stopPrivateServer(ctx context.Context, restart bool) error {
+	if err := c.Root.CheckAdbPorts(); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return canceled(ctx)
 	}
 	port := c.Root.AdbServerPort()
 	// Only a server that serverListening accepts as this root's is told to stop; a foreign program on the port is a
 	// PortConflict, as everywhere else.
 	up, err := c.serverListening(privateServer, port)
 	if err != nil {
-		return false, err
+		return err
 	}
 	if up {
-		c.Log.Warnf("结束私有 adb server（端口 %d）并重新启动", port)
+		if restart {
+			c.Log.Warnf("结束私有 adb server（端口 %d）并重新启动", port)
+		} else if !c.ownsIdleServer(port) {
+			return fmt.Errorf("无法确认端口 %d 上的 adb server 属于本目录", port)
+		}
+		if err := ctx.Err(); err != nil {
+			return canceled(ctx)
+		}
 		c.forgetServer(port)
 		res := c.execAdb(ctx, false, nil, time.Now().Add(killServerTimeout), killServerTimeout, []string{"kill-server"},
 			[]string{"-P", strconv.Itoa(port), "kill-server"})
@@ -503,12 +526,15 @@ func (c *Client) RestartServer(ctx context.Context) (bool, error) {
 		}
 		if !c.waitServerGone(ctx, port, serverStopWait) {
 			if err := ctx.Err(); err != nil {
-				return false, canceled(ctx)
+				return canceled(ctx)
 			}
-			return false, errs.Newf(errs.Internal, "模拟器连接服务在 %.0f 秒后仍未退出，未重新启动", serverStopWait.Seconds()).WithOutput(fmt.Sprintf("端口 %d 上的 adb server 在 kill-server 之后 %.0f 秒仍在监听，没有重启", port, serverStopWait.Seconds()))
+			if !restart {
+				return fmt.Errorf("端口 %d 上的 adb server 仍在监听", port)
+			}
+			return errs.Newf(errs.Internal, "模拟器连接服务在 %.0f 秒后仍未退出，未重新启动", serverStopWait.Seconds()).WithOutput(fmt.Sprintf("端口 %d 上的 adb server 在 kill-server 之后 %.0f 秒仍在监听，没有重启", port, serverStopWait.Seconds()))
 		}
 	}
-	return c.EnsureServer(ctx, serverStartTimeout)
+	return nil
 }
 
 const (
@@ -525,6 +551,9 @@ var serverStopWait = 5 * time.Second
 func (c *Client) waitServerGone(ctx context.Context, port int, timeout time.Duration) bool {
 	deadline := time.Now().Add(timeout)
 	for {
+		if ctx.Err() != nil {
+			return false
+		}
 		up, err := c.listening(port)
 		if err != nil {
 			return false

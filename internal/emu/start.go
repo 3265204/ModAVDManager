@@ -340,6 +340,13 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 		stopBefore = m.readStoppedQemu(i)
 		stopLock.Unlock()
 	}
+	// Publish the start lock first. An idle check either observes it, or
+	// finishes stopping the old server before this start can ensure one.
+	gate, err := m.adbIdleLock(ctx)
+	if err != nil {
+		return nil, err
+	}
+	gate.Unlock()
 	if err := ctxErr(ctx); err != nil {
 		return nil, err
 	}

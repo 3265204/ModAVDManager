@@ -198,6 +198,8 @@
   "无法开始整理数据盘": "Data disk compaction could not start",
   "无法打开实例的数据盘文件": "The instance's data disk file could not be opened",
   "无法查看实例的数据盘文件": "The instance's data disk file could not be inspected",
+  "正在结束私有 adb server，请稍后重试": "The private adb server is shutting down. Try again shortly.",
+  "未能清理空闲的私有 adb server（kill-server）：%v": "Could not stop the idle private adb server (kill-server). %v",
   "无法检查磁盘整理留下的临时文件": "Temporary files left by disk compaction could not be checked",
   "无法清理磁盘整理留下的临时文件": "Temporary files left by disk compaction could not be cleaned up",
   "无法确定副本所需的磁盘文件位置": "The location of a disk file required by the copy could not be determined",

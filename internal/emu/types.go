@@ -433,6 +433,8 @@ type StopOptions struct {
 	BeforeShutdown func()
 	// creating: the setup's own shutdown or bridge restart, while it holds the create lock.
 	creating bool
+	// restarting: keep private adb for the next boot of a cold restart.
+	restarting bool
 	// traceOrigin only labels shutdown timing; it never selects a lifecycle path.
 	traceOrigin string
 	// expect: stop only this qemu (PID and creation time). When the instance was restarted since, nothing is

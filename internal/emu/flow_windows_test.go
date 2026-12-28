@@ -4533,6 +4533,38 @@ func TestStartCancelledMidSetupDoesNotStickAtStarting(t *testing.T) {
 	}
 }
 
+// If cleanup won the race, a start can publish its lock but must not
+// adopt or launch against the server which is about to go away.
+func TestStartWaitsForPrivateADBCleanup(t *testing.T) {
+	s := newStartRun(t)
+	gate, err := s.m.adbIdleLock(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	release := sync.OnceFunc(gate.Unlock)
+	defer release()
+	var advanced atomic.Bool
+	find := startFindQemu
+	withVar(t, &startFindQemu, func(m *Manager, i int) (host.Process, bool, error) {
+		advanced.Store(true)
+		return find(m, i)
+	})
+	done := make(chan error, 1)
+	go func() {
+		_, err := s.start(t.Context(), nil)
+		done <- err
+	}()
+	eventually(t, "start waiting for private adb cleanup", 2*time.Second, func() bool {
+		return s.m.lockHeld(s.i, "start") || advanced.Load()
+	})
+	time.Sleep(150 * time.Millisecond)
+	early := advanced.Load()
+	release()
+	if err := <-done; err != nil || early || !advanced.Load() {
+		t.Fatalf("start crossed cleanup: early=%v advanced=%v err=%v", early, advanced.Load(), err)
+	}
+}
+
 func TestStartInterruptedByStop(t *testing.T) {
 	t.Run("manager stop during boot probe", func(t *testing.T) {
 		s := newStartRun(t)
