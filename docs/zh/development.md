@@ -84,6 +84,15 @@ GOOS=darwin GOARCH=arm64 go vet ./...
 GOOS=linux GOARCH=amd64 go vet ./...
 ```
 
+在 Git 工作区里，用 Node 24 复现 CI 的分组和 VM 参数。第一条命令运行 Windows 的页面测试，第二条运行 Ubuntu 的新建与取消测试。
+
+```sh
+node scripts/ci_ui.mjs checks
+node scripts/ci_ui.mjs create-cancel
+```
+
+新增或移动入口时，先把文件加入 Git，再同步更新 [分组清单](../../scripts/ci_ui.mjs)。两个作业都会核对 Git 跟踪的 `scripts/test_*.mjs` 和 `tests/ui/test_*.mjs`。每个入口必须恰好出现一次，分组不能为空。
+
 修改 `internal/ui/web/` 或手机页面 `internal/ui/phone/web/` 的脚本后，请在本地运行对应的 Node 测试：
 
 ```sh

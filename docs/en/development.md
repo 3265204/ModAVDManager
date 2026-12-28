@@ -84,6 +84,15 @@ GOOS=darwin GOARCH=arm64 go vet ./...
 GOOS=linux GOARCH=amd64 go vet ./...
 ```
 
+Use Node 24 in a Git checkout to reproduce the CI groups and VM flags. The first command runs the Windows page tests and the second runs the creation and cancellation tests from the Ubuntu job.
+
+```sh
+node scripts/ci_ui.mjs checks
+node scripts/ci_ui.mjs create-cancel
+```
+
+When adding or moving an entry, stage it in Git and update the [group list](../../scripts/ci_ui.mjs). Both jobs check the tracked files matching `scripts/test_*.mjs` and `tests/ui/test_*.mjs`. Each entry must appear exactly once and each group must have at least one entry.
+
 When modifying scripts under `internal/ui/web/` or of the phone page, `internal/ui/phone/web/`, run the corresponding Node tests locally:
 
 ```sh
