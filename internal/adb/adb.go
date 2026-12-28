@@ -496,7 +496,7 @@ func (c *Client) RestartServer(ctx context.Context) (bool, error) {
 	if up {
 		c.Log.Warnf("结束私有 adb server（端口 %d）并重新启动", port)
 		c.forgetServer(port)
-		res := c.execAdb(ctx, false, nil, killServerTimeout, killServerTimeout, []string{"kill-server"},
+		res := c.execAdb(ctx, false, nil, time.Now().Add(killServerTimeout), killServerTimeout, []string{"kill-server"},
 			[]string{"-P", strconv.Itoa(port), "kill-server"})
 		if res.Code != 0 {
 			c.Log.Warnf("adb kill-server 没成功（退出码 %d）: %s", res.Code, res.Out)
@@ -569,22 +569,15 @@ type RunOptions struct {
 	// Only the fixed read-only boot queries opt in.
 	tryBootStatus bool
 	tryBootState  bool
+	// Arbitrary shell commands can print the same text as a failed adb client.
+	managedShell bool
 }
 
 // Run is `adb -P <port> [-s serial] args...` with stdin NUL, no console window, Env(); the process is killed at the
 // timeout (and its pipes are not waited on for more than 2 s after it exits). Never returns an error: failures are
 // Code -1 with the reason in Out.
 func (c *Client) Run(ctx context.Context, opt RunOptions, args ...string) Result {
-	res := c.runOnce(ctx, opt, args)
-	if opt.Reregister && res.Code != 0 && opt.Serial != "" && DeviceMissing(opt.Serial, res.Out) {
-		if c.Reregister(ctx, opt.Serial) {
-			// AUTO-MAS run_adb retries without total_timeout: the server is up again by now.
-			retry := opt
-			retry.TotalTimeout = false
-			res = c.runOnce(ctx, retry, args)
-		}
-	}
-	return res
+	return c.run(ctx, opt, args, true)
 }
 
 func failed(raw bool, msg string) Result {
@@ -597,6 +590,10 @@ func failed(raw bool, msg string) Result {
 
 // runOnce is AUTO-MAS _run_adb_raw: the server first, then one adb client.
 func (c *Client) runOnce(ctx context.Context, opt RunOptions, args []string) Result {
+	return c.run(ctx, opt, args, false)
+}
+
+func (c *Client) run(ctx context.Context, opt RunOptions, args []string, allowRetry bool) Result {
 	timeout := opt.Timeout
 	if timeout <= 0 {
 		timeout = DefaultTimeout
@@ -616,13 +613,13 @@ func (c *Client) runOnce(ctx context.Context, opt RunOptions, args []string) Res
 	if !up {
 		return failed(opt.Raw, fmt.Sprintf("私有 adb server（端口 %d）%.0f 秒内没起来", port, wait.Seconds()))
 	}
-	limit := timeout
+	deadline := time.Now().Add(timeout)
 	if opt.TotalTimeout {
-		limit -= time.Since(started)
+		deadline = started.Add(timeout)
 	}
 	if (opt.tryBootStatus || opt.tryBootState) && directBootStatus && c.Exec == nil {
 		if _, ok := consolePortOf(c.Root.Ports(), opt.Serial); ok {
-			before := time.Now()
+			limit := time.Until(deadline)
 			if opt.tryBootState {
 				if bootDeviceMissing(ctx, port, opt.Serial, limit) {
 					return Result{Code: 1, Out: "adb: device '" + opt.Serial + "' not found"}
@@ -630,7 +627,6 @@ func (c *Client) runOnce(ctx context.Context, opt RunOptions, args []string) Res
 			} else if res, ok := readBootStatus(ctx, port, opt.Serial, limit, opt.Reregister); ok {
 				return res
 			}
-			limit -= time.Since(before)
 		}
 	}
 	cmdArgs := []string{"-P", strconv.Itoa(port)}
@@ -638,22 +634,35 @@ func (c *Client) runOnce(ctx context.Context, opt RunOptions, args []string) Res
 		cmdArgs = append(cmdArgs, "-s", opt.Serial)
 	}
 	cmdArgs = append(cmdArgs, args...)
-	return c.execAdb(ctx, opt.Raw, opt.Stdout, limit, timeout, args, cmdArgs)
+	res := c.execAdb(ctx, opt.Raw, opt.Stdout, deadline, timeout, args, cmdArgs)
+	if !allowRetry || res.OK() || ctx.Err() != nil {
+		return res
+	}
+	if c.canRetryDaemon(ctx, opt, args, res, port, deadline) {
+		// Retry only the client. Never start a server or chain another recovery.
+		return c.execAdb(ctx, opt.Raw, nil, deadline, timeout, args, cmdArgs)
+	}
+	if opt.Reregister && opt.Serial != "" && DeviceMissing(opt.Serial, res.Out) && c.Reregister(ctx, opt.Serial) {
+		// AUTO-MAS run_adb retries without total_timeout: the server is up again by now.
+		opt.TotalTimeout = false
+		return c.runOnce(ctx, opt, args)
+	}
+	return res
 }
 
-// execAdb runs adb.exe cmdArgs for at most limit, stdout into out when it is set (RunOptions.Stdout). The timeout
+// execAdb runs adb.exe cmdArgs until deadline, stdout into out when it is set (RunOptions.Stdout). The timeout
 // message names args (without -P / -s) and the whole timeout, like AUTO-MAS.
-func (c *Client) execAdb(ctx context.Context, raw bool, out io.Writer, limit, timeout time.Duration, args, cmdArgs []string) Result {
+func (c *Client) execAdb(ctx context.Context, raw bool, out io.Writer, deadline time.Time, timeout time.Duration, args, cmdArgs []string) Result {
 	timedOut := func() Result {
 		return failed(raw, fmt.Sprintf("adb %s 超时（%.0f 秒）", strings.Join(args, " "), timeout.Seconds()))
 	}
 	if ctx.Err() != nil {
 		return failed(raw, "已取消")
 	}
-	if limit <= 0 {
+	if time.Until(deadline) <= 0 {
 		return timedOut()
 	}
-	tctx, cancel := context.WithTimeout(ctx, limit)
+	tctx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
 	if c.Exec != nil {
 		return c.execHook(ctx, tctx, raw, out, args, cmdArgs, timedOut)
@@ -735,9 +744,9 @@ func result(code int, raw bool, out io.Writer, stdout, stderr *bytes.Buffer) Res
 	return Result{Code: code, Out: strings.TrimSpace(decodeOutput(stdout.Bytes()))}
 }
 
-// Shell is Run(serial, "shell", command) with Reregister.
+// Shell is for manager-owned commands. Pass arbitrary user commands to Run instead.
 func (c *Client) Shell(ctx context.Context, serial, command string, timeout time.Duration) Result {
-	return c.Run(ctx, RunOptions{Serial: serial, Timeout: timeout, Reregister: true}, "shell", command)
+	return c.Run(ctx, RunOptions{Serial: serial, Timeout: timeout, Reregister: true, managedShell: true}, "shell", command)
 }
 
 // ---- registration --------------------------------------------------------------------------------------------------
