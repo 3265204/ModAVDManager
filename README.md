@@ -527,7 +527,9 @@ sdk/emulator/
 
 Linux Next 默认使用系统机型。实验性的机型选择仅在 Google Play 镜像、内核匹配且 KernelSU 组件通过校验时可用。当前匹配的组件为 `ksuinit`、`ksud` 和 `kernelsu.ko`，目录是 `<根目录>/sdk/emulator/engine-next/kernelsu/3.3.2/android16-6.12/`。机型功能不需要 `manager.apk`。
 
-请先备份实例，在该实例的 `modavd.toml` 的 `[guest]` 下明确设置 `next_kernelsu = "on"`，再从机型列表选择内置预设。机型只影响 Android 报告的制造商、品牌和型号，不会改变实际硬件或保证游戏开放高帧率。
+请先备份实例，在该实例的 `modavd.toml` 的 `[guest]` 下明确设置 `next_kernelsu = "on"`，再从机型列表选择内置预设。普通预设只调整 Android 报告的制造商、品牌和型号。
+
+Linux x86_64 的 ANGLE 镜像另有可选预设 `oneplus-15-sm8850`。在实例关机时用 `modavd device-options <i>` 查询，再用 `modavd set <i> --device-profile oneplus-15-sm8850` 选择。首次安装独立的 KernelSU 模块可能会多一次冷启动。实例内所有应用通过 Android Build 读取的 SoC 为 QTI SM8850，通过 ANGLE 读取的 OpenGL ES 厂商和渲染器为 Qualcomm 和 Adreno (TM) 840。实际 CPU 架构、频率、温控、Vulkan 设备和图形扩展保持原样。应用可能因此选择不合适的渲染路径或画质，无法保证更高帧率。切回 `oneplus-15` 或 `default` 后冷启动即可恢复。
 
 Google Play 实例默认使用 Google 的 ARM64 转译器。要试用 [Digitalis](scripts/digitalis/README.md)，请在关机后安装校验通过的转译组件，并在同一节设置 `next_kernelsu = "on"` 和 `next_translator = "digitalis"`。改回 `"google"` 或 `"auto"` 后冷启动即可恢复 Google 转译器。无需更换系统镜像。
 

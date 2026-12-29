@@ -524,7 +524,9 @@ With the instance off, set `hw.gpu.mode=host` (default) or `hw.gpu.mode=software
 
 Linux Next uses the system model by default. Experimental device profiles require a Play image, a matching kernel and verified KernelSU files. Place `ksuinit`, `ksud` and `kernelsu.ko` in `<root>/sdk/emulator/engine-next/kernelsu/3.3.2/android16-6.12/` for the current profile. Device profiles do not require `manager.apk`.
 
-Back up the instance and explicitly set `next_kernelsu = "on"` under `[guest]` in its `modavd.toml`, then choose a preset. A preset changes the reported Android manufacturer, brand and model. It cannot change hardware or guarantee higher frame rates.
+Back up the instance and explicitly set `next_kernelsu = "on"` under `[guest]` in its `modavd.toml`, then choose a preset. Standard presets change only the Android manufacturer, brand and model.
+
+Linux x86_64 images using ANGLE also support the optional `oneplus-15-sm8850` preset. With the instance off, run `modavd device-options <i>` to list profiles, then `modavd set <i> --device-profile oneplus-15-sm8850` to select it. Installing the separate KernelSU module may require one extra cold boot. All apps in the instance see QTI SM8850 through Android Build and Qualcomm and Adreno (TM) 840 through ANGLE OpenGL ES queries. CPU architecture, clocks, thermal management, the Vulkan device and graphics extensions stay unchanged. Apps may choose incompatible rendering paths or graphics settings. Higher frame rates are not guaranteed. Select `oneplus-15` or `default` and cold boot to restore the original SoC and renderer names.
 
 Google Play instances use the Google ARM64 translator by default. To try [Digitalis](scripts/digitalis/README.en.md), stop the instance, install the verified translator files and set both `next_kernelsu = "on"` and `next_translator = "digitalis"` in the same section. Set the translator back to `"google"` or `"auto"` and cold boot to restore the Google translator. The system image stays intact.
 

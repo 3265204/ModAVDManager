@@ -38,7 +38,12 @@ func (m *Manager) checkBootModel(ctx context.Context, in *avd.Instance) {
 }
 
 func (m *Manager) bootModelMatches(ctx context.Context, in *avd.Instance, p avd.DeviceProfile) bool {
-	r := m.shell(ctx, in.Index, "getprop ro.product.manufacturer; getprop ro.product.brand; getprop ro.product.model", 0)
+	var commands, want []string
+	for _, field := range p.ReportedProperties() {
+		commands = append(commands, "getprop "+field[0])
+		want = append(want, field[1])
+	}
+	r := m.shell(ctx, in.Index, strings.Join(commands, "; "), 0)
 	lines := strings.Split(strings.TrimSpace(strings.ReplaceAll(r.Out, "\r", "")), "\n")
-	return r.Code == 0 && slices.Equal(lines, []string{p.Manufacturer, p.Brand, p.Model})
+	return r.Code == 0 && slices.Equal(lines, want)
 }
