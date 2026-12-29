@@ -55,7 +55,7 @@ func (m *Manager) Update(ctx context.Context, i int, req UpdateRequest) (*Update
 	if req.HostFrameGenerationBackend != nil {
 		b := *req.HostFrameGenerationBackend
 		if !hostframegen.ValidBackend(b) {
-			return nil, errs.New(errs.InvalidArgument, "invalid host frame generation backend: use off, fsr, xess or dlss")
+			return nil, errs.New(errs.InvalidArgument, "invalid host frame generation backend: use off, fsr, nvof, xess or dlss")
 		}
 		enabled := b != hostframegen.Off
 		if req.HostFrameGeneration != nil && *req.HostFrameGeneration != enabled {
@@ -69,7 +69,7 @@ func (m *Manager) Update(ctx context.Context, i int, req UpdateRequest) (*Update
 			return hostframegen.Supports(backends, *req.HostFrameGenerationBackend)
 		}
 		preference := hostframegen.Requested(meta)
-		if preference == hostframegen.FSR || preference == hostframegen.XeSS || preference == hostframegen.DLSS {
+		if preference == hostframegen.FSR || preference == hostframegen.XeSS || preference == hostframegen.DLSS || preference == hostframegen.NVOF {
 			return hostframegen.Supports(backends, preference)
 		}
 		return len(backends) > 0
@@ -85,11 +85,11 @@ func (m *Manager) Update(ctx context.Context, i int, req UpdateRequest) (*Update
 		entryEngine = spec.Kind
 		if req.HostSuperResolution != nil && *req.HostSuperResolution != hostsuperres.Off &&
 			(spec.Kind != engine.Next || spec.Kind != in.Engine || !slices.Contains(m.hostSuperResolutionTargets(), *req.HostSuperResolution)) {
-			return nil, errs.New(errs.Unsupported, "宿主超分辨率需要支持的 Windows 新引擎窗口组件")
+			return nil, errs.New(errs.Unsupported, "宿主超分辨率需要支持的 Windows 或 Linux 新引擎窗口组件")
 		}
 		if req.HostFrameGeneration != nil && *req.HostFrameGeneration &&
 			(spec.Kind != engine.Next || spec.Kind != in.Engine || !backendAvailable(m.Root.InstanceMeta(i))) {
-			return nil, errs.New(errs.Unsupported, "宿主补帧需要支持的 Windows 新引擎窗口组件")
+			return nil, errs.New(errs.Unsupported, "宿主补帧需要支持的 Windows 或 Linux 新引擎窗口组件")
 		}
 		if req.HostFrameGenerationMultiplier != nil && *req.HostFrameGenerationMultiplier > hostframegen.DefaultMultiplier {
 			backend := hostframegen.Resolve(m.Root.InstanceMeta(i), m.hostFrameGenerationBackends())
@@ -282,7 +282,7 @@ func (m *Manager) Update(ctx context.Context, i int, req UpdateRequest) (*Update
 					return err
 				}
 				if spec.Kind != engine.Next || spec.Kind != entryEngine || !slices.Contains(m.hostSuperResolutionTargets(), *req.HostSuperResolution) {
-					return errs.New(errs.Unsupported, "宿主超分辨率需要支持的 Windows 新引擎窗口组件")
+					return errs.New(errs.Unsupported, "宿主超分辨率需要支持的 Windows 或 Linux 新引擎窗口组件")
 				}
 			}
 			meta.Set(hostsuperres.MetaKey, jsonord.NewString(*req.HostSuperResolution))
@@ -400,13 +400,17 @@ func (m *Manager) instanceConfig(in *avd.Instance) (InstanceConfig, *jsonord.Obj
 	}
 	cfg.Sound = avd.SoundModeMeta(meta)
 	cfg.ShowWindowFPS = in.Engine == engine.Next && windowfps.Enabled(meta)
-	cfg.HostFrameGeneration = in.Engine == engine.Next && hostframegen.Enabled(meta)
+	displayMeta := meta
+	if in.Engine == engine.Next && root.CurrentPlatform().Linux() {
+		displayMeta = hostframegen.LinuxPreference(meta, in.Dir)
+	}
+	cfg.HostFrameGeneration = in.Engine == engine.Next && hostframegen.Enabled(displayMeta)
 	cfg.HostFrameGenerationBackends = []string{}
 	cfg.HostFrameGenerationMultipliersByBackend = map[string][]int{}
 	cfg.HostFrameGenerationBackend = hostframegen.Off
 	if in.Engine == engine.Next {
 		cfg.HostFrameGenerationBackends, cfg.HostFrameGenerationMultipliersByBackend = m.hostFrameGenerationOptions()
-		cfg.HostFrameGenerationBackend = hostframegen.Resolve(meta, cfg.HostFrameGenerationBackends)
+		cfg.HostFrameGenerationBackend = hostframegen.Resolve(displayMeta, cfg.HostFrameGenerationBackends)
 	}
 	cfg.HostFrameGenerationAvailable = len(cfg.HostFrameGenerationBackends) > 0
 	cfg.HostFrameGenerationMultiplier = hostframegen.RequestedMultiplier(meta)
@@ -433,21 +437,24 @@ func (m *Manager) instanceConfig(in *avd.Instance) (InstanceConfig, *jsonord.Obj
 }
 
 func (m *Manager) hostFrameGenerationAvailable() bool {
-	layout := m.Root.WindowProgramLayout()
-	return root.CurrentPlatform().Windows() && !layout.Linux && hostframegen.Available(layout.Exe())
+	return len(m.hostFrameGenerationBackends()) > 0
 }
 
 // WarmHostFrameGeneration refreshes the root-local host GPU capability
 // outside HTTP requests. No guest is started and no instance config changes.
 func WarmHostFrameGeneration(ctx context.Context, r *root.Root) {
 	layout := r.WindowProgramLayout()
-	if !root.CurrentPlatform().Windows() || layout.Linux {
+	if !root.CurrentPlatform().Windows() && !root.CurrentPlatform().Linux() {
 		return
 	}
 	hostframegen.Warm(ctx, layout.Exe())
 }
 func (m *Manager) hostFrameGenerationOptions() ([]string, map[string][]int) {
 	layout := m.Root.WindowProgramLayout()
+	if root.CurrentPlatform().Linux() && layout.Linux {
+		backends, multipliers, _ := hostframegen.LinuxOptions(layout.Exe())
+		return backends, multipliers
+	}
 	if !root.CurrentPlatform().Windows() || layout.Linux {
 		return []string{}, map[string][]int{}
 	}
@@ -461,6 +468,10 @@ func (m *Manager) hostFrameGenerationBackends() []string {
 
 func (m *Manager) hostSuperResolutionTargets() []string {
 	layout := m.Root.WindowProgramLayout()
+	if root.CurrentPlatform().Linux() && layout.Linux {
+		_, _, targets := hostframegen.LinuxOptions(layout.Exe())
+		return targets
+	}
 	if !root.CurrentPlatform().Windows() || layout.Linux {
 		return []string{}
 	}
@@ -468,9 +479,9 @@ func (m *Manager) hostSuperResolutionTargets() []string {
 }
 
 func (m *Manager) hostFrameGenerationMultipliers(backend string) []int {
-	layout := m.Root.WindowProgramLayout()
-	if !root.CurrentPlatform().Windows() || layout.Linux {
-		return []int{}
+	_, options := m.hostFrameGenerationOptions()
+	if values := options[backend]; values != nil {
+		return values
 	}
-	return hostframegen.Multipliers(layout.Exe(), backend)
+	return []int{}
 }

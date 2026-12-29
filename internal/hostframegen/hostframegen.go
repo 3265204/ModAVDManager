@@ -25,6 +25,7 @@ const Off = "off"
 const FSR = "fsr"
 const XeSS = "xess"
 const DLSS = "dlss"
+const NVOF = "nvof"
 const MaxMultiplier = 6
 const MaxXeSSMultiplier = 4
 const MarkerName = "host-frame-generation.json"
@@ -45,7 +46,7 @@ func Requested(meta *jsonord.Obj) string {
 		return Off
 	}
 	backend, _ := meta.Get(BackendMetaKey).Str()
-	if backend == FSR || backend == XeSS || backend == DLSS {
+	if backend == FSR || backend == XeSS || backend == DLSS || backend == NVOF {
 		return backend
 	}
 	return "auto"
@@ -61,7 +62,7 @@ func RequestedMultiplier(meta *jsonord.Obj) int {
 }
 
 func ValidBackend(backend string) bool {
-	return backend == Off || backend == FSR || backend == XeSS || backend == DLSS
+	return backend == Off || backend == FSR || backend == XeSS || backend == DLSS || backend == NVOF
 }
 func ValidMultiplier(n int) bool { return n >= DefaultMultiplier && n <= MaxMultiplier }
 
@@ -126,6 +127,9 @@ func WindowEnvironmentForMultiplier(env []string, backend string, multiplier int
 	if !ok {
 		return out
 	}
+	if m.Backend == vulkanBackend {
+		return out
+	}
 	if backend == "auto" {
 		if verifyBackend(exe, m, FSR) {
 			backend = FSR
@@ -163,6 +167,8 @@ const fsrLoader = "amd_fidelityfx_loader_dx12.dll"
 const fsrFrameGeneration = "amd_fidelityfx_framegeneration_dx12.dll"
 
 type marker struct {
+	NVOFSHA256               string `json:"nvof_sha256,omitempty"`
+	VulkanSHA256             string `json:"fsr_vulkan_sha256,omitempty"`
 	Schema                   int    `json:"schema"`
 	Feature                  string `json:"feature"`
 	SHA256                   string `json:"sha256"`
@@ -209,6 +215,11 @@ func readMarker(exe string) (marker, bool) {
 	if !ok {
 		return marker{}, false
 	}
+	if m.Backend == vulkanBackend {
+		m.VulkanSHA256, ok = normalizeDigest(m.VulkanSHA256)
+		m.NVOFSHA256, _ = normalizeDigest(m.NVOFSHA256)
+		return m, ok && !m.DLSSSupported && !m.XeSSCapabilitiesQuery
+	}
 	if m.Backend != fsrBackend && m.Backend != xessBackend && m.Backend != dualBackend {
 		return marker{}, false
 	}
@@ -251,7 +262,15 @@ func artifacts(exe string, m marker, backend string) []artifact {
 	files := []artifact{{exe, m.SHA256}}
 	dir := filepath.Dir(exe)
 	switch backend {
+	case NVOF:
+		if m.Backend != vulkanBackend || m.NVOFSHA256 == "" {
+			return nil
+		}
+		return append(files, artifact{filepath.Join(dir, "lib64", "libmodavd-nvof.so"), m.NVOFSHA256})
 	case FSR:
+		if m.Backend == vulkanBackend {
+			return append(files, artifact{filepath.Join(dir, "lib64", "libmodavd-fsr.so"), m.VulkanSHA256})
+		}
 		if m.Backend != fsrBackend && m.Backend != dualBackend {
 			return nil
 		}
@@ -384,7 +403,7 @@ func Options(exe string) ([]string, map[string][]int) {
 	backends := []string{}
 	options := map[string][]int{}
 	m, ok := readMarker(exe)
-	if !ok {
+	if !ok || m.Backend == vulkanBackend {
 		return backends, options
 	}
 	r := capabilitySnapshot(exe, m)
