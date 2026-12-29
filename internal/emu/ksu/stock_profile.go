@@ -23,6 +23,24 @@ func profileZip() ([]byte, error) {
 	})
 }
 
+// Do not replace a user's current (or disabled) Build-only module.
+// With no matching boot selector this extra hook makes no changes.
+const socSuffix = "_soc"
+const socVersion = "1"
+
+func socZip() ([]byte, error) {
+	const props = "id=" + NextModuleID + socSuffix + "\nname=ModAVD SoC profile\n" +
+		"version=" + socVersion + "\nversionCode=" + socVersion + "\nauthor=ModAVD\ndescription=Optional Android SoC and ANGLE names\n"
+	return zipNextFiles([]ModuleFile{
+		{"module.prop", []byte(props)},
+		{"post-fs-data.sh", []byte("#!/system/bin/sh\n" + profileScript(true))},
+	})
+}
+
+func EnsureSoCProfile(g GuestIO, p kernelsu.Profile, dir string, trace Trace) (bool, error) {
+	return ensureStockModule(g, p, dir, trace, stockModuleProbe(socSuffix), socVersion, socZip)
+}
+
 // Only read the selected module's metadata. Treat a partial installation
 // as an error, so a damaged or disabled module is never silently replaced.
 func stockModuleProbe(suffix string) string {

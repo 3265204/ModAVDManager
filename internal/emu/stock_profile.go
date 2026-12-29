@@ -75,7 +75,11 @@ func (m *Manager) prepareStockModules(ctx context.Context, in *avd.Instance, set
 	if !launchWithProfile(in, settings) {
 		return restart, nil
 	}
-	profileRestart, err := ksu.EnsureStockProfile(guest, profile, dir, trace)
+	ensure := ksu.EnsureStockProfile
+	if in.DeviceProfile() == avd.OnePlus15SoCProfile {
+		ensure = ksu.EnsureSoCProfile
+	}
+	profileRestart, err := ensure(guest, profile, dir, trace)
 	if err != nil {
 		return false, errs.WithBootResult(
 			errs.Wrap(errs.LaunchFailed, err, "新引擎 KernelSU 初始化失败："+err.Error()),
