@@ -124,6 +124,12 @@
   "count 要是 1–9 的整数，收到 %d": "count must be a whole number from 1 to 9, got %d",
   "key 只能是 back、home 或 recents（给的是 %q）": "key must be back, home or recents (got %q)",
   "kind 只能是 emulator 或 logcat（给的是 %q）": "kind must be emulator or logcat (got %q)",
+  "kind 只能是 emulator、logcat 或 crash（给的是 %q）": "kind must be emulator, logcat or crash (got %q)",
+  "实例 %d 未开机，无法读取安卓日志": "Instance %d is off, so its Android log cannot be read",
+  "请先开机": "Start it first",
+  "实例 %d 尚未开机完成，无法读取安卓日志": "Instance %d has not finished booting, so its Android log cannot be read yet",
+  "读取实例 %d 的安卓日志超时": "Timed out reading the Android log of instance %d",
+  "无法读取实例 %d 的安卓日志": "Could not read the Android log of instance %d",
   "lines 要是 1–%d 的整数（给的是 %q）": "lines must be an integer from 1 to %d (got %q)",
   "purge 只用于移除 KernelSU": "purge is only valid when uninstalling KernelSU",
   "tools\\modavd.exe 的版本（%s）和管理器（%s）不一样，不能从管理器更新": "The version of tools\\modavd.exe (%s) differs from the manager (%s); cannot update from the manager",
@@ -332,6 +338,7 @@
   "老板键：读不了实例: %v": "Boss key: cannot read instances: %v",
   "自定义组件下载源至少要有一个地址": "A custom component download source needs at least one address",
   "至少给出 enabled、server、apps 中的一项": "Give at least one of enabled, server, apps",
+  "至少给出 title、memory_mb、cpu、fps、resolution、dpi、orientation、data_partition_gb、data_disk_auto、language、time_zone、diagnostics、sound、app_keepalive、boss_key、smart_memory_optimization、device_profile、show_window_fps、frame_generation、frame_multiplier、super_resolution、next_translator、graphics_backend、host_gpu 中的一项": "Give at least one of title, memory_mb, cpu, fps, resolution, dpi, orientation, data_partition_gb, data_disk_auto, language, time_zone, diagnostics, sound, app_keepalive, boss_key, smart_memory_optimization, device_profile, show_window_fps, frame_generation, frame_multiplier, super_resolution, next_translator, graphics_backend or host_gpu",
   "补全 Google Play 商店": "setting up Google Play Store",
   "补全组件": "fetching components",
   "补全组件必须明确同意许可协议": "Fetching components requires explicitly accepting the license agreement",
@@ -404,6 +411,5 @@
   "读不出打包的手机页面": "Could not read the built-in phone page",
   "部分规则缺失，正在恢复": "Some rules are missing and are being restored",
   "（不支持 UDP）": " (no UDP support)",
-  "至少给出 title、memory_mb、cpu、fps、resolution、dpi、orientation、data_partition_gb、data_disk_auto、language、time_zone、diagnostics、sound、app_keepalive、boss_key、smart_memory_optimization、device_profile、show_window_fps、frame_generation、frame_multiplier、super_resolution、next_translator、host_gpu 中的一项": "Give at least one of title, memory_mb, cpu, fps, resolution, dpi, orientation, data_partition_gb, data_disk_auto, language, time_zone, diagnostics, sound, app_keepalive, boss_key, smart_memory_optimization, device_profile, show_window_fps, frame_generation, frame_multiplier, super_resolution, next_translator or host_gpu",
   "无法枚举显卡：%v": "Could not enumerate graphics cards: %v"
 }

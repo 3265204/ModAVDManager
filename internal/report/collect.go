@@ -87,6 +87,7 @@ type CollectOptions struct {
 // CollectResult describes the zip that was written.
 type CollectResult struct {
 	ZipPath  string   `json:"zip_path"`
+	Folder   string   `json:"folder,omitempty"` // macOS and Linux: its folder, when that is not the desktop
 	ZipBytes int64    `json:"zip_bytes"`
 	ZipSize  string   `json:"zip_size"` // as printed: 6.8 MB
 	Entries  []string `json:"entries"`  // in zip order
@@ -101,8 +102,8 @@ type CollectResult struct {
 	PrivacyNote string   `json:"privacy_note"`
 }
 
-// CheckBugReport is shared by the manager's preflight and Collect. The native
-// macOS collector supports ordinary reports but does not run adb bugreport.
+// CheckBugReport is shared by the manager's preflight and Collect. The report of
+// macOS and Linux does not run adb bugreport.
 func CheckBugReport(p root.Platform) error {
 	if !p.Windows() {
 		return errs.New(errs.Unsupported, "附带完整系统报告目前只支持 Windows")
@@ -115,7 +116,7 @@ func CheckBugReport(p root.Platform) error {
 func Collect(ctx context.Context, r *root.Root, opt CollectOptions) (*CollectResult, error) {
 	platform := root.CurrentPlatform()
 	if !platform.Capabilities().Reports {
-		return nil, errs.New(errs.Unsupported, "收集问题信息目前只支持 Windows 和 Apple Silicon macOS")
+		return nil, errs.New(errs.Unsupported, "这台电脑不支持收集问题信息，需要 Windows、Linux x64 或 Apple Silicon macOS")
 	}
 	if opt.BugReport {
 		if err := CheckBugReport(platform); err != nil {

@@ -21,7 +21,12 @@ type EngineCaps struct {
 	// DeviceProfile: the device model and the CPU and GPU names can be changed. Whether an instance is ready for it is
 	// DeviceOptions.ProfileAvailable.
 	DeviceProfile bool `json:"device_profile"`
-	StorageDir    bool `json:"storage_dir,omitempty"`
+	// RenderModes: what next_render_mode in modavd.toml can be: hardware, software.
+	RenderModes []string `json:"render_modes,omitempty"`
+	// GraphicsBackends: what graphics_backend can be: vulkan, opengl. Omitted where there is no choice. Whether an
+	// instance has it is InstanceConfig.GraphicsBackend, whether it is ready for OpenGL DeviceOptions.OpenGLAvailable.
+	GraphicsBackends []string `json:"graphics_backends,omitempty"`
+	StorageDir       bool     `json:"storage_dir,omitempty"`
 	// Known: this version knows the engine and its value is an engine name.
 	// False for a value it does not know (engine.Unknown included): the page
 	// then offers nothing that would change the instance.
@@ -102,6 +107,8 @@ type RootInfo struct {
 	GameImportSupported     bool `json:"game_import_supported,omitempty"`
 	HomepageSupported       bool `json:"homepage_supported,omitempty"`
 	ArrangeWindowsSupported bool `json:"arrange_windows_supported,omitempty"`
+	// LiveLogcatSupported: the log endpoint reads the Android log and the crash records of a running instance on demand.
+	LiveLogcatSupported bool `json:"live_logcat_supported,omitempty"`
 
 	// InstanceArchiveSupported describes the Windows bundled Next archive implementation, not whether a particular archive is usable.
 	InstanceArchiveSupported bool `json:"instance_archive_supported,omitempty"`
