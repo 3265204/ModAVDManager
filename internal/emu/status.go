@@ -144,6 +144,7 @@ func (m *Manager) instanceInfoSnapshot(ctx context.Context, in *avd.Instance, p 
 	if in.Engine != engine.Classic {
 		info.Engine = string(in.Engine)
 		caps := engineCaps(in.Engine)
+		caps.GameRate = supportsGameRate(in)
 		if runtimeMode.Setup == engine.SetupModules {
 			caps.PlayStore = false
 			caps.Disk.Grow = caps.Disk.Grow && in.NextPlay()
