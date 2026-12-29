@@ -197,7 +197,6 @@ The old spelling `modavd play <i> <PKG[/ACTIVITY]> [--timeout seconds] [--wait]`
 ./modavd start 3 --window --launch com.example.game/.Main --wait
 ```
 
-`modavd play <i> <PKG[/ACTIVITY]> [--timeout seconds] [--wait]` is an alias of `modavd start <i> --window --launch <PKG[/ACTIVITY]>` with the same options, JSON result and exit codes, so existing scripts keep working. `modavd help` no longer lists it.
 ### `launch`
 
 **Purpose**: Open an app on an **already running** instance without **ever** booting it.
@@ -335,7 +334,7 @@ modavd update [status|check|prepare|install|recover]
               [--package ZIP --sha256 HEX]
 ```
 
-`--package` and `--sha256` are only for the macOS [local update package](../macos/MACOS.en.md). `--after-pid`, `--reopen`, `--reopen-arg` and `--handoff-id` are internal flags used by the manager handoff for `install`. See [Updating ModAVD](maintenance.md#updating-modavd).
+`--package` and `--sha256` are only for the macOS [local update package](../macos/MACOS.en.md). `--after-pid`, `--reopen`, `--reopen-arg` and `--handoff-id` are internal flags used by the manager handoff for `install`. Linux has only `status`, `check` and `--channel`; installing is done [in the manager](maintenance.md#linux-full-package). See [Updating ModAVD](maintenance.md#updating-modavd).
 
 ## Machine-readable output and contracts
 
