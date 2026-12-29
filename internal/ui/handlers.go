@@ -371,7 +371,7 @@ func (s *server) handleStart(w http.ResponseWriter, r *http.Request) {
 }
 
 // HeadlessHost reports whether the Linux manager has no display for either
-// the browser or the emulator. --no-window only suppresses opening the browser.
+// the browser or the emulator. --no-window only suppresses the manager window.
 func HeadlessHost() bool {
 	return root.CurrentPlatform().Linux() && os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == ""
 }
