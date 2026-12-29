@@ -73,10 +73,10 @@ func memoryProp(desc string) prop {
 
 func cpuProp(desc string) prop {
 	if engine.NextOnlyHost() {
-		return prop{"cpu", false, map[string]any{"type": "integer", "minimum": engine.NextMinCPU, "maximum": engine.NextMaxCPU, "description": desc}}
+		return prop{"cpu", false, map[string]any{"type": "integer", "minimum": engine.NextMinCPU, "maximum": engine.NextMaxCPU(), "description": desc}}
 	}
 	if _, ok := engine.For(engine.Next); ok {
-		return prop{"cpu", false, map[string]any{"type": "integer", "minimum": engine.NextMinCPU, "maximum": engine.NextMaxCPU, "description": desc + " Next: any whole number in range. Classic: 2, 4 or 6."}}
+		return prop{"cpu", false, map[string]any{"type": "integer", "minimum": engine.NextMinCPU, "maximum": engine.NextMaxCPU(), "description": desc + " Next: any whole number in range. Classic: 2, 4 or 6."}}
 	}
 	return prop{"cpu", false, map[string]any{"type": "integer", "enum": avd.CPUChoices, "description": desc}}
 }
@@ -137,7 +137,7 @@ func toolDefs() []*toolDef {
 		createMemory = prop{"memory_mb", false, map[string]any{"type": "integer", "minimum": engine.NextMinMemoryMB,
 			"maximum": engine.NextMaxMemoryMB, "description": "Guest memory in MB."}}
 		createCPU = prop{"cpu", false, map[string]any{"type": "integer", "minimum": engine.NextMinCPU,
-			"maximum": engine.NextMaxCPU, "description": "CPU cores."}}
+			"maximum": engine.NextMaxCPU(), "description": "CPU cores."}}
 		createFPS = prop{"fps", false, map[string]any{"type": "integer", "enum": engine.NextFPSChoices, "default": avd.DefaultFPS,
 			"description": "Target display refresh rate in Hz. Values are not rounded; actual FPS depends on the app and device."}}
 	}

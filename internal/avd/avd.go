@@ -889,8 +889,8 @@ func ValidateOptionsFor(k engine.Kind, memoryMB, cpu, dataGB *int) (int, int, in
 		if memory < engine.NextMinMemoryMB || memory > engine.NextMaxMemoryMB {
 			return 0, 0, 0, errs.Newf(errs.InvalidArgument, "内存只能是 %d–%d MB 之间的整数", engine.NextMinMemoryMB, engine.NextMaxMemoryMB)
 		}
-		if cores < engine.NextMinCPU || cores > engine.NextMaxCPU {
-			return 0, 0, 0, errs.Newf(errs.InvalidArgument, "CPU 核数只能是 %d–%d 之间的整数", engine.NextMinCPU, engine.NextMaxCPU)
+		if limit := engine.NextMaxCPU(); cores < engine.NextMinCPU || cores > limit {
+			return 0, 0, 0, errs.Newf(errs.InvalidArgument, "CPU 核数只能是 %d–%d 之间的整数", engine.NextMinCPU, limit)
 		}
 	} else {
 		if choices := MemoryChoicesFor(k); !slices.Contains(choices, memory) {

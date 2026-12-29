@@ -335,7 +335,9 @@ func TestEngineCaps(t *testing.T) {
 	if classic.MinCPU != 0 || classic.MinMemoryMB != 0 || classic.MinFPS != 0 || classic.CPUChoices != nil || classic.FPSChoices != nil {
 		t.Errorf("Classic must not advertise custom resource ranges: %+v", classic)
 	}
-	if next.MinCPU != 1 || next.MaxCPU != 6 || next.DefaultCPU != 6 || !slices.Equal(next.CPUChoices, []int{1, 2, 4, 6}) ||
+	wantCPU := []int{1, 2, 4, 6, 8, 12, 16, 24, 32}
+	wantCPU = slices.DeleteFunc(wantCPU, func(n int) bool { return n > engine.NextMaxCPU() })
+	if next.MinCPU != 1 || next.MaxCPU != engine.NextMaxCPU() || next.DefaultCPU != 6 || !slices.Equal(next.CPUChoices, wantCPU) ||
 		next.MinMemoryMB != 1024 || next.MaxMemoryMB != 6144 || next.MinFPS != 15 || next.MaxFPS != 500 || !slices.Equal(next.FPSChoices, engine.NextFPSChoices) || next.DefaultFPS != 60 {
 		t.Errorf("Next resource capabilities: %+v", next)
 	}

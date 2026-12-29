@@ -546,6 +546,7 @@
   "核数": "Cores",
   "核数 %v": "Cores %v",
   "核数：1–6 之间的整数": "Cores: any whole number from 1 to 6",
+  "核数：1–6，可按可用逻辑处理器数增加，最多 32 核": "Cores: 1–6, or up to the number of available logical processors (32 maximum)",
   "核数：2 / 4 / 6": "Cores: 2 / 4 / 6",
   "核数：经典引擎 2 / 4 / 6，新引擎 1–6 之间的整数": "Cores: 2 / 4 / 6 for Classic, any whole number from 1 to 6 for Next",
   "根目录总占用 %s\n": "Root folder total %s\n",
