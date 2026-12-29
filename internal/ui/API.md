@@ -28,6 +28,7 @@
 - 补全组件和它的许可协议看 `RootInfo.capabilities.components_fetch`。
 - 强制关机（`force: true`）看 `InstanceInfo.engine_caps.force_stop`。
 - 不带 `headless` 的开机现在会不会打开窗口，看 `Info.window_start`。
+- 实时触摸（`input` 的 `touch`）看 `Info.live_touch`，实例还要是新引擎（`InstanceInfo.engine` 为 `next`）。
 - 日志的 `kind=crash` 看 `RootInfo.live_logcat_supported`。为 `true` 时（Linux），`kind=logcat` 也改为现读运行中的实例。
 
 | 功能 | 接口 |
@@ -212,7 +213,7 @@ GET `/api/keymap/vendor-sources?vendor=ldplayer` 列出安装，带 `sourceInsta
 
 | 方法 | 路径 | 请求 | 返回 |
 | --- | --- | --- | --- |
-| GET | `/api/info` | | `{"version","protocol","api_version","root":RootInfo,"live_screenshots":bool,"bug_report_supported":bool,"host_gpu_supported"?:bool,"game_sessions"?:bool,"apk_dialog"?:bool,"window_start":bool}`。`window_start` 为 `true` 时，不带 `headless` 的开机现在会打开窗口：Windows 总是 `true`；Linux 要有 X11 或 XWayland，并装好窗口程序；macOS 要绑定独立窗口并通过签名校验（为此只在这里给出，实例列表里没有）。`apk_dialog` 为 `true` 时可以用 `POST /api/instances/{i}/install/pick`（仅 Windows）；`host_gpu_supported` 为 `true` 表示支持按实例选择宿主机物理显卡（仅 Windows） |
+| GET | `/api/info` | | `{"version","protocol","api_version","root":RootInfo,"live_screenshots":bool,"live_touch"?:bool,"bug_report_supported":bool,"host_gpu_supported"?:bool,"game_sessions"?:bool,"apk_dialog"?:bool,"window_start":bool}`。`window_start` 为 `true` 时，不带 `headless` 的开机现在会打开窗口：Windows 总是 `true`；Linux 要有 X11 或 XWayland，并装好窗口程序；macOS 要绑定独立窗口并通过签名校验（为此只在这里给出，实例列表里没有）。`apk_dialog` 为 `true` 时可以用 `POST /api/instances/{i}/install/pick`（仅 Windows）；`host_gpu_supported` 为 `true` 表示支持按实例选择宿主机物理显卡（仅 Windows） |
 | GET | `/api/usage` | | 存储用量，与 `modavd usage --json` 的 `data` 相同 |
 | GET | `/api/locale` | | `{"language","preference","system","languages":[{code,name}],"messages"}`：管理器现在用的语言（`zh-CN` / `en`）、设置里选的（`auto` 是跟随系统）、跟随系统时会选哪种、可选的语言，以及页面自己那部分字符串的译文（键是中文原文，中文时是 `{}`）。后端发给页面的文字（错误、进度、日志、检查项）已经按 `language` 翻好；命令行 `--json`、MCP、日志和问题包不翻，照旧是中文 |
 | PUT | `/api/locale` | `{preference: "auto"\|"zh-CN"\|"en"}` | 同上；记进这个 Windows 用户的 `%LOCALAPPDATA%\ModAVD\language.json`（命令行也按它选），管理器马上换语言，页面随后重新加载。之后在 Windows 上打开的新引擎窗口带上 `MODAVD_LANG=<language>`，已经打开的窗口不变 |
@@ -259,7 +260,7 @@ GET `/api/keymap/vendor-sources?vendor=ldplayer` 列出安装，带 `sourceInsta
 | POST | `/api/instances/{i}/gles32-on` | `{}` | 202 `Job`（`kind` 是 `gles32-on`）：实验功能，让实例把 `ro.opengles.version` 报成 196610（GLES 3.2），Google Play 就不会把清单里要求 GLES 3.2 的游戏判成不兼容（同 `modavd gles32 <i> on`）。只改报的版本，实际渲染仍是 3.1。在执行桥带来的可写系统镜像覆盖层里改 `/vendor/build.prop`，冷启动一次生效；关着的做完再关上，开着的照原来的方式开回来，要几分钟；冷启动后核对客体报的版本，对不上任务失败。结果是 `GLES32Result`。开始前先检查，不行立即回错误、不开任务：实例没有执行桥是 422 `not_ready`，`details.reason` 为 `gles32_no_bridge`；arm64 客体是 422 `unsupported`；新建中 409 `busy`；不存在 404。任务里客体脚本发现系统不可写也是 `not_ready` / `gles32_no_bridge`。开着时 `bridge <i> uninstall` 拒绝 |
 | POST | `/api/instances/{i}/gles32-off` | `{}` | 202 `Job`（`kind` 是 `gles32-off`）：去掉上面写进去的行，冷启动后实例改回报 3.1（同 `gles32 <i> off`）；结果是 `GLES32Result`。检查同 `gles32-on` |
 | GET | `/api/instances/{i}/playstore-gsfid` | | `{"index","decimal","hex"}`：开着的实例的 GSF ID（同 `modavd playstore <i> gsfid --json`；十进制是 GSF 记的，十六进制是同一个数，负数按补码），几秒钟。用来到 https://www.google.com/android/uncertified/ 登记。没开机（按最近的列表）或实例上有任务在跑是 409 `busy`；还没有 ID 是 422 `not_ready`，`details.reason` 为 `no_gsf_id`（开着网等一两分钟再试） |
-| POST | `/api/instances/{i}/input` | `{type:"tap", x, y, layout?}` 或 `{type:"swipe", x, y, to_x, to_y, ms, layout?}`（坐标是实例画面上的像素），或 `{type:"key", key:"back"\|"home"\|"recents"}`。滑动的 `ms` 为正数（最多 5000）。Windows 放大预览操作时传已显示画面的 `X-Shot-Layout`。原有只传像素的接口保留 | `{}`。传入的布局为空或已失效时回 409，不发送操作 |
+| POST | `/api/instances/{i}/input` | `{type:"tap", x, y, layout?}` 或 `{type:"swipe", x, y, to_x, to_y, ms, layout?}`（坐标是实例画面上的像素），或 `{type:"key", key:"back"\|"home"\|"recents"}`。滑动的 `ms` 为正数（最多 5000）。Windows 放大预览操作时传已显示画面的 `X-Shot-Layout`。原有只传像素的接口保留。实时触摸用 `{type:"touch", layout, fingers:[{id, x, y}]}`：每次说明此刻按着的全部手指（最多 5 根，坐标是画面上的比例 0–1），新出现的按下，不在列表里的抬起，空列表全部抬起；按着不动时至少每秒重发一次，否则自动抬起。只用于 Windows 上的新引擎实例（`/api/info` 的 `live_touch`）。打字用 `{type:"typing", ops:[{text}、{back} 或 {key, times?}]}`：1 到 64 步，文字合计最多 2000 字，`back` 删掉光标前的若干 UTF-16 单位，`key` 是 `backspace`、`delete`、`enter`、`left`、`right`、`up`、`down`、`line_start`、`line_end`，`times` 最多 200；只用于没有窗口的新引擎实例。打完发 `{type:"typing_end"}`，让窗口可以使用输入法 | `{}`。传入的布局为空或已失效时回 409，不发送操作。打字时没有点中输入框回 409，`details.reason` 为 `no_field`；窗口占用输入法时为 `ime_in_use` |
 | GET | `/api/instances/{i}/screenshot` | 可选查询参数 `after`，填上次返回的 `X-Shot-Frame`，实时取图的首次请求留空 | Windows 上共享内存的当前方向 `image/png` 和帧标识 `X-Shot-Frame`（可用时）。帧没变回 204，没开机回 409，共享内存不可用时报错。`Cache-Control: no-store`。读到客体方向前按实例设置的方向转。macOS 仍使用 adb 截图。 |
 | GET | `/api/instances/{i}/screenshot?format=rgba` | Windows 上放大的画面使用，可选 `after` 同上 | `application/octet-stream`，共享内存的 RGBA 像素，按原始行顺序发送。响应头 `X-Shot-Width`、`X-Shot-Height` 是原始像素尺寸，`X-Shot-Stride` 是每行字节数，`X-Shot-Rotation` 是逆时针旋转角度（0、90、180、270）。`X-Shot-Layout` 标识当前布局，方向待确认时为空。`X-Shot-Frame`（可用时）包括布局，传了非空 `after` 时，帧未变化或应用正在转屏都回 204，保留上一帧。未开机回 409，共享内存不可用时报错。 |
 | GET | `/api/instances/{i}/screenshot?format=thumbnail` | Windows 实例卡片使用，`edge` 为目标长边像素数（1–1024），可选 `after` 同上 | PNG 保持原比例和当前方向，长边上限向上取整到 128 的倍数，小图保持原尺寸。帧标识包含尺寸档位，帧和档位均未变化时回 204。 |
@@ -460,7 +461,7 @@ data: {}                    每 15 秒
 | `POST /r/instances/{i}/cancel` | 取消正在等的关机，或正在开的机。202 |
 | `GET /r/instances/{i}/thumb?edge=480` | 一张 JPEG，每台实例每秒最多重取一次，每台手机每秒最多要 20 张 |
 | `GET /r/instances/{i}/screen?edge=1280&fps=12&q=75[&take=1][&layout=1]` | 画面流，每台手机每秒最多开 5 次。边长最多 1600，每秒最多 20 帧，质量最高 85。同一台只给一部手机看，409 `taken`，`take=1` 接管。同时最多两部手机，429 `too_many` |
-| `POST /r/instances/{i}/input` | `{"type":"tap","x","y","layout"}`、`{"type":"swipe","x","y","to_x","to_y","ms","layout"}`、`{"type":"key","key":"back\|home\|recents"}`、`{"type":"text","text"}`（最多 2000 字）。坐标是画面上的比例（0–1）。每台手机每秒最多 20 次 |
+| `POST /r/instances/{i}/input` | `{"type":"tap","x","y","layout"}`、`{"type":"swipe","x","y","to_x","to_y","ms","layout"}`、`{"type":"key","key":"back\|home\|recents"}`、`{"type":"typing","ops":[…]}`、`{"type":"typing_end"}`、`{"type":"touch","layout","fingers":[…]}`（同上面实例的 `input`；`touch` 只用于状态里带 `touch` 的实例，每台手机每秒最多 130 次）；旧页面用的 `{"type":"text","text"}` 保留（最多 2000 字）。坐标是画面上的比例（0–1）。每台手机每秒最多 20 次 |
 
 - `start`、`stop`、`cancel`、`input` 和 `take=1` 要「可操作」，否则 403 `view_only`。前三个没有选项，请求体可以不带。
 - `state`：`on`、`off`、`boot`、`grace`（3 秒后关机）、`stop`、`create`、`fail`、`half`（新建未完成）、`blocked`（要到电脑上处理）。`progress` 是 `{"step","share","left_s"}`，不知道的省略；`step` 是 `boot1`–`boot3`、`new1`–`new4`。

@@ -1,4 +1,8 @@
 {
+  "这台实例不支持实时触摸": "Live touch is not supported on this instance",
+  "最多同时按住 %d 根手指": "At most %d fingers can be down at once",
+  "触摸未能发送到实例": "The touch could not be sent to the instance",
+  "同时按住的手指太多": "Too many fingers are down at once",
   "Linux 和 macOS 上的实例暂不支持授予应用超级用户权限": "Instances on Linux and macOS cannot grant apps superuser access yet",
   "macOS 上的窗口不支持显示 Android 帧率": "The window on macOS cannot show the Android frame rate",
   "机型预设仅适用于 Windows 和 Linux 新引擎": "Device profiles work only with the new engine on Windows and Linux",
@@ -272,7 +276,7 @@
   "端口 %d 已被保留，请填写源设备的调试端口": "Port %d is reserved. Enter the source device's debugging port",
   "等待游戏导入设备响应超过 %d 分钟": "The game import device did not respond within %d minutes",
   "缺少原实例磁盘依赖的系统镜像，不能复制": "The system image required by the source instance disk is missing; the instance cannot be copied",
-  "要输入的文字必须为 1 到 %d 字节": "The text must be between 1 and %d bytes long",
+  "实例输入法的连接已断开": "The connection to the instance's input method was lost",
   "请从这台实例的备份恢复设置": "Restore the settings from a backup of this instance",
   "请从这台实例自己的备份恢复": "Restore from this instance's own backup",
   "请保留实例，把原系统镜像和整包恢复到搬迁前的位置后再开机": "Keep the instance. Restore the original system image and distribution to their previous location before starting the instance",
