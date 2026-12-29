@@ -66,6 +66,7 @@
 | --- | --- |
 | KernelSU | `POST /api/instances/{i}/ksu-install`、`POST /api/instances/{i}/ksu-uninstall`、`GET /api/instances/{i}/ksu-modules`、`POST /api/instances/{i}/ksu-modules/install`、`POST /api/instances/{i}/ksu-modules/remove`、`POST /api/components/import-ksu`、`POST /api/components/fetch-ksu` |
 | 报告 GLES 3.2 | `POST /api/instances/{i}/gles32-on`、`POST /api/instances/{i}/gles32-off` |
+| Android 默认游戏限帧状态 | `GET /api/instances/{i}/game-rate` |
 | 从雷电、MuMu 转换按键方案 | `POST /api/instances/{i}/keymap/vendor-preview`、`POST /api/instances/{i}/keymap/vendor-draft`、`POST /api/keymap/vendor-preview`、`GET /api/keymap/vendor-sources`、`POST /api/keymap/ldplayer-macro-preview` |
 
 ### 内部
@@ -189,6 +190,7 @@ GET `/api/keymap/vendor-sources?vendor=ldplayer` 列出安装，带 `sourceInsta
 | POST | `/api/instances/{i}/resume` | `{}` | 202 `Job`（`kind` 是 `create`）：重做新建失败的那台的初始化 |
 | GET | `/api/instances/{i}/app-root` | | 按需返回 `AppRootStatus`；不启动实例，不修改设置。无法确认管理应用是否安装时 `manager_installed` 为 `null`。 |
 | POST | `/api/instances/{i}/app-root` | `{"enabled":true}` 或 `{"enabled":false}` | 202 `Job` （`app-root`），仅限新引擎 Google Play 实例，结果为 `AppRootStatus`。|
+| GET | `/api/instances/{i}/game-rate` | | 仅在支持 `engine_caps.game_rate` 时按需读取。返回实例 `index`、Android 默认游戏限帧 `state`（`disabled`、`default`、`unknown`、`unsupported`）和可确认时的 Android 当前渲染刷新率 `active_hz`。应用可能自行限帧。 |
 | POST | `/api/instances/{i}/playstore-install` | `{}` | 202 任务 `playstore-install`，返回 `PlayStoreResult`。经典引擎通过执行桥安装五个文件，藏起占位应用并冷启动，完成后恢复原来的开关机状态。组件缺失或损坏回 422 `not_ready`（`playstore_files_missing`），实例缺执行桥回 422 `not_ready`（`no_bridge`），arm64 客体回 422 `unsupported`（`unsupported_guest`），新建中回 409 `busy`，实例不存在回 404。失败后撤不干净时设置 `play_store_partial` |
 | POST | `/api/instances/{i}/playstore-uninstall` | `{}` | 202 任务 `playstore-uninstall`，返回 `PlayStoreResult`。移除商店及其更新，冷启动后恢复占位应用。只装了一部分也能移除，无需 SDK 商店组件，不检查执行桥 |
 | POST | `/api/instances/{i}/bridge-restore` | `{}` | 202 `Job`（`kind` 为 `bridge-restore`），实例须已关机。新引擎的 Google Play 实例安装过执行桥或装卸中断时，可冷启动恢复原厂转译入口，成功时 `StartResult.next_bridge_restored` 为 `true`，失败保留恢复标记，不使用系统覆盖层。经典引擎仅在 `InstanceInfo.bridge_recovery` 为 `true` 时可用：校验并还原更新前的系统覆盖层，带窗口冷启动，核对执行桥文件。成功返回 `StartResult`，失败保留备份供重试。开机错误的 `details.bridge_recovery` 为 `"true"` 时有待确认的更新，已有的 `reason` 保持不变。`InstanceInfo.bridge_retry` 为 `true` 时普通开机可重试。脚本中断会先还原备份，再更新一次。安装成功后因端口冲突等宿主原因或取消中断的冷启动只重试开机并核对新版本。 |

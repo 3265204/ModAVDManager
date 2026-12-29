@@ -481,6 +481,13 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 	stock := setupMode == engine.SetupStock
 	if stock {
 		refresh := func() {
+			// The Android default game cap is per boot. Reapply it after a
+			// guest-only restart without rewriting the persistent display settings.
+			if supportsGameRate(inst) && (mode != setupAdopted || r.FirstBoot) {
+				if !m.guestTune().SyncGameRate(ctx, i) && ctx.Err() == nil {
+					m.Log.Warnf("实例 %d 未能确认 Android 默认游戏帧率限制已解除，继续启动", i)
+				}
+			}
 			// Finish a cancelled cold boot, but leave ordinary adoption and
 			// guest-only reboots alone. Resumes read QEMU's hardware snapshot.
 			if mode != setupLaunched && mode != setupOwed && !r.FirstBoot {

@@ -4,6 +4,8 @@
   "缺少可用的 Linux 新引擎（sdk/emulator/engine-next）": "The Linux Next engine is missing or unusable (sdk/emulator/engine-next)",
   "窗口程序（PID %d）不属于这次开机": "The window program (PID %d) belongs to a different boot.",
   "Linux 独立窗口未安装或无法执行（%s），请安装 Fishtank 组件或使用 --headless 无头启动": "The Linux window program is missing or not executable (%s). Install Fishtank or start with --headless.",
+  "实例 %d 未能确认 Android 默认游戏帧率限制已解除，继续启动": "Instance %d could not verify the default Android game cap was removed. Continuing startup.",
+  "实例 %d 已解除 Android 默认游戏帧率限制，沿用当前显示刷新率，应用仍可自行限帧": "Instance %d disabled the default Android game cap. The current display rate and any in-app limits still apply.",
   "实例 %d 未能同步 Android 刷新率，下次开机重试": "Instance %d could not sync the Android refresh rate. Will retry on the next boot.",
   "Android 帧率显示仅适用于新引擎": "The Android FPS overlay is only available with the Next engine.",
   "机型预设仅适用于新引擎": "Device profiles are only supported on Next.",
