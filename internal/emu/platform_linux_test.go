@@ -63,3 +63,16 @@ func TestLinuxStopRequiresProcessView(t *testing.T) {
 		}
 	})
 }
+
+func TestLinuxGraphicsCheckDoesNotLaunchWindowsProbe(t *testing.T) {
+	original := vulkanProbeArgv
+	t.Cleanup(func() { vulkanProbeArgv = original })
+	vulkanProbeArgv = func() ([]string, error) {
+		t.Fatal("Linux attempted the Windows Vulkan probe")
+		return nil, nil
+	}
+	item := (&Manager{}).graphicsItem(t.Context(), false)
+	if item.ID != "vulkan" || item.Blocking || item.OK != nil || item.Reason == "" || item.Advice != "" {
+		t.Fatalf("expected a non-blocking unknown result: %+v", item)
+	}
+}
