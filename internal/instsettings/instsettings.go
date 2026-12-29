@@ -89,6 +89,7 @@ const (
 	KeyNextBalloon       = "guest.next_balloon"
 	KeyNextMinitouch     = "guest.next_minitouch"
 	KeyNextWiFi          = "guest.next_wifi"
+	KeyNextControl       = "guest.next_control"
 	KeyNextAppRoot       = "guest.next_app_root"
 	KeyNextSoCMaker      = "guest.next_soc_manufacturer"
 	KeyNextSoCModel      = "guest.next_soc_model"
@@ -184,6 +185,7 @@ type Settings struct {
 	NextBalloon      string
 	NextMinitouch    string
 	NextWiFi         string
+	NextControl      string // a way to shut down that does not need adb: on | off
 	NextHostComposer string
 	// NextSystemGPUMemory lets the guest take graphics memory from ordinary system memory too: on | off
 	NextSystemGPUMemory string
@@ -550,6 +552,12 @@ var options = []option{
 		zh:    "Windows 新引擎的 Google Play 实例在安卓里显示已连接 Wi-Fi，网速和移动数据一样，移动数据留作备用。需要 KernelSU。改成 off 后只有移动数据，下次冷启动生效。",
 		en:    "Google Play instances on the Windows new engine show a connected Wi-Fi network, as fast as mobile data, which stays as a fallback. Requires KernelSU. Set off for mobile data only at the next cold boot.",
 		field: func(s *Settings) any { return &s.NextWiFi },
+	},
+	{
+		key: KeyNextControl, values: []string{AutoValue, "on", "off"}, auto: "on", autoZh: "开", autoEn: "on",
+		zh:    "Windows 新引擎的 Google Play 实例多一条不经过 adb 的通道，adb 连不上时也能保存数据、正常关机。只有本机当前用户能用，安卓里的应用用不了。需要 KernelSU。改成 off 后关机只走 adb，下次冷启动生效。",
+		en:    "Google Play instances on the Windows new engine get a channel besides adb, so that they can save their data and shut down properly while adb cannot connect. Only your Windows account can use it, no app in Android. Requires KernelSU. Set off to shut down through adb only from the next cold boot.",
+		field: func(s *Settings) any { return &s.NextControl },
 	},
 	{
 		key: KeyNextAppRoot, auto: "false",
@@ -1338,7 +1346,7 @@ func inTemplate(o option, k engine.Kind) bool {
 	switch o.key {
 	case KeyNextLinkerAlias:
 		return k == engine.Next && k.Runtime().Process == engine.LinuxNextProcess
-	case KeyNextCPUXSave, KeyNextCPUInvTSC, KeyNextGPULowLat, KeyNextWindowGPU, KeyNextTexCompress, KeyNextDNS:
+	case KeyNextCPUXSave, KeyNextCPUInvTSC, KeyNextGPULowLat, KeyNextWindowGPU, KeyNextTexCompress, KeyNextDNS, KeyNextControl:
 		return k == engine.Next && k.Runtime().Process == engine.WindowsNextProcess
 	case KeyNextGraphics:
 		return k == engine.Next && engine.GraphicsBackends(k.Runtime().Process) != nil
