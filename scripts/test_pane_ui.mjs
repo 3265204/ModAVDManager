@@ -1520,22 +1520,46 @@ test('graphics backend: there where it is declared and KernelSU is ready for Ope
   assert.deepEqual(patches(), [[0, { graphics_backend: 'vulkan' }]]);
 });
 
-test('custom dimensions travel as a pair even when only one changes', async () => {
-  await show(next(0, { config: { resolution: 0, width: 1600, height: 900, dpi: 280 } }));
+async function openCustomDisplay() {
+  await show(next(0, { config: { resolution: 0, width: 1600, height: 900, dpi: 280, dpi_setting: 0 } }));
   openPane({ id: 0 });
   const height = all('.input').find((x) => x.getAttribute('aria-label') === T.set.height);
   assert.equal(height.value, '900');
-  height.value = '701';
-  fire(height, 'input');
-  await settle();
+  return async (value) => {
+    height.value = value;
+    fire(height, 'input');
+    await settle();
+  };
+}
+
+test('custom dimensions travel as a pair even when only one changes', async () => {
+  const setHeight = await openCustomDisplay();
+  await setHeight('701');
   await click(button('保存'));
   assert.equal(patches().length, 0);
-  height.value = '700';
-  fire(height, 'input');
-  await settle();
+  await setHeight('700');
   assert.equal(control(T.set.dpi).value, '240');
   await click(button('保存'));
   assert.deepEqual(patches(), [[0, { width: 1600, height: 700 }]]);
+});
+
+test('custom dimensions keep a manual choice of the previous automatic DPI', async () => {
+  const setHeight = await openCustomDisplay();
+  await setHeight('700');
+  assert.equal(control(T.set.dpi).value, '240');
+  await pick(T.set.dpi, 280);
+  assert.equal(control(T.set.dpi).value, '280');
+  await click(button('保存'));
+  assert.deepEqual(patches(), [[0, { width: 1600, height: 700, dpi: 280 }]]);
+});
+
+test('custom dimensions keep a manual DPI while typing a new height', async () => {
+  const setHeight = await openCustomDisplay();
+  await pick(T.set.dpi, 240);
+  for (const value of ['8', '80', '800']) await setHeight(value);
+  assert.equal(control(T.set.dpi).value, '240');
+  await click(button('保存'));
+  assert.deepEqual(patches(), [[0, { width: 1600, height: 800, dpi: 240 }]]);
 });
 
 test('leaving custom discards the draft edges before saving a preset', async () => {
