@@ -414,11 +414,16 @@ func TestRegisterCopySameEngineOnly(t *testing.T) {
 		t.Fatal("a refused copy was registered")
 	}
 	registerCopySpec = saved
+	src.Set("hw.lcd.width", "1600")
+	src.Set("hw.lcd.height", "900")
+	src.Set("hw.lcd.density", "280")
 	if _, err := RegisterCopy(r, 4, src, "", meta); err != nil {
 		t.Fatalf("same engine copy: %v", err)
 	}
 	if in, err := Get(r, 4); err != nil || in.Engine != engine.Next {
 		t.Fatalf("registered copy: %+v %v", in, err)
+	} else {
+		assertDisplay(t, in, [3]int{1600, 900, 280})
 	}
 }
 

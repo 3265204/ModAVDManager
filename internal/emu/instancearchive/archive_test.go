@@ -93,6 +93,38 @@ func TestArchiveDataEncryptionVersion(t *testing.T) {
 	}
 }
 
+func TestArchiveCustomDisplay(t *testing.T) {
+	key := []byte("synthetic backing")
+	c := testCodec(t, key)
+	for _, mode := range []string{"encrypted", "none"} {
+		settings := Settings{DataEncryption: mode, Width: 1920, Height: 1200, Orientation: "portrait", DPI: 320}
+		for _, version := range []int{1, 2, 3} {
+			m := Manifest{Version: version, Image: c.ImageID, Settings: settings, Sizes: [3]int64{12, 16, int64(len(key))}}
+			r, err := c.Open(testZIP(t, t.TempDir(), m, nil))
+			if err == nil {
+				r.Close()
+				if r.Manifest.Settings != settings {
+					t.Fatal("display changed on import")
+				}
+			}
+			if (err == nil) != (version == 3) {
+				t.Fatalf("version %d %s: %v", version, mode, err)
+			}
+		}
+	}
+	for _, s := range []Settings{
+		{DataEncryption: "none", Width: 1920},
+		{DataEncryption: "none", Width: 1601, Height: 900},
+		{DataEncryption: "none", Width: 1600, Height: 900, Resolution: 720},
+		{DataEncryption: "none", Width: 1280, Height: 720},
+		{Width: 1600, Height: 900},
+	} {
+		if s.archiveVersion() != 0 {
+			t.Errorf("accepted inconsistent settings: %+v", s)
+		}
+	}
+}
+
 func TestArchiveMemberContract(t *testing.T) {
 	key := []byte("synthetic backing")
 	c := testCodec(t, key)
@@ -164,6 +196,7 @@ func TestPublishDoesNotReplace(t *testing.T) {
 func TestPortableRoundTripWithQemu(t *testing.T) {
 	t.Run("encrypted", func(t *testing.T) { testPortableRoundTrip(t, "encrypted", 1) })
 	t.Run("none", func(t *testing.T) { testPortableRoundTrip(t, "none", 2) })
+	t.Run("custom", func(t *testing.T) { testPortableRoundTrip(t, "encrypted", 3) })
 }
 
 func testPortableRoundTrip(t *testing.T, mode string, version int) {
@@ -265,6 +298,9 @@ func testPortableRoundTrip(t *testing.T, mode string, version int) {
 	c := Codec{Tool: tool, KeyBase: srcKey, KeyPin: testPin(key), ImageID: "synthetic-image"}
 	bak := filepath.Join(dir, "one.modavd")
 	s := Settings{DataEncryption: mode, Title: "Archive Example", MemoryMB: 4096, CPU: 4, FPS: 173, Resolution: 720}
+	if version == customDisplayVersion {
+		s.Resolution, s.Width, s.Height = 0, 1600, 900
+	}
 	// The space gate includes materializing a compressed layer, not just the ZIP payload.
 	c.DiskFree = func(p string) (uint64, error) {
 		if p != dir {

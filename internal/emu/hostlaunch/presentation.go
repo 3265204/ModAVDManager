@@ -124,8 +124,9 @@ func (presentation Presentation) LogAndEnvironment(inst *avd.Instance, k engine.
 		log.Infof("启动 ModAVD 实例 %d（新引擎，无头（-no-window），%d MB / %s 核，%s，ANDROID_EMU_VK_HIDE_REBAR=%s%s）: emulator %s",
 			i, memoryMB, cpu, audio, HideRebar, switched, strings.Join(args, " "))
 	} else {
-		log.Infof("启动 ModAVD 实例 %d（%s，%dp %d Hz，%d MB / %s 核，%s%s，ANDROID_EMU_VK_HIDE_REBAR=%s%s）: emulator %s",
-			i, mode, inst.Resolution(), inst.FPS(), memoryMB, cpu, balloon, card, HideRebar, extra, strings.Join(args, " "))
+		width, height, _ := inst.Display(0)
+		log.Infof("启动 ModAVD 实例 %d（%s，%d×%d %d Hz，%d MB / %s 核，%s%s，ANDROID_EMU_VK_HIDE_REBAR=%s%s）: emulator %s",
+			i, mode, width, height, inst.FPS(), memoryMB, cpu, balloon, card, HideRebar, extra, strings.Join(args, " "))
 	}
 	env := append(regionalEnv, settingsEnv...)
 	return env

@@ -54,6 +54,25 @@ export function line(name, control, { note = '', even = false } = {}) {
   return { el, later, say };
 }
 
+// Keep the two inputs mounted so updates do not interrupt keyboard edits.
+export function displayDimensions(change) {
+  const input = (key) => {
+    const field = h('input', { class: 'input', inputmode: 'numeric', autocomplete: 'off', 'aria-label': T.set[key],
+      oninput: () => change(key, field.value) });
+    return field;
+  };
+  const w = input('width'), hgt = input('height');
+  const row = line(T.set.dimensions, h('div', { class: 'display-size' }, w, '×', hgt));
+  const error = tip('is-bad');
+  return { el: [row.el, error.el], set(res, width, height, bad) {
+    row.el.hidden = res !== 0;
+    if (w.value !== width) w.value = width;
+    if (hgt.value !== height) hgt.value = height;
+    for (const field of [w, hgt]) attr(field, 'aria-invalid', bad ? 'true' : null);
+    error.set(bad ? T.set.badDimensions : '');
+  } };
+}
+
 // a switch
 export function toggle(name, flip) {
   const el = btn('switch', null, () => { if (el.getAttribute('aria-disabled') !== 'true') flip(el.getAttribute('aria-checked') !== 'true'); }, { role: 'switch', 'aria-label': name, 'aria-checked': 'false' });
@@ -240,6 +259,7 @@ export function saveBar(i) {
   const save = btn('btn btn-primary', T.act.save, async () => {
     if (wait(save)) return;
     const toLimit = () => openPane({ id: i, page: 'disk', field: 'limit' }); // it says there what is wrong
+    if (edits.displayBad(instance(i))) return void toast({ tone: 'warn', title: T.set.badDimensions });
     if (edits.limitBad(instance(i))) return void toLimit();
     const held = edits.limitWaits(instance(i)) && edits.changed(instance(i)).includes('data_limit');
     if (held && !Object.keys(edits.patchOf(instance(i))).length) {

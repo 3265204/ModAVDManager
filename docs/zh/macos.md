@@ -51,6 +51,8 @@ macOS 版还在开发，没有可下载的整包，要自己装配。只支持 A
 
 ## 独立窗口
 
+macOS 的 NextDisplay 窗口要求每边不超过 2400 像素，且总像素不超过 2,592,000。2560×1440 等超限尺寸可使用 `--headless` 后台模式。若窗口拒绝打开，请调低尺寸后关机再启动。连接运行中的实例时，优先检查当前硬件宽高。
+
 管理器没有附带窗口程序 `NextDisplay.app`。先按 ModAVD 仓库的 [NextDisplay 说明](https://github.com/ModAVD/ModAVD/blob/main/ports/macos/next-display/README.md)编译，再绑定到命令行。命令行须是 Apple Silicon 上原生的 cgo 构建。
 
 1. 把 `NextDisplay.app` 放在命令行程序所在的目录或它的子目录里。

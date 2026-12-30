@@ -6,15 +6,18 @@ Configure common instance options in the graphical manager or via [`create` and 
 
 ## Resolution and DPI
 
-Two display presets are supported. New instances default to `1080p` (`720p` uses fewer resources):
+New instances default to `1080p`. Choose a preset or enter a custom width and height.
 
 | Preset | Dimensions | Default DPI | Notes |
 | --- | --- | --- | --- |
 | `1080` | `1920×1080` | `280` | Default for new instances |
 | `720` | `1280×720` | `240` | Lower resource usage |
 
-- **Existing instances**: Landscape or portrait `1920×1080` stays `1080p`; all other configurations (including missing dimensions) stay `720p`.
-- **How changes apply**: Switching presets updates width, height and default DPI together while preserving orientation, taking effect at the next cold boot (no runtime `wm size` or `wm density` is used).
+Choose **Custom** under Resolution when creating an instance or editing its settings. For the CLI, run `modavd create --resolution 1600x900` or `modavd set 0 --resolution 1600x900`. Both dimensions must be even integers from 160 to 4096 inclusive, with width ≥ height. Use the orientation setting for portrait. Automatic DPI is 240 for a short edge up to 720 pixels and 280 otherwise.
+
+A change takes effect on the next cold boot. Setting only DPI or orientation preserves the dimensions. A valid existing size is kept, including a tall legacy canvas. Missing or invalid legacy dimensions fall back to 720p. To revert before using an older manager, run `modavd set 0 --resolution 1080 --dpi auto`.
+
+- The manager writes the canvas to `config.ini` without runtime `wm size` or `wm density` overrides.
 - **DPI options**: Choose `160`, `240`, `280`, `320`, `400`, `480`, or `--dpi auto` (follows the resolution). Changing the preset in the manager resets DPI to that preset's default; CLI `--dpi` and MCP `dpi` preserve the current DPI when only the resolution changes.
 - **Orientation**: Defaults to `landscape`. With `--orientation portrait`, the canvas remains wide, `hw.initialOrientation` in `config.ini` is set to `portrait`, and Android rotates after boot. Automation tools such as MAA require landscape.
 - **AUTO-MAS compatibility**: AUTO-MAS prefers the packaged CLI, which preserves the chosen preset. Older roots without a usable CLI fall back to the Python launch path fixed at `720p`.

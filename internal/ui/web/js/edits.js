@@ -14,6 +14,13 @@ import { engineCapsOf } from './enginecaps.js';
 // the density an instance gets with a resolution
 export const DPI_OF = new Map([[1080, 280], [720, 240]]);
 export const SOUNDS = ['always', 'window', 'off']; // when boots get a sound card; window leaves it out of the ones without a window
+export function validDimensions(width, height) {
+  const edge = (s) => /^\d+$/.test(s) && Number(s) >= 160 && Number(s) <= 4096 && Number(s) % 2 === 0;
+  return edge(width) && edge(height) && Number(width) >= Number(height);
+}
+export const customDPI = (height) => Number(height) <= 720 ? 240 : 280;
+export const displayBad = (inst) => valueOf(inst, 'resolution') === 0 && !validDimensions(valueOf(inst, 'width'), valueOf(inst, 'height'));
+
 const DEFAULTS = { memory_mb: 6144, cpu: 6, fps: 60 };
 
 export const defaultOf = (inst, key) => engineCapsOf(inst)?.['default_' + key] || DEFAULTS[key];
@@ -24,8 +31,10 @@ export function saved(inst, key) {
   switch (key) {
     case 'memory_mb': case 'cpu': return cfg[key] || defaultOf(inst, key);
     case 'fps': return cfg.fps_invalid === true ? null : cfg.fps || defaultOf(inst, key); // null: another one has to be chosen
-    case 'resolution': return cfg.resolution || 1080;
-    case 'dpi': return cfg.dpi_setting || DPI_OF.get(cfg.resolution || 1080);
+    case 'resolution': return cfg.resolution ?? 1080;
+    case 'width': return String(Math.max(cfg.width, cfg.height) || 1600);
+    case 'height': return String(Math.min(cfg.width, cfg.height) || 900);
+    case 'dpi': return cfg.dpi_setting || cfg.dpi || DPI_OF.get(cfg.resolution ?? 1080);
     case 'orientation': return cfg.orientation || 'landscape';
     case 'sound': return SOUNDS.includes(cfg.sound) ? cfg.sound : 'off';
     case 'next_translator': return cfg.next_translator;
@@ -42,7 +51,13 @@ const saving = new Set();
 const own = (i) => all.get(i) || {};
 
 // what the panel shows: the change, or what the instance has
-export const valueOf = (inst, key) => own(inst.index)[key] ?? saved(inst, key);
+export function valueOf(inst, key) {
+  const mine = own(inst.index);
+  if (key === 'dpi' && mine.dpi == null && !inst.config?.dpi_setting && valueOf(inst, 'resolution') === 0) {
+    return customDPI(valueOf(inst, 'height'));
+  }
+  return mine[key] ?? saved(inst, key);
+}
 export const changed = (inst) => Object.keys(own(inst.index)).filter((key) => own(inst.index)[key] !== saved(inst, key));
 export const isSaving = (i) => saving.has(i);
 
@@ -65,7 +80,11 @@ export function change(inst, key, value) {
   // another resolution comes with its usual density; back at the first one, so is the density, unless it was chosen
   if (key === 'resolution') {
     const usual = DPI_OF.get(valueOf(inst, 'resolution'));
-    if (value !== saved(inst, 'resolution')) mine.dpi = DPI_OF.get(value);
+    if (value !== 0) {
+      delete mine.width;
+      delete mine.height;
+    }
+    if (value !== 0 && value !== saved(inst, 'resolution')) mine.dpi = DPI_OF.get(value);
     else if (mine.dpi === usual) delete mine.dpi;
   }
   all.set(inst.index, mine);
@@ -109,7 +128,11 @@ export async function patch(i, body) {
 
 export function patchOf(inst) {
   const body = Object.fromEntries(changed(inst).filter((key) => key !== 'data_limit' || !limitWaits(inst)).map((key) => [key, valueOf(inst, key)]));
-  if ('resolution' in body) body.dpi = valueOf(inst, 'dpi'); // always together
+  if (valueOf(inst, 'resolution') === 0 && ('resolution' in body || 'width' in body || 'height' in body)) {
+    delete body.resolution;
+    body.width = Number(valueOf(inst, 'width'));
+    body.height = Number(valueOf(inst, 'height'));
+  } else if ('resolution' in body) body.dpi = valueOf(inst, 'dpi');
   if ('data_limit' in body) {
     Object.assign(body, body.data_limit === 'auto' ? { data_disk_auto: true } : { data_partition_gb: body.data_limit });
     delete body.data_limit;
@@ -119,6 +142,8 @@ export function patchOf(inst) {
 
 export async function save(inst) {
   const i = inst.index;
+  if (displayBad(inst)) return null;
+  const submitted = own(i);
   const sent = patchOf(inst);
   if (saving.has(i) || !Object.keys(sent).length) return null;
   saving.add(i);
@@ -126,7 +151,7 @@ export async function save(inst) {
   try {
     const r = await patch(i, sent);
     // what was changed meanwhile stays a change
-    all.set(i, Object.fromEntries(Object.entries(own(i)).filter(([key, value]) => sent[key] !== value)));
+    all.set(i, Object.fromEntries(Object.entries(own(i)).filter(([key, value]) => !(key in sent || (key === 'resolution' && 'width' in sent)) || submitted[key] !== value)));
     return r;
   } finally {
     saving.delete(i);

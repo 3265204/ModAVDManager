@@ -302,7 +302,22 @@ func TestLinuxNextLifecycle(t *testing.T) {
 		t.Fatalf("component status = %v", found)
 	}
 	run(false, "create", "--engine", "classic", "--index", "0")
-	run(true, "create", "--index", "0", "--timeout", "30")
+	run(true, "create", "--index", "0", "--timeout", "30", "--resolution", "1600x900")
+	checkDisplay := func(w, h, dpi, res int, orientation string) {
+		t.Helper()
+		cfg, _ := run(true, "info", "0")["config"].(map[string]any)
+		if cfg["width"] != float64(w) || cfg["height"] != float64(h) || cfg["dpi"] != float64(dpi) || cfg["resolution"] != float64(res) || cfg["orientation"] != orientation {
+			t.Fatalf("display after create/set: %+v", cfg)
+		}
+	}
+	checkDisplay(1600, 900, 280, 0, "landscape")
+	run(true, "set", "0", "--resolution", "1920x1200")
+	run(true, "set", "0", "--dpi", "320")
+	run(true, "set", "0", "--orientation", "portrait")
+	run(false, "set", "0", "--resolution", "1921x1200", "--dpi", "240")
+	checkDisplay(1920, 1200, 320, 0, "portrait")
+	run(true, "set", "0", "--resolution", "1080", "--dpi", "auto", "--orientation", "landscape")
+	checkDisplay(1920, 1080, 280, 1080, "landscape")
 	updated := run(true, "set", "0", "--title", "Linux test")
 	if instance, ok := updated["instance"].(map[string]any); !ok || instance["title"] != "Linux test" {
 		t.Fatalf("set: %+v", updated)

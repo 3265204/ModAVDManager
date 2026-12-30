@@ -1,4 +1,5 @@
 {
+  "macOS 窗口无法显示 %d×%d。请使用后台模式，或将每边设为不超过 2400 且总像素不超过 2592000，关机后再启动": "The macOS window cannot display %d×%d. Use headless mode or choose at most 2400 per side and 2592000 pixels in total, then cold boot.",
   "测量前台图层帧率超时": "Timed out measuring the foreground layer frame rate",
   "无法测量前台图层帧率。请确认实例正在运行，保持单个应用全屏显示并重试。": "Cannot measure the foreground layer frame rate. Check that the instance is running, keep one app in full screen and try again.",
   "实例 %d 的窗口无法读取外部实例登记，请检查存放位置中的同名 INI 文件": "The window for instance %d cannot read the external registration. Check for a conflicting INI file in the storage location",
@@ -882,7 +883,7 @@
   "可用（%s %s）": "usable (%s %s)",
   "可用（HVF；macOS %s）": "usable (HVF; macOS %s)",
   "各组 L3 空余核数 %v 都不够 %d 个 vCPU，不绑核": "Free cores in every L3 group %v are fewer than the %d vCPUs needed; not pinning cores",
-  "启动 ModAVD 实例 %d（%s，%dp %d Hz，%d MB / %s 核，%s%s，ANDROID_EMU_VK_HIDE_REBAR=%s%s）: emulator %s": "Starting ModAVD instance %d (%s, %dp %d Hz, %d MB / %s cores, %s%s, ANDROID_EMU_VK_HIDE_REBAR=%s%s): emulator %s",
+  "启动 ModAVD 实例 %d（%s，%d×%d %d Hz，%d MB / %s 核，%s%s，ANDROID_EMU_VK_HIDE_REBAR=%s%s）: emulator %s": "Starting ModAVD instance %d (%s, %d×%d %d Hz, %d MB / %s cores, %s%s, ANDROID_EMU_VK_HIDE_REBAR=%s%s): emulator %s",
   "启动 ModAVD 实例 %d（新引擎，无头（-no-window），%d MB / %s 核，%s，ANDROID_EMU_VK_HIDE_REBAR=%s%s）: emulator %s": "Starting ModAVD instance %d (new engine, headless (-no-window), %d MB / %s cores, %s, ANDROID_EMU_VK_HIDE_REBAR=%s%s): emulator %s",
   "启动预读": "launch prefetch",
   "回收磁盘空间": "reclaiming disk space",

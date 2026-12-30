@@ -33,6 +33,7 @@ type infoView struct {
 	Protocol           int          `json:"protocol"`
 	APIVersion         int          `json:"api_version"`
 	Root               emu.RootInfo `json:"root"`
+	CustomResolution   bool         `json:"custom_resolution"`
 	LiveScreenshots    bool         `json:"live_screenshots"`
 	BugReportSupported bool         `json:"bug_report_supported"`
 	GameSessions       bool         `json:"game_sessions,omitempty"`
@@ -40,7 +41,7 @@ type infoView struct {
 }
 
 func (s *server) handleInfo(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, infoView{buildinfo.Version, buildinfo.Protocol, buildinfo.HTTPAPIVersion, s.mgr.RootInfo(), sharedMemoryScreenshots, diagCheckBugReport() == nil, emu.GameSessionsSupported() && !HeadlessHost(), apkDialog})
+	writeJSON(w, http.StatusOK, infoView{buildinfo.Version, buildinfo.Protocol, buildinfo.HTTPAPIVersion, s.mgr.RootInfo(), true, sharedMemoryScreenshots, diagCheckBugReport() == nil, emu.GameSessionsSupported() && !HeadlessHost(), apkDialog})
 }
 
 func (s *server) handleList(w http.ResponseWriter, r *http.Request) {
@@ -80,6 +81,8 @@ func (s *server) handleCreate(w http.ResponseWriter, r *http.Request) {
 		DataEncryption  *string `json:"data_encryption"`
 		FPS             *int    `json:"fps"`
 		Resolution      *int    `json:"resolution"`
+		Width           *int    `json:"width"`
+		Height          *int    `json:"height"`
 		DPI             *int    `json:"dpi"`
 		Orientation     *string `json:"orientation"`
 		Count           *int    `json:"count"`
@@ -87,9 +90,14 @@ func (s *server) handleCreate(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &body) {
 		return
 	}
+	size, err := avd.DisplayRequest(body.Resolution, body.Width, body.Height)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
 	req := emu.CreateRequest{StorageDir: body.StorageDir, Engine: engine.DefaultForHost(), Index: body.Index, MemoryMB: body.MemoryMB, CPU: body.CPU,
 		Language: body.Language, TimeZone: body.TimeZone,
-		DataPartitionGB: body.DataPartitionGB, DataEncryption: body.DataEncryption, FPS: body.FPS, Resolution: body.Resolution,
+		DataPartitionGB: body.DataPartitionGB, DataEncryption: body.DataEncryption, FPS: body.FPS, Resolution: body.Resolution, Size: size,
 		DPI: body.DPI, Orientation: body.Orientation}
 	if body.Engine != nil && *body.Engine != "" { // "" is as good as omitted
 		k, ok := engine.Parse(*body.Engine)
@@ -190,6 +198,8 @@ func (s *server) handleUpdate(w http.ResponseWriter, r *http.Request) {
 		CPU             *int    `json:"cpu"`
 		FPS             *int    `json:"fps"`
 		Resolution      *int    `json:"resolution"`
+		Width           *int    `json:"width"`
+		Height          *int    `json:"height"`
 		DPI             *int    `json:"dpi"`
 		Orientation     *string `json:"orientation"`
 		DataPartitionGB *int    `json:"data_partition_gb"`
@@ -206,12 +216,17 @@ func (s *server) handleUpdate(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &body) {
 		return
 	}
+	size, err := avd.DisplayRequest(body.Resolution, body.Width, body.Height)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
 	sound, err := avd.SoundModeJSON(body.Sound)
 	if err != nil {
 		writeError(w, err)
 		return
 	}
-	if body.Title == nil && body.MemoryMB == nil && body.CPU == nil && body.FPS == nil && body.Resolution == nil && body.DPI == nil && body.Orientation == nil &&
+	if body.Title == nil && body.MemoryMB == nil && body.CPU == nil && body.FPS == nil && body.Resolution == nil && size == nil && body.DPI == nil && body.Orientation == nil &&
 		body.DataPartitionGB == nil && !body.DataDiskAuto && body.Diagnostics == nil && sound == nil && body.AppKeepalive == nil && body.SmartMemoryOptimization == nil && !body.DeviceNames.Changed() && body.DeviceProfile == nil && body.ShowWindowFPS == nil && body.NextTranslator == nil && body.BossKey == nil && body.Language == nil && body.TimeZone == nil {
 		writeError(w, errs.New(errs.Usage, "没有要改的设置").WithAdvice("至少给出 title、memory_mb、cpu、fps、resolution、dpi、orientation、data_partition_gb、data_disk_auto、language、time_zone、diagnostics、sound、app_keepalive、boss_key、smart_memory_optimization、device_profile、show_window_fps、next_translator 中的一项"))
 		return
@@ -224,7 +239,7 @@ func (s *server) handleUpdate(w http.ResponseWriter, r *http.Request) {
 	defer release()
 	res, err := s.mgr.Update(detached(r), i, emu.UpdateRequest{Title: body.Title, MemoryMB: body.MemoryMB, CPU: body.CPU,
 		Language: body.Language, TimeZone: body.TimeZone,
-		FPS: body.FPS, Resolution: body.Resolution, DPI: body.DPI, Orientation: body.Orientation,
+		FPS: body.FPS, Resolution: body.Resolution, Size: size, DPI: body.DPI, Orientation: body.Orientation,
 		DataPartitionGB: body.DataPartitionGB, DataDiskAuto: body.DataDiskAuto,
 		Diagnostics: body.Diagnostics, BossKey: body.BossKey, Sound: sound, AppKeepalive: body.AppKeepalive, SmartMemoryOptimization: body.SmartMemoryOptimization, DeviceProfile: body.DeviceProfile, DeviceNames: body.DeviceNames, ShowWindowFPS: body.ShowWindowFPS, NextTranslator: body.NextTranslator})
 	if err != nil {
