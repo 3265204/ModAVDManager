@@ -258,6 +258,7 @@ ImportEstimate.speed_from string
 Info.api_version number
 Info.apk_dialog? bool
 Info.bug_report_supported bool
+Info.custom_resolution bool
 Info.game_sessions? bool
 Info.live_screenshots bool
 Info.protocol number

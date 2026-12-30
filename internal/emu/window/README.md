@@ -13,6 +13,8 @@
 
 ## 边界
 
+`CheckNextDisplay` 在 macOS 打开独立窗口前按 NextDisplay 的 `FrameRules.h` 校验宽高和总像素。已启动的实例优先读 `hardware-qemu.ini`，避免把下次启动的配置当成当前画面。后台启动不受此窗口限制。
+
 - 启动覆盖窗口独立在 [overlay](../overlay/)；窗口归属的引擎启动轮次和 `SetWindowVisible` / 标题栏旋转回调由根包 [window.go](../window.go) 和 [window_orientation.go](../window_orientation.go) 绑定。macOS 的 [display_darwin.go](../display_darwin.go) 负责持锁、绑定客体会话及调用窗口程序。
 
 ## 验证

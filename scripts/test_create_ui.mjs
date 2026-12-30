@@ -806,3 +806,18 @@ test('in English, 批量设置 reads right with a count of one', () => {
   const en = JSON.parse(readFileSync(new URL('../internal/i18n/locales/en/web.json', import.meta.url), 'utf8'));
   for (const key of ['将重启 {n} 台实例', '处理器 {n} 核', '已修改 {n} 台，其中 {on} 台重启后生效']) assert.doesNotMatch(en[key].replace(/\{\w+\}/g, '1'), /\b1 (\w+s\b|of them take\b)/, key);
 });
+
+test('the create panel submits custom pixels without a preset or forced density', async () => {
+  await start(next(0));
+  await open();
+  await click(button('全部选项', card()));
+  await choose(T.set.res, T.set.custom);
+  const field = (key) => all('.input').find((el) => el.getAttribute('aria-label') === T.set[key]);
+  await type(field('width'), '1024');
+  await type(field('height'), '600');
+  assert.equal(list(T.set.dpi).value, '240');
+  server.answer[CREATE] = { job: made(1) };
+  await click(host.querySelector('.pane-x'));
+  await click(main());
+  assert.deepEqual(sent(), [{ memory_mb: 6144, cpu: 6, fps: 60, engine: 'next', width: 1024, height: 600 }]);
+});

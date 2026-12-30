@@ -1316,3 +1316,30 @@ test('one file on its way is not several', () => {
   const messages = JSON.parse(readFileSync(new URL('../internal/i18n/locales/en/web.json', import.meta.url), 'utf8'));
   assert.doesNotMatch(messages['正在传输 {n} 个文件（{size}）'].replace('{n}', '1'), /\b1 \w+s\b/);
 });
+
+test('custom dimensions travel as a pair even when only one changes', async () => {
+  await show(next(0, { config: { resolution: 0, width: 1600, height: 900, dpi: 280 } }));
+  openPane({ id: 0 });
+  const height = all('.input').find((x) => x.getAttribute('aria-label') === T.set.height);
+  assert.equal(height.value, '900');
+  height.value = '701';
+  fire(height, 'input');
+  await settle();
+  await click(button('保存'));
+  assert.equal(patches().length, 0);
+  height.value = '700';
+  fire(height, 'input');
+  await settle();
+  assert.equal(control(T.set.dpi).value, '240');
+  await click(button('保存'));
+  assert.deepEqual(patches(), [[0, { width: 1600, height: 700 }]]);
+});
+
+test('leaving custom discards the draft edges before saving a preset', async () => {
+  await show(next(0));
+  openPane({ id: 0 });
+  await choose(T.set.res, T.set.custom);
+  await choose(T.set.res, '1080p');
+  await click(button('保存'));
+  assert.deepEqual(patches(), [[0, { resolution: 1080, dpi: 280 }]]);
+});

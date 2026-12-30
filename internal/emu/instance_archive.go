@@ -173,6 +173,10 @@ func (m *Manager) ExportInstance(ctx context.Context, i int, file string, progre
 			DataGB: size, Manual: !avd.DataDiskAutoMeta(meta), DataEncryption: mode,
 			Initialized: contract.JSONTruthy(meta.Get("initialized")),
 		}
+		if settings.Resolution == 0 {
+			w, h, _ := in.Display(settings.DPI)
+			settings.Width, settings.Height = max(w, h), min(w, h)
+		}
 		_, e = avd.ConfigForArchivedInstance(i, spec, archiveOptions(settings))
 		return in, settings, e
 	}()
@@ -190,9 +194,13 @@ func (m *Manager) ExportInstance(ctx context.Context, i int, file string, progre
 }
 
 func archiveOptions(s instancearchive.Settings) avd.CreateOptions {
+	var size *avd.DisplaySize
+	if s.Width != 0 || s.Height != 0 {
+		size = &avd.DisplaySize{Width: s.Width, Height: s.Height}
+	}
 	return avd.CreateOptions{
 		Engine: engine.Next, Title: s.Title, MemoryMB: s.MemoryMB, CPU: s.CPU, FPS: s.FPS,
-		Resolution: s.Resolution, DPI: s.DPI, Orientation: s.Orientation,
+		Resolution: s.Resolution, Size: size, DPI: s.DPI, Orientation: s.Orientation,
 		DataPartitionGB: s.DataGB, DataDiskManual: s.Manual, DataEncryption: s.DataEncryption,
 	}
 }

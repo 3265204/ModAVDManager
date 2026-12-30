@@ -75,6 +75,13 @@ function makeNext(inst) {
 const GPU = 'Google (NVIDIA Corporation), Android Emulator OpenGL ES Translator (NVIDIA GeForce RTX 3060/PCIe/SSE2), OpenGL ES 3.0 (4.5.0 NVIDIA 566.36)';
 const SWIFT = 'Google (Google Inc.), Android Emulator OpenGL ES Translator (Google SwiftShader), OpenGL ES 3.0 (SwiftShader 4.1.0.7)';
 
+function displayConfig(o, fallback) {
+  const width = o.width ?? ((o.resolution ?? fallback) === 1080 ? 1920 : 1280);
+  const height = o.height ?? o.resolution ?? fallback;
+  const resolution = width === 1920 && height === 1080 ? 1080 : width === 1280 && height === 720 ? 720 : 0;
+  return { resolution, width, height, dpi: o.dpi || (height <= 720 ? 240 : 280), dpi_setting: o.dpi || 0 };
+}
+
 function mk(i, title, o = {}) {
   const st = o.status || 'offline';
   const console = 20000 + 10 * i;
@@ -88,7 +95,7 @@ function mk(i, title, o = {}) {
     ports: { console, adb: console + 1, grpc: console + 2 },
     screencap: { shm: 'SHM_videmulator' + console, shm_ready: st === 'online' },
     // o.disk: a size the user set (manual); without it 自动扩盘 (256 GB)
-    config: { memory_mb: o.mem || 6144, cpu: o.cpu || 6, fps: o.fps || 60, data_partition_gb: o.disk || 256, data_disk_mode: o.disk ? 'manual' : 'auto', resolution: o.resolution || 720, width: o.resolution === 1080 ? 1920 : 1280, height: o.resolution === 1080 ? 1080 : 720, dpi: o.dpi || (o.resolution === 1080 ? 280 : 240), dpi_setting: o.dpi || 0, orientation: o.orientation || 'landscape', app_keepalive: !!o.app_keepalive, sound: o.sound || 'off' },
+    config: { memory_mb: o.mem || 6144, cpu: o.cpu || 6, fps: o.fps || 60, data_partition_gb: o.disk || 256, data_disk_mode: o.disk ? 'manual' : 'auto', ...displayConfig(o, 720), orientation: o.orientation || 'landscape', app_keepalive: !!o.app_keepalive, sound: o.sound || 'off' },
     initialized, launcher: initialized ? 'µLauncher' : '',
     renderer: initialized ? (o.sw ? SWIFT : GPU) : '', software_renderer: !!o.sw, gpu_mode: o.gpu || 'host', renderer_stale: !!o.stale,
     path: `${ROOT}\\avd\\mas_${i}.avd`,
@@ -1066,6 +1073,10 @@ function validate(b, create, inst = null) {
   const next = create ? b.engine === 'next' : inst?.engine === 'next';
   if (b.memory_mb != null && !(next ? b.memory_mb >= 1024 && b.memory_mb <= 6144 : MEM.includes(b.memory_mb))) return ['invalid_argument', `内存只能选 3、4、5、6、8 GB（收到 ${b.memory_mb} MB）`, ''];
   if (b.cpu != null && !(Number.isInteger(b.cpu) && b.cpu >= 1 && b.cpu <= 6)) return ['invalid_argument', `CPU 核数只能是 2、4 或 6（收到 ${b.cpu}）`, ''];
+  if (b.width != null || b.height != null) {
+    const edge = (x) => Number.isInteger(x) && x >= 160 && x <= 4096 && x % 2 === 0;
+    if (b.resolution != null || !edge(b.width) || !edge(b.height) || b.width < b.height) return ['invalid_argument', '请检查分辨率的宽高', ''];
+  }
   if (b.resolution != null && ![1080, 720].includes(b.resolution)) return ['invalid_argument', '分辨率只能是 1080 或 720', ''];
   if (b.dpi != null && ![0, 160, 240, 280, 320, 400, 480].includes(b.dpi)) return ['invalid_argument', 'DPI 只能选 160 / 240 / 280 / 320 / 400 / 480，或 0（跟随分辨率）', ''];
   if (b.orientation != null && !['landscape', 'portrait'].includes(b.orientation)) return ['invalid_argument', '方向只能选 landscape（横屏）或 portrait（竖屏）', ''];
@@ -1080,7 +1091,7 @@ function validate(b, create, inst = null) {
 async function runCreates(jobs, body) {
   for (const [k, j] of jobs.entries()) {
     if (j.state !== 'running') continue;
-    const inst = mk(j.index, body.title && jobs.length > 1 ? `${body.title} ${k + 1}` : body.title, { mem: body.memory_mb, cpu: body.cpu, fps: body.fps, resolution: body.resolution || 1080, dpi: body.dpi, orientation: body.orientation, disk: body.data_partition_gb, initialized: false, scene: j.index });
+    const inst = mk(j.index, body.title && jobs.length > 1 ? `${body.title} ${k + 1}` : body.title, { mem: body.memory_mb, cpu: body.cpu, fps: body.fps, ...displayConfig(body, 1080), orientation: body.orientation, disk: body.data_partition_gb, initialized: false, scene: j.index });
     if (body.engine === 'next') makeNext(inst);
     Object.assign(inst, { status: 'creating', running: true });
     for (const [name, done] of [['create', 20], ['launch', 120], ['boot', 400], ['boot', 700], ['first_boot', 820], ['create_stop', 930]]) {
@@ -1156,7 +1167,7 @@ async function handle(url, init) {
     const r = db.phone(p, method, body);
     return Array.isArray(r) ? fail(r[0], r[1], r[2]) : json(r);
   }
-  if (p === '/api/info') return json({ version: '0.1.0', protocol: 1, root: rootInfo(), bug_report_supported: true, ...(db.game ? { game_sessions: true } : {}) });
+  if (p === '/api/info') return json({ version: '0.1.0', protocol: 1, custom_resolution: true, root: rootInfo(), bug_report_supported: true, ...(db.game ? { game_sessions: true } : {}) });
   if (p === '/api/update') return json(updateView);
   if (p === '/api/update/check' && method === 'POST') {
     await sleep(400);
@@ -1347,19 +1358,22 @@ async function handle(url, init) {
       if (db.patchfail === String(i)) return errResp('busy', `ModAVD 实例 ${i} 正在做别的事`, '等它做完再试');
       const applied = {};
       if (body.title != null) { inst.title = body.title || inst.name; applied.title = body.title; }
-      if (body.resolution != null) {
+      if (body.resolution != null || body.width != null) {
         const portrait = inst.config.height > inst.config.width;
-        const w = body.resolution === 1080 ? 1920 : 1280, h = body.resolution;
-        Object.assign(inst.config, { resolution: body.resolution, width: portrait ? h : w, height: portrait ? w : h, dpi: inst.config.dpi_setting || (body.resolution === 1080 ? 280 : 240) });
-        applied.resolution = body.resolution;
+        const screen = displayConfig({ ...body, dpi: inst.config.dpi_setting }, 1080);
+        if (portrait) [screen.width, screen.height] = [screen.height, screen.width];
+        Object.assign(inst.config, screen);
+        if (body.width != null) Object.assign(applied, { width: body.width, height: body.height });
+        else applied.resolution = body.resolution;
       }
       if (body.dpi != null) {
-        Object.assign(inst.config, { dpi_setting: body.dpi, dpi: body.dpi || (inst.config.resolution === 1080 ? 280 : 240) });
+        const short = Math.min(inst.config.width, inst.config.height);
+        Object.assign(inst.config, { dpi_setting: body.dpi, dpi: body.dpi || (short <= 720 ? 240 : 280) });
         applied.dpi = body.dpi;
       }
       if (body.orientation != null) {
-        const w = inst.config.resolution === 1080 ? 1920 : 1280;
-        Object.assign(inst.config, { orientation: body.orientation, width: w, height: inst.config.resolution });
+        const { width, height } = inst.config;
+        Object.assign(inst.config, { orientation: body.orientation, width: Math.max(width, height), height: Math.min(width, height) });
         applied.orientation = body.orientation;
       }
       for (const k of ['memory_mb', 'cpu', 'fps', 'app_keepalive', 'smart_memory_optimization', 'show_window_fps', 'next_translator', 'device_profile']) {

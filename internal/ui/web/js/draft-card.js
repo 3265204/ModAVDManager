@@ -13,7 +13,7 @@ import { groupsOf } from './levels.js';
 import { landscape } from './land.js';
 import { zoomOut } from './zoom.js';
 import { toast } from './ui.js';
-import { draft, startDraft, dropDraft, canDrop, setDraft, room, countOf, autoName, badSize, summary, obstacle, likeInstance, make, tendDraft } from './draft.js';
+import { draft, startDraft, dropDraft, canDrop, setDraft, room, countOf, autoName, badSize, badDisplay, summary, obstacle, likeInstance, make, tendDraft } from './draft.js';
 
 let does = {}; // {fetch, help}: the download of the components, and 组件
 let home = () => null; // where the focus goes when the card is gone
@@ -65,6 +65,7 @@ export function mainButton() {
 }
 // what is in the way is written in the panel: there is room for it
 async function submit() {
+  if (badDisplay()) return void openAll();
   if (badSize()) return void openAll('gb');
   if (!(await make()) && draft()) openAll('why');
 }
