@@ -5,6 +5,7 @@
 // there the step never goes back either (a classic instance boots several times while it is created).
 
 import { T } from './copy.js';
+import { S } from './store.js';
 import { h } from './dom.js';
 
 // at: where the step ends, of 1; grow: how wide its segment is drawn (the share when left out)
@@ -34,6 +35,16 @@ const clamp = (x) => Math.max(0, Math.min(1, x));
 export const needText = (seconds) => (seconds > 90 ? T.time.needMin(Math.ceil(seconds / 60)) : T.time.needSec(Math.max(1, Math.ceil(seconds))));
 export const leftText = (seconds) => (seconds > 90 ? T.time.min(Math.ceil(seconds / 60)) : T.time.sec(Math.max(1, Math.ceil(seconds))));
 
+// Settings, History and the status line offer the same action for a manager job.
+export function rootProgress(job) {
+  const p = job.progress;
+  if (job.kind === 'update' && (p?.step === 'canceling' || (p?.step === 'downloading' && S.cancelingUpdate === job.id))) {
+    return { progress: { ...progressOf(''), text: T.step.canceling }, canCancel: false };
+  }
+  const progress = progressOf(job.kind, { share: p && p.done > 0 && p.total ? p.done / p.total : null, name: p?.step || '', left: p?.remaining || null });
+  return { progress, canCancel: job.kind !== 'update' || p?.step === 'downloading' };
+}
+
 // progressOf: kind, a job's kind; share 0–1, or null when nothing says how far it is; name, the server's step; left,
 // seconds still; from, the step this job had reached before.
 // The answer: {at (the step), share, text, percent, left, steps (their names),
@@ -41,20 +52,21 @@ export const leftText = (seconds) => (seconds > 90 ? T.time.min(Math.ceil(second
 export function progressOf(kind, { share = null, name = '', left = null, from = 0 } = {}) {
   const plan = PLANS[kind] || PLAIN;
   const { steps, names } = plan;
+  const download = kind === 'update' && name === 'downloading';
   let at = share == null ? 0 : steps.findIndex((s) => share < s.at);
   if (at < 0) at = steps.length - 1;
   if (names && name) {
     at = Math.max(from, name in names ? names[name] : plan.other);
     // the share is a guess from earlier runs and the step is not: 95% while the first of four steps is on helps nobody
-    if (share != null) share = Math.min(share, steps[at].at);
+    if (share != null && !download) share = Math.min(share, steps[at].at);
   }
   const start = at ? steps[at - 1].at : 0;
-  const inside = share == null ? 0 : clamp((share - start) / (steps[at].at - start));
+  const inside = share == null ? 0 : download ? clamp(share) : clamp((share - start) / (steps[at].at - start));
   return {
     at,
     share,
     text: plan.texts?.[name] || steps[at].text,
-    percent: share == null ? '' : Math.floor(clamp(share) * 100 + 1e-9) + '%',
+    percent: share == null ? '' : download && share > 0 && share < 0.01 ? '<1%' : Math.floor(clamp(share) * 100 + 1e-9) + '%',
     left: left > 0 ? leftText(left) : '',
     steps: steps.map((s) => s.text),
     fills: steps.map((_, i) => (i < at ? 1 : i > at ? 0 : inside)),

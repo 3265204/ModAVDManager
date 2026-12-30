@@ -3,7 +3,8 @@
 import { T } from './copy.js';
 import { h, icon, attr, setText, keyed } from './dom.js';
 import { comma } from './i18n.js';
-import { progressOf } from './steps.js';
+import { fmtBytes } from './format.js';
+import { progressOf, rootProgress } from './steps.js';
 import { unfold } from './pane-lists.js';
 import * as A from './actions.js';
 
@@ -47,6 +48,7 @@ export const roaming = (text = '') => ({ ...progressOf(''), text });
 const units = (done, total) => {
   const [size, name] = total >= 2 ** 30 ? [2 ** 30, 'GB'] : [2 ** 20, 'MB'];
   const n = (x) => (name === 'GB' ? (x / size).toFixed(1) : Math.round(x / size));
+  if (done > 0 && Number(n(done)) === 0) return fmtBytes(done) + ' / ' + fmtBytes(total);
   return `${n(done)} / ${n(total)} ${name}`;
 };
 
@@ -54,8 +56,8 @@ const units = (done, total) => {
 // with the size while something is downloaded. What is not known is left out.
 export function rootTask(job, title = T.job[job.kind]) {
   const p = job.progress;
-  const progress = progressOf(job.kind, { share: p && p.done > 0 && p.total ? p.done / p.total : null, name: p?.step || '', left: p?.remaining || null });
+  const { progress, canCancel } = rootProgress(job);
   if (job.kind === 'collect-info') progress.text ||= T.feed.collect;
-  const size = p?.step === 'downloading' && p.total >= 2 ** 20 ? units(p.done || 0, p.total) : '';
-  return { title, progress: { ...progress, left: [size, progress.left].filter(Boolean).join(comma()) }, cancel: job.kind === 'update' ? null : () => A.cancelJob(job.id) };
+  const size = canCancel && p?.step === 'downloading' && p.total >= 2 ** 20 ? units(p.done || 0, p.total) : '';
+  return { title, progress: { ...progress, left: [size, progress.left].filter(Boolean).join(comma()) }, cancel: canCancel ? () => A.cancelJob(job.id) : null };
 }
