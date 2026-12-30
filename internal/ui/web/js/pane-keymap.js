@@ -7,10 +7,11 @@ import { h, icon, btn, attr, setText, keyed } from './dom.js';
 import { api } from './api.js';
 import { S } from './store.js';
 import * as A from './actions.js';
+import { openRecordings } from './keymap-recordings.js';
 import { label } from './format.js';
 import { section, line, choice, tip, entries, question, gate, showIn } from './pane-parts.js';
 import { toastError } from './ui.js';
-import { inspectBindings } from './keymap-bindings.js';
+import { inspectBindings, usesWheelAim, usesExtendedKeys, macroMode, needsMacroControls } from './keymap-bindings.js';
 import { state, option, roam, minis, fold, moreButton, keyPicture, told, toldFile, attempt, undoing } from './keymap-parts.js';
 import { keymapOf, inUse, byId, same, usesBack, usesCursorSwipe, needsLiveSelection, usesMacros, misfit, reference, freeName, isThere, useScheme, useAgain, addedTo, without, swap, applied,
   download, fileName, MOST, MAX_FILE } from './keymap.js';
@@ -28,7 +29,7 @@ function stateOf(k, inst) {
   const drawn = run?.state === 'active' && byId(doc.profiles, run.activeProfileId); // the one the window has
   if (!use) return drawn ? wrong(T.keymap.still(drawn.name), T.keymap.off) : { tone: 'idle', title: T.keymap.off };
   const name = i18n.quote(use.name);
-  if (!isNext(inst) && usesCursorSwipe(use)) return wrong(T.keymap.lockedOld, name);
+  if (!isNext(inst) && (usesCursorSwipe(use) || usesExtendedKeys(use) || usesWheelAim(use))) return wrong(T.keymap.lockedOld, name);
   if (inst.status !== 'online') return { tone: 'idle', title: name, text: T.keymap.boot };
   if (isBare(inst)) return { tone: 'idle', title: name, text: T.keymap.winLater };
   const good = { tone: 'ok', title: T.keymap.using(use.name), text: T.keymap.keys(use.bindings.length) };
@@ -41,7 +42,8 @@ function stateOf(k, inst) {
 // how long a macro is
 export function macroInfo(m) {
   const steps = [...m.onPress, ...(m.onRelease || [])];
-  return T.macro.info(steps.length, (steps.reduce((sum, s) => sum + (s.durationMs || 0), 0) / 1000).toFixed(2));
+  const info = T.macro.info(steps.length, (steps.reduce((sum, s) => sum + (s.durationMs || 0), 0) / 1000).toFixed(2));
+  return [macroMode(m), info].filter(Boolean).join(' · ');
 }
 
 // a file to choose; the same one can be chosen again
@@ -358,8 +360,11 @@ export const keymap = {
     // why it cannot be taken now
     function blockedBy({ profiles, macros, schemaVersion }) {
       const is17 = isNext(ctx.inst());
+      if (schemaVersion === 2 && needsMacroControls({ profiles, macros }) && !k.canControls()) return !is17 ? T.keymap.noMacro : hasWindow() ? T.keymap.oldWin : T.keymap.openMacro;
       if (schemaVersion === 2 && !k.canMacro(macros.some((m) => m.onRelease) || !!k.doc.macros?.some((m) => m.onRelease))) return !is17 ? T.keymap.noMacro : hasWindow() ? T.keymap.oldWin : T.keymap.openMacro;
       if (profiles.some(usesBack) && !k.canBack()) return !is17 ? T.keymap.lockedOld : hasWindow() ? T.keymap.oldWin : T.keymap.openBack;
+      if (profiles.some(usesWheelAim) && !k.canWheelAim()) return !is17 ? T.keymap.lockedOld : hasWindow() ? T.keymap.oldWin : T.keymap.openWheel;
+      if (profiles.some(usesExtendedKeys) && !k.canExtendedKeys()) return !is17 ? T.keymap.lockedOld : hasWindow() ? T.keymap.oldWin : T.keymap.openExtended;
       if (profiles.some(usesCursorSwipe) && !k.canCursorSwipe()) return !is17 ? T.keymap.lockedOld : hasWindow() ? T.keymap.oldWin : T.keymap.openCursor;
       return '';
     }
@@ -391,6 +396,16 @@ export const keymap = {
     // ---- macros, and the way back from the first one
     const macros = entries('entries', ctx.go);
     const macroBox = section('', macros.el);
+    let openingRecordings = false;
+    async function showRecordings() {
+      if (openingRecordings) return;
+      openingRecordings = true;
+      try {
+        await attempt(() => openRecordings(i, sources().filter(isNext).map(x => [x.index, label(x)]), signal));
+      } finally {
+        openingRecordings = false;
+      }
+    }
     const restore = btn('btn btn-secondary km-wide', T.keymap.v1, () => { restoring = 'v1'; draw(); });
     const endRestore = () => { restoring = ''; draw(); restore.focus({ preventScroll: true }); };
     const restoreAsk = question(endRestore, () => void goBack());
@@ -425,11 +440,16 @@ export const keymap = {
       if (was && was !== how) void k.read(signal); // another window, or none
       was = how;
       load.hidden = !!doc || !k.error;
-      for (const x of [top, schemes, news, macroBox, restoreBox]) x.hidden = !doc;
+      const is17 = isNext(inst);
+      macroBox.hidden = !is17;
+      macros.set(is17 ? [
+        doc && { key: 'macro', icon: 'bolt', label: T.page.macro, value: T.keymap.macros(doc.macros?.length || 0), page: 'keymap.macro' },
+        { key: 'recordings', icon: 'file', label: T.recordings.title, run: showRecordings },
+      ].filter(Boolean) : []);
+      for (const x of [top, schemes, news, restoreBox]) x.hidden = !doc;
       if (k.error && !doc) loadBad.set({ tone: 'warn', title: T.keymap.bad, text: [k.error.message, k.error.advice].filter(Boolean).join('\n') });
       if (!doc) return;
 
-      const is17 = isNext(inst);
       const use = inUse(doc);
       now.set(stateOf(k, inst));
       picture.set(use || byId(doc.profiles, doc.activeProfileId), doc.macros, !!use);
@@ -496,8 +516,6 @@ export const keymap = {
       }
       showIn(check, !!checking);
 
-      macroBox.hidden = !is17;
-      macros.set(is17 ? [{ key: 'macro', icon: 'bolt', label: T.page.macro, value: T.keymap.macros(doc.macros?.length || 0), page: 'keymap.macro' }] : []);
       const older = Number.isSafeInteger(doc.v1BackupRevision);
       if (!older) restoring = '';
       showIn(restoreBox, older);

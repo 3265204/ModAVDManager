@@ -10,7 +10,7 @@ import { section, tip, entries, question, gate, showIn } from './pane-parts.js';
 import { toast, toastError } from './ui.js';
 import { newStep } from './keymap-macro-steps.js';
 import { compatible, chooseMacros, openMacroLibrary } from './keymap-macros.js';
-import { keyEar, keyLabel, takenBy } from './keymap-bindings.js';
+import { isExtendedKey, isWheel, keyEar, keyLabel, macroTrigger, takenBy } from './keymap-bindings.js';
 import { state, minis, fold, told, toldFile, attempt, undoing } from './keymap-parts.js';
 import { keymapOf, inUse, byId, same, usersOf, reference, freeName, swap, trade, without, download, fileName, confirmChange, MOST } from './keymap.js';
 import { filePicker, readNative, NATIVE, isBare, macroInfo } from './pane-keymap.js';
@@ -84,7 +84,7 @@ export const keymapMacro = {
           const fingers = stepsOf(m).some((s) => s.slot > 0);
           keyed(steps, made, all.map((s, at) => ({ s, at })), (x) => x.at, make, (r, { s, at }) => {
             setText(r.n, at + 1);
-            setText(r.name, T.macro.kind[s.op] || s.op);
+            setText(r.name, T.macro.kind[s.op === 'systemKey' ? s.key : s.op] || s.op);
             const note = [fingers && 'slot' in s && T.macro.finger(s.slot), place(s)].filter(Boolean).join(i18n.comma());
             setText(r.note, note);
             r.note.hidden = !note;
@@ -102,7 +102,7 @@ export const keymapMacro = {
       const ear = keyEar(key, {
         on(yes) { r.listening = yes; recording = yes ? r : recording === r ? null : recording; if (yes) bad.set(''); draw(); },
         hold(held) { bad.set(''); setText(text, keyLabel(held)); },
-        wrong(reserved) { bad.set(reserved ? T.macro.reserved : T.macro.badKey); },
+        wrong(reserved, code) { bad.set(code === 'F11' ? T.keymap.f11 : reserved ? T.macro.reserved : T.macro.badKey); },
         done(got) { void bind(macro(), got); },
       });
       r.stop = ear.cancel;
@@ -139,14 +139,19 @@ export const keymapMacro = {
     // ---- the key, in the scheme that is in use
     async function bind(m, { code, modifiers }) {
       const use = inUse(k.doc);
-      const trigger = { type: 'button', device: 'keyboard', code, ...(modifiers.length && { modifiers }) };
+      const trigger = macroTrigger(m, code, modifiers);
+      if ((isWheel(code) && !k.canWheelAim()) || (isExtendedKey(code) && !k.canExtendedKeys())) return bad.set(T.keymap.oldWin);
+      if (!trigger) return bad.set(isWheel(code) ? T.macroEditor.wheelHold : T.macro.badKey);
+      if (trigger.type === 'modifier' && !k.canControls()) return bad.set(T.keymap.oldWin);
       const name = keyLabel(trigger);
-      const other = takenBy(use, { ...trigger, modifiers });
-      if (other && other.action.macroId !== m.id) return bad.set(other.action.type === 'macroRef' ? T.macro.used(name) : T.macro.usedKey(name));
       const mine = keysIn(use, m);
-      if (other && mine.length === 1) return undefined; // it has that key
-      if (!mine.length && use.bindings.length >= MOST_STEPS) return bad.set(T.macro.fullKeys);
-      const to = { ...use, bindings: [...use.bindings.filter((b) => !mine.includes(b)), { id: crypto.randomUUID(), trigger, action: { type: 'macroRef', macroId: m.id } }] };
+      const bindings = use.bindings.filter((b) => !mine.includes(b));
+      const other = takenBy({ bindings }, trigger);
+      if (other) return bad.set(other.action.type === 'macroRef' ? T.macro.used(name) : T.macro.usedKey(name));
+      if (mine.length === 1 && mine[0].trigger.type === trigger.type &&
+          mine[0].trigger.mode === trigger.mode && takenBy({ bindings: mine }, trigger)) return;
+      if (bindings.length >= MOST_STEPS) return bad.set(T.macro.fullKeys);
+      const to = { ...use, bindings: [...bindings, { id: crypto.randomUUID(), trigger, action: { type: 'macroRef', macroId: m.id } }] };
       return rekey(use, to, T.macro.bound(m.name, name));
     }
     const unbind = (m) => { const use = inUse(k.doc); const mine = keysIn(use, m); return rekey(use, { ...use, bindings: use.bindings.filter((b) => !mine.includes(b)) }, T.macro.unbound(m.name)); };
@@ -214,7 +219,8 @@ export const keymapMacro = {
       await k.look(signal);
       const saved = k.doc;
       openMacroLibrary({ start, saved, viewport: inUse(saved)?.viewport || { displayId: 0, ...reference(ctx.inst().config) }, copyName: freeName, download, confirmChange,
-        path: k.path, writable: k.canMacro(false), releaseWritable: k.canMacro(true),
+        path: k.path, writable: k.canMacro(false, false), releaseWritable: k.canMacro(true, false), controlsWritable: k.canControls(),
+        wheelWritable: k.canWheelAim(), extendedWritable: k.canExtendedKeys(),
         async save(doc) {
           const upgrade = saved.schemaVersion !== 2;
           if (upgrade && !await confirmChange(T.keymap.upgrade, T.keymap.upgradeYes)) return false;

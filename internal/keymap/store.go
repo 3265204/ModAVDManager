@@ -239,8 +239,27 @@ func (p Profile) usesCursorSwipe() bool {
 	return slices.ContainsFunc(p.Bindings, func(b Binding) bool { return b.Action.Type == swipeToCursorAction })
 }
 
+func wheelCode(code string) bool {
+	return code == "MouseWheelUp" || code == "MouseWheelDown"
+}
+
+func (p Profile) usesWheelAim() bool {
+	return slices.ContainsFunc(p.Bindings, func(b Binding) bool {
+		return wheelCode(b.Trigger.Code) || b.Action.Type == aimAction
+	})
+}
+
+func (p Profile) usesExtendedKeys() bool {
+	return slices.ContainsFunc(p.Bindings, func(b Binding) bool {
+		t := b.Trigger
+		return t.Code == "MouseMiddle" || extendedKeyboardKey(t.Code) ||
+			extendedKeyboardKey(t.Up) || extendedKeyboardKey(t.Down) ||
+			extendedKeyboardKey(t.Left) || extendedKeyboardKey(t.Right)
+	})
+}
+
 func requiresWindowFeature(p Profile) bool {
-	return requiresGuestKey(p) || p.usesCursorSwipe()
+	return requiresGuestKey(p) || p.usesCursorSwipe() || p.usesExtendedKeys() || p.usesWheelAim()
 }
 
 func (p Profile) supportsGuestKeys(supported func(string) bool) bool {
@@ -266,10 +285,16 @@ func (c Capabilities) checkFeatureWrite(before Document, after *Document, kind e
 	if restore && !after.Enabled && after.ActiveProfileID == "" {
 		return nil
 	}
-	canSwipe := c.canSaveCursorSwipe()
+	canSwipe := c.canSaveKeymapFeature(SwipeToCursorFeature)
+	canExtend := c.canSaveKeymapFeature(ExtendedKeysFeature)
+	canWheelAim := c.canSaveKeymapFeature(WheelAimFeature)
 	check := func(p Profile) error {
 		var problem *errs.Error
 		switch {
+		case !canWheelAim && p.usesWheelAim():
+			problem = errs.New(errs.NotReady, "请打开支持滚轮映射和方向技能的新引擎窗口")
+		case !canExtend && p.usesExtendedKeys():
+			problem = errs.New(errs.NotReady, "当前窗口未确认支持扩展键位，请打开配套的新引擎窗口后重试")
 		case !canSwipe && p.usesCursorSwipe():
 			problem = errs.New(errs.NotReady, "当前窗口未确认支持滑动到鼠标位置，请打开配套的新引擎窗口后重试")
 		case p.supportsGuestKeys(c.canSaveGuestKey):
@@ -355,6 +380,9 @@ func update(ctx context.Context, r *root.Root, index int, expected int64, change
 		}
 		kind, _ := engine.Of(r.InstanceMeta(index))
 		if doc.SchemaVersion == MacroVersion && !preservesMacros(prior, doc) {
+			if !doc.supportsMacroControls(caps.Execute) || !doc.supportsMacroControls(caps.Edit) {
+				return Document{}, errs.New(errs.NotReady, "请打开支持循环宏、系统按键和重按设置的新引擎窗口")
+			}
 			if !doc.supportsPhases(caps.Execute) || !doc.supportsPhases(caps.Edit) {
 				return Document{}, errs.New(errs.NotReady, "请打开支持按下与松开两段宏的新引擎窗口，再重新加载方案")
 			}

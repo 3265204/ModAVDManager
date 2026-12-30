@@ -202,18 +202,27 @@ func (a Action) validate(field string, v Viewport) error {
 		if a.To != nil || a.Point != nil || a.Center != nil || a.Radius != 0 || a.Key != "" {
 			return invalid(field, "不支持此动作")
 		}
-	case "joystick", ldPlayerJoystickAction:
+	case "joystick", ldPlayerJoystickAction, aimAction:
+		if a.Type == aimAction && (a.DurationMS != 0 || a.Key != "" || a.Point != nil || a.From != nil || a.To != nil) {
+			return invalid(field, "方向技能只能设置中心和半径")
+		}
 		if !point(a.Center) || !normalized(a.Radius) || a.Radius <= 0 || a.Radius > 0.5 {
+			if a.Type == aimAction {
+				return invalid(field, "技能中心或半径无效")
+			}
 			return invalid(field, "摇杆中心或半径无效")
 		}
 		short := float64(min(v.Width, v.Height))
 		xRadius, yRadius := a.Radius*short/float64(v.Width), a.Radius*short/float64(v.Height)
 		tolerance := 0.0
-		if a.Type == ldPlayerJoystickAction {
+		if a.Type == ldPlayerJoystickAction || a.Type == aimAction {
 			tolerance = 1e-12
 		}
 		if a.Center[0] < xRadius-tolerance || a.Center[0] > 1-xRadius+tolerance ||
 			a.Center[1] < yRadius-tolerance || a.Center[1] > 1-yRadius+tolerance {
+			if a.Type == aimAction {
+				return invalid(field, "技能范围必须完整放在画面内")
+			}
 			return invalid(field, "摇杆必须完整放在画面内")
 		}
 	case "systemKey":
@@ -287,7 +296,24 @@ func triggerConflict(field, prior string) error {
 	return invalid(field, fmt.Sprintf("与绑定 %q 冲突", prior))
 }
 
+func extendedKeyboardKey(code string) bool {
+	switch code {
+	case "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12",
+		"F13", "F14", "F15", "F16", "F17", "F18", "F19", "F20", "F21", "F22", "F23", "F24",
+		"Insert", "Delete", "Home", "End", "PageUp", "PageDown",
+		"Minus", "Equal", "BracketLeft", "BracketRight", "Semicolon", "Quote",
+		"Backquote", "Backslash", "IntlBackslash", "Comma", "Period", "Slash",
+		"Numpad0", "Numpad1", "Numpad2", "Numpad3", "Numpad4", "Numpad5", "Numpad6", "Numpad7", "Numpad8", "Numpad9",
+		"NumpadAdd", "NumpadSubtract", "NumpadMultiply", "NumpadDivide", "NumpadDecimal", "NumpadEnter":
+		return true
+	}
+	return false
+}
+
 func keyboardKey(code string) bool {
+	if extendedKeyboardKey(code) {
+		return true
+	}
 	switch code {
 	case "Space", "Enter", "Tab", "Escape", "Backspace", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight":
 		return true
@@ -297,12 +323,13 @@ func keyboardKey(code string) bool {
 }
 
 func reserved(code string, mods int) bool {
-	return code == "Escape" && mods&(modControl|modAlt) != 0 ||
-		(code == "Tab" || code == "Space") && mods&modAlt != 0
+	return code == "Delete" && mods&(modControl|modAlt) == modControl|modAlt ||
+		code == "Escape" && mods&(modControl|modAlt) != 0 ||
+		(code == "Tab" || code == "Space" || code == "F4") && mods&modAlt != 0
 }
 
 func (t Trigger) matches(field, action string) ([]triggerMatch, error) {
-	if action == "macroRef" && t.Type != "button" {
+	if action == "macroRef" && t.Type != "button" && t.Type != "modifier" {
 		return nil, invalid(field, "宏需要按键或鼠标按钮触发")
 	}
 	if action == "guestKey" && (t.Type != "button" || t.Device != "keyboard" || len(t.Modifiers) != 0 || !(t.Code == "Space" || strings.HasPrefix(t.Code, "Key") || strings.HasPrefix(t.Code, "Digit"))) {
@@ -310,6 +337,12 @@ func (t Trigger) matches(field, action string) ([]triggerMatch, error) {
 	}
 	if action == "sequence" && t.Type != "button" {
 		return nil, invalid(field, "连续点按需要按键或鼠标按钮触发")
+	}
+	if action == aimAction && t.Type != "button" {
+		return nil, invalid(field, "方向技能需要按键或鼠标按钮触发")
+	}
+	if wheelCode(t.Code) && (action == aimAction || action == "hold") {
+		return nil, invalid(field, "滚轮不能触发需要持续按住的动作")
 	}
 	if action == swipeToCursorAction && t.Type != "button" {
 		return nil, invalid(field, "滑动到鼠标位置需要按键或鼠标按钮触发")
@@ -320,7 +353,7 @@ func (t Trigger) matches(field, action string) ([]triggerMatch, error) {
 	switch t.Type {
 	case "button":
 		if t.Device == "keyboard" && !keyboardKey(t.Code) ||
-			t.Device == "mouse" && !slices.Contains([]string{"MouseRight", "MouseBack", "MouseForward"}, t.Code) ||
+			t.Device == "mouse" && !slices.Contains([]string{"MouseRight", "MouseMiddle", "MouseBack", "MouseForward", "MouseWheelUp", "MouseWheelDown"}, t.Code) ||
 			t.Device != "keyboard" && t.Device != "mouse" {
 			return nil, invalid(field+".code", "不支持此按键或鼠标按钮")
 		}
@@ -332,6 +365,9 @@ func (t Trigger) matches(field, action string) ([]triggerMatch, error) {
 			}
 			mods |= mask
 		}
+		if t.Code == "F11" && mods == 0 {
+			return nil, invalid(field, "单按 F11 切换全屏。请搭配 Ctrl、Shift 或 Alt 录入。")
+		}
 		if t.Device == "keyboard" && reserved(t.Code, mods) {
 			return nil, invalid(field, "该组合键由 Windows 保留")
 		}
@@ -340,7 +376,7 @@ func (t Trigger) matches(field, action string) ([]triggerMatch, error) {
 		if modifierMasks[t.Key] == 0 {
 			return nil, invalid(field+".key", "不支持此修饰键")
 		}
-		if t.Mode == "immediateHold" && action != "hold" ||
+		if t.Mode == "immediateHold" && action != "hold" && action != "macroRef" ||
 			t.Mode == "isolatedTap" && action == "hold" ||
 			t.Mode != "immediateHold" && t.Mode != "isolatedTap" {
 			return nil, invalid(field+".mode", "单独轻按不能绑定按住，立即按住只能绑定按住")
@@ -350,6 +386,9 @@ func (t Trigger) matches(field, action string) ([]triggerMatch, error) {
 		var keys []triggerMatch
 		for _, code := range []string{t.Up, t.Down, t.Left, t.Right} {
 			match := triggerMatch{device: "keyboard", code: code}
+			if code == "F11" {
+				return nil, invalid(field, "单按 F11 切换全屏。请用其他按键控制摇杆。")
+			}
 			if !keyboardKey(code) || slices.Contains(keys, match) {
 				return nil, invalid(field, "摇杆需要四个不同的普通键")
 			}
@@ -400,7 +439,7 @@ func (a *Action) UnmarshalJSON(data []byte) error {
 		fields = []string{"from", "to", "durationMs"}
 	case swipeToCursorAction:
 		fields = []string{"from", "durationMs"}
-	case "joystick", ldPlayerJoystickAction:
+	case "joystick", ldPlayerJoystickAction, aimAction:
 		fields = []string{"center", "radius"}
 	case "guestKey":
 		fields = []string{"key", "mode"}

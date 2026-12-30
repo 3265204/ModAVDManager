@@ -775,7 +775,7 @@ test('key capture takes the physical code and modifiers at press and commits onl
   assert.deepEqual(mods.map(m => m.checked), [true, true, false]);
   await record.dispatch('click');
   for (const rejected of [event('Escape', ['Control']), event('Tab', ['Alt']), event('KeyZ', ['AltGraph']),
-    { ...event('KeyX'), isComposing: true }, { ...event('KeyE'), metaKey: true }, event('Numpad1')]) {
+    { ...event('KeyX'), isComposing: true }, { ...event('KeyE'), metaKey: true }, event('Numpad10'), event('F4', ['Alt']), event('F11')]) {
     record.onkeydown(rejected);
     record.onkeyup(rejected);
     assert.equal(select.value, 'KeyG');
@@ -789,6 +789,12 @@ test('key capture takes the physical code and modifiers at press and commits onl
   record.onkeyup(event('Escape'));
   assert.equal(select.value, 'Escape');
   assert.ok(mods.every(m => !m.checked));
+  await record.dispatch('click');
+  record.onkeydown(event('Numpad1'));
+  record.onkeyup(event('Digit1'));
+  assert.equal(select.value, 'Escape');
+  record.onkeyup(event('Numpad1'));
+  assert.equal(select.value, 'Numpad1');
 });
 
 test('the native macro preview uses independent fingers and exact release boundaries', async () => {
@@ -824,6 +830,7 @@ test('the instruction view round trips native data and identifies bad lines with
   });
   const fixture = JSON.parse(await readFile(new URL('../internal/keymap/testdata/two-fingers.modavd-macro.json', import.meta.url)));
   const steps = [...fixture.macros[0].onPress,
+    { op: 'systemKey', key: 'HOME' }, { op: 'systemKey', key: 'BACK' },
     { op: 'tap', slot: 7, point: [0, 1e-8], durationMs: 40 },
     { op: 'hold', slot: 2, point: [0.5, 1], durationMs: 10000 },
     { op: 'swipe', slot: 3, from: [0.1, 0.2], to: [0.8, 0.7], durationMs: 1 },
@@ -833,7 +840,7 @@ test('the instruction view round trips native data and identifies bad lines with
   assert.deepEqual(JSON.parse(JSON.stringify(mod.parseCommands(text).steps)), steps);
   assert.deepEqual([...mod.parseCommands('\n  tap 0 .3 .25 20\n\n wait 10').lines], [2, 4]);
   for (const bad of ['wait 0', 'wait 1.1', 'tap 0 1.1 1 40', 'touchDown 8 0 0', 'tap -1 .5 .5 5',
-    'touchUp 0 1', 'swipe 0 0 0 1 1', 'wait Infinity', 'hold 0 0 0 10001', 'loop', 'constructor 1']) {
+    'touchUp 0 1', 'swipe 0 0 0 1 1', 'wait Infinity', 'systemKey ESCAPE', 'systemKey HOME extra', 'systemKey', 'hold 0 0 0 10001', 'loop', 'constructor 1']) {
     assert.throws(() => mod.parseCommands('wait 10\n\n' + bad), e => e.line === 3);
   }
   assert.throws(() => mod.parseCommands('wait 1\n'.repeat(257)), e => e.line === 257);
@@ -856,6 +863,48 @@ test('extracting a tap sequence creates an independent, unbound macro without mo
   assert.equal(binding.action.steps[0].point[0], 0.25);
 });
 
+test('macro run settings preserve the pending profile, key and modifiers', async () => {
+  const r = { dialogs: [] };
+  const viewport = { displayId: 0, width: 1280, height: 720, rotation: 0 };
+  const tap = () => ({ op: 'tap', slot: 0, point: [0.5, 0.5], durationMs: 40 });
+  const saved = { schemaVersion: 2, profiles: [{ id: 'p', name: '战斗', viewport, bindings: [] }],
+    macros: [{ id: 'm', name: '连招', mode: 'once', reentry: 'ignore', viewport, onPress: [tap()] }] };
+  const { mod } = await load('keymap-macros.js', {
+    'dom.js': dom, 'api.js': { api: {} }, 'ui.js': dialogs(r), 'i18n.js': { t: s => s },
+    'keymap-macro-steps.js': { newStep: tap, stepEditor() {
+      const actions = h('div');
+      return { controls: actions, actions, draw: noop, stop: noop };
+    } },
+  }, { structuredClone, crypto: { randomUUID: () => 'new' } });
+  let committed;
+  mod.openMacroLibrary({ saved, writable: true, releaseWritable: true, controlsWritable: true,
+    save: async d => { committed = d; return true; } });
+  const { body, actions } = r.dialogs[0].options;
+  all(body).find(el => el.tagName === 'FIELDSET').querySelectorAll = () => [];
+  const field = label => all(body).find(el => el.getAttribute('aria-label') === label);
+  const button = text => all(body).find(el => el.tagName === 'BUTTON' && el.textContent === text);
+  field('绑定到方案').value = 'p';
+  field('触发键').value = 'KeyG';
+  const ctrl = all(body).find(el => el.type === 'checkbox');
+  ctrl.value = 'Control';
+  ctrl.checked = true;
+  for (const [label, value] of [['运行方式', 'holdLoop'], ['停止条件', 'duration'], ['运行方式', 'once'],
+    ['运行中重按', 'restart'], ['运行中重按', 'ignore']]) {
+    const select = field(label);
+    select.value = value;
+    select.onchange();
+    assert.equal(field(label), select, 'keep the focused control mounted');
+    assert.equal(field('绑定到方案').value, 'p');
+    assert.equal(field('触发键').value, 'KeyG');
+  }
+  await button('绑定').dispatch('click');
+  assert.equal(button('删除宏').disabled, true);
+  await actions.ok.dispatch('click');
+  assert.equal(committed.profiles.length, 1);
+  const trigger = committed.profiles[0].bindings[0].trigger;
+  assert.deepEqual([trigger.code, ...trigger.modifiers], ['KeyG', 'Control']);
+});
+
 test('backup recovery previews the selected revision as an unbound draft until save', async () => {
   const r = { dialogs: [], errors: [], toasts: [] };
   const src = JSON.parse(await readFile(new URL('../internal/keymap/testdata/two-fingers.modavd-macro.json', import.meta.url)));
@@ -870,7 +919,7 @@ test('backup recovery previews the selected revision as an unbound draft until s
     } } },
     'dom.js': dom, 'ui.js': dialogs(r),
     'keymap-macro-steps.js': { newStep: noop, stepEditor: () => ({ actions: h('div'), draw: noop, stop: noop }) },
-    'keymap-bindings.js': { keys: () => [], keyLabel: noop, macroSummary: noop, captureKey: () => h('div'), reservedShortcut: noop, takenBy: noop },
+    'keymap-bindings.js': { usesExtendedKeys: () => false, usesWheelAim: () => false, isWheel: () => false, keys: () => [], keyLabel: noop, macroSummary: noop, captureKey: () => h('div'), reservedShortcut: noop, takenBy: noop, macroTrigger: noop, needsMacroControls: () => false },
     'keymap-macro-commands.js': { editCommands: noop },
     'i18n.js': { t: (s, vars) => s.replace(/\{(\w+)\}/g, (_, k) => vars[k]) },
   }, { structuredClone, crypto: { randomUUID: () => 'fresh' } });
@@ -878,7 +927,7 @@ test('backup recovery previews the selected revision as an unbound draft until s
     save: async doc => { committed = doc; return true; } });
   const { body, actions } = r.dialogs[0].options;
   all(body).find(el => el.tagName === 'FIELDSET').querySelectorAll = () => [];
-  const recover = all(body).find(el => el.textContent === '从备份取回…');
+  const recover = all(body).find(el => el.textContent === '从备份取回');
   for (const accept of [false, true]) {
     const pending = recover.dispatch('click');
     await turns();

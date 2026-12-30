@@ -1,14 +1,57 @@
 import { h, btn, showError } from './dom.js';
 import { T } from './copy.js';
-import { t } from './i18n.js';
 import { openDialog } from './ui.js';
+
+const extendedKeys = [
+  ...Array.from({ length: 24 }, (_, i) => ['F' + (i + 1), 'F' + (i + 1)]),
+  ...['Insert', 'Delete', 'Home', 'End', 'PageUp', 'PageDown'].map(k => [k, k]),
+  ['Minus', '-'], ['Equal', '='], ['BracketLeft', '['], ['BracketRight', ']'],
+  ['Semicolon', ';'], ['Quote', "'"], ['Backquote', '`'], ['Backslash', '\\'], ['IntlBackslash', 'ISO \\'],
+  ['Comma', ','], ['Period', '.'], ['Slash', '/'],
+  ...[...'0123456789'].map(k => ['Numpad' + k, 'Num ' + k]),
+  ['NumpadAdd', 'Num +'], ['NumpadSubtract', 'Num -'], ['NumpadMultiply', 'Num *'],
+  ['NumpadDivide', 'Num /'], ['NumpadDecimal', 'Num .'], ['NumpadEnter', 'Num Enter'],
+];
+const extendedCodes = new Set([...extendedKeys.map(([code]) => code), 'MouseMiddle']);
+export const isExtendedKey = code => extendedCodes.has(code);
+export const usesExtendedKeys = (profile) => !!profile?.bindings.some(({ trigger: tr }) =>
+  [tr?.code, tr?.up, tr?.down, tr?.left, tr?.right].some(isExtendedKey));
+
+export const isWheel = code => code === 'MouseWheelUp' || code === 'MouseWheelDown';
+export const usesWheelAim = profile => !!profile?.bindings.some(b => isWheel(b.trigger?.code) || b.action?.type === 'aim');
+
+const modifiers = ['Control', 'Shift', 'Alt'];
+export function macroTrigger(m, code, held) {
+  if (isWheel(code) && (m.mode === 'holdLoop' || m.mode === 'pressRelease' || m.onRelease)) return null;
+  if (modifiers.includes(code)) {
+    if (held.length || m.onRelease) return null;
+    return { type: 'modifier', key: code, mode: m.mode === 'holdLoop' ? 'immediateHold' : 'isolatedTap' };
+  }
+  return { type: 'button', device: code.startsWith('Mouse') ? 'mouse' : 'keyboard', code, modifiers: held };
+}
+
+export function needsMacroControls({ macros = [], profiles = [] }) {
+  return macros.some(m => m.loopIntervalMs || m.reentry === 'restart' ||
+      [...m.onPress, ...(m.onRelease || [])].some(s => s.op === 'systemKey')) ||
+    profiles.some(p => p.bindings.some(b => b.action.type === 'macroRef' && b.trigger?.type === 'modifier'));
+}
+
+export function macroMode(m) {
+  if (m.mode === 'holdLoop') return T.macroEditor.holdLoop;
+  if (m.mode === 'toggleLoop') return T.macroEditor.toggleLoop;
+  if (m.reentry === 'restart') return T.macroEditor.restartBadge;
+  return '';
+}
 
 export const keys = () => [
   ...[...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].map(k => ['Key' + k, k]),
   ...[...'0123456789'].map(k => ['Digit' + k, k]),
-  ['Space', t('空格')], ['Enter', 'Enter'], ['Tab', 'Tab'], ['Escape', 'Esc'], ['Backspace', 'Backspace'],
+  ['Space', T.macroEditor.space], ['Enter', 'Enter'], ['Tab', 'Tab'], ['Escape', 'Esc'], ['Backspace', 'Backspace'],
   ['ArrowUp', '↑'], ['ArrowDown', '↓'], ['ArrowLeft', '←'], ['ArrowRight', '→'],
-  ['MouseRight', t('鼠标右键')], ['MouseBack', t('鼠标后退键')], ['MouseForward', t('鼠标前进键')],
+  ...modifiers.map(k => [k, k === 'Control' ? 'Ctrl' : k]),
+  ...extendedKeys,
+  ['MouseWheelUp', T.macroEditor.wheelUp], ['MouseWheelDown', T.macroEditor.wheelDown],
+  ['MouseMiddle', T.macroEditor.middle], ['MouseRight', T.macroEditor.right], ['MouseBack', T.macroEditor.back], ['MouseForward', T.macroEditor.forward],
 ];
 
 export function keyLabel(tr) {
@@ -20,12 +63,16 @@ export function keyLabel(tr) {
 
 export function reservedShortcut(code, modifiers) {
   const alt = modifiers.includes('Alt');
-  return (code === 'Escape' && (alt || modifiers.includes('Control'))) ||
-    (alt && (code === 'Tab' || code === 'Space'));
+  return (code === 'F11' && !modifiers.length) ||
+    (code === 'Delete' && alt && modifiers.includes('Control')) ||
+    (code === 'Escape' && (alt || modifiers.includes('Control'))) ||
+    (alt && (code === 'Tab' || code === 'Space' || code === 'F4'));
 }
 
 // The binding of the profile that has the trigger already.
 export const takenBy = (profile, trigger) => profile.bindings.find(({ trigger: tr }) => {
+  if (trigger.type === 'modifier') return tr.type === 'modifier' ? tr.key === trigger.key :
+    trigger.mode === 'immediateHold' && tr.modifiers?.includes(trigger.key);
   if (tr.type === 'directional') return !trigger.modifiers.length && [tr.up, tr.down, tr.left, tr.right].includes(trigger.code);
   if (tr.type === 'modifier') return tr.mode === 'immediateHold' && trigger.modifiers.includes(tr.key);
   return tr.code === trigger.code && [...(tr.modifiers || [])].sort().join() === [...trigger.modifiers].sort().join();
@@ -33,39 +80,60 @@ export const takenBy = (profile, trigger) => profile.bindings.find(({ trigger: t
 
 // Capture only while this button has focus. Use the physical code and the
 // modifiers at key-down, then wait for that same key's release to commit.
-// on(listening), hold(key that is down), wrong(it is one of Windows' own), done({code, modifiers})
+// on(listening), hold(key that is down), wrong(reserved, code), done({code, modifiers})
 export function keyEar(record, { on, hold, wrong, done }) {
-  let listening = false, pending;
+  let listening = false, pending, bare;
   function cancel() {
     if (!listening) return;
     listening = false;
-    pending = null;
+    pending = bare = null;
     on(false);
   }
   record.onblur = cancel;
+  record.onwheel = e => {
+    if (!listening || pending || !e.deltaY) return;
+    e.preventDefault();
+    e.stopPropagation();
+    bare = null;
+    if (e.metaKey || e.getModifierState('AltGraph')) return wrong(false);
+    cancel();
+    done({ code: e.deltaY < 0 ? 'MouseWheelUp' : 'MouseWheelDown', modifiers: modifiers.filter(k => e.getModifierState(k)) });
+  };
   record.onkeydown = e => {
     if (!listening) return;
     e.preventDefault();
     e.stopPropagation();
-    if (e.repeat || pending || ['Shift', 'Control', 'Alt'].includes(e.key)) return;
+    if (e.repeat || pending) return;
+    if (modifiers.includes(e.key)) {
+      bare = !bare && !e.metaKey && !e.isComposing && !e.getModifierState('AltGraph') &&
+        !modifiers.some(k => k !== e.key && e.getModifierState(k)) ? { key: e.key, code: e.code } : null;
+      return;
+    }
+    bare = null;
     const code = e.code;
     if (e.isComposing || e.key === 'Process' || e.metaKey || e.getModifierState('AltGraph') ||
         !keys().some(([k]) => k === code && !k.startsWith('Mouse'))) {
       wrong(false);
       return;
     }
-    const modifiers = ['Control', 'Shift', 'Alt'].filter(key => e.getModifierState(key));
-    if (reservedShortcut(code, modifiers)) {
-      wrong(true);
+    const held = modifiers.filter(key => e.getModifierState(key));
+    if (reservedShortcut(code, held)) {
+      wrong(true, code);
       return;
     }
-    pending = { code, modifiers };
+    pending = { code, modifiers: held };
     hold(pending);
   };
   record.onkeyup = e => {
     if (!listening) return;
     e.preventDefault();
     e.stopPropagation();
+    if (bare && bare.code === e.code) {
+      const key = { code: bare.key, modifiers: [] };
+      cancel();
+      done(key);
+      return;
+    }
     if (!pending || e.code !== pending.code) return;
     const key = pending;
     cancel();
@@ -81,20 +149,22 @@ export function keyEar(record, { on, hold, wrong, done }) {
 
 export function captureKey(select, mods, error) {
   const label = h('span', { class: 'dlg-sub', role: 'status', hidden: true });
-  const record = btn('btn btn-secondary', t('录入按键'), () => ear.toggle());
+  const record = btn('btn btn-secondary', T.macroEditor.record, () => ear.toggle());
   const ear = keyEar(record, {
     on(listening) {
       if (listening) error.hidden = true;
-      record.textContent = listening ? t('取消录入') : t('录入按键');
+      record.textContent = listening ? T.macroEditor.cancelRecord : T.macroEditor.record;
       record.setAttribute('aria-pressed', String(listening));
       label.hidden = !listening;
-      label.textContent = listening ? t('按下再松开一个键，可同时按 Ctrl、Shift 或 Alt。') : '';
+      label.textContent = listening ? T.macroEditor.recordHint : '';
     },
     hold(key) {
       error.hidden = true;
-      label.textContent = t('松开 {key} 完成录入。', { key: keyLabel(key) });
+      label.textContent = T.macroEditor.releaseKey(keyLabel(key));
     },
-    wrong: reserved => showError(error, { message: reserved ? t('该组合键由 Windows 保留') : t('请选择列表中的键盘按键。') }),
+    wrong: (reserved, code) => showError(error, {
+      message: code === 'F11' ? T.keymap.f11 : reserved ? T.macroEditor.reserved : T.macroEditor.chooseKey,
+    }),
     done({ code, modifiers }) {
       select.value = code;
       for (const m of mods) m.checked = modifiers.includes(m.value);
@@ -105,24 +175,26 @@ export function captureKey(select, mods, error) {
 
 export function macroSummary(m) {
   const ms = steps => steps.reduce((n, s) => n + (s.durationMs || 0), 0);
-  if (m.onRelease) return t('按下 {down} 步（{pressMs} 毫秒）· 松开 {up} 步（{releaseMs} 毫秒）· {width} × {height}', {
+  if (m.onRelease) return T.macroEditor.phases({
     ...m.viewport, down: m.onPress.length, up: m.onRelease.length, pressMs: ms(m.onPress), releaseMs: ms(m.onRelease),
   });
-  return t('{count} 步 · {width} × {height} · {ms} 毫秒', { ...m.viewport, count: m.onPress.length, ms: ms(m.onPress) });
+  const detail = T.macroEditor.summary({ ...m.viewport, count: m.onPress.length, ms: ms(m.onPress) });
+  return [macroMode(m), detail].filter(Boolean).join(' · ');
 }
 
 function actionLabel(a, macro) {
   switch (a.type) {
-    case 'tap': return t('点按') + ' · ' + a.durationMs + ' ms';
-    case 'hold': return t('按住');
-    case 'swipe': return t('滑动') + ' · ' + a.durationMs + ' ms';
+    case 'tap': return T.macro.kind.tap + ' · ' + a.durationMs + ' ms';
+    case 'hold': return T.macro.kind.hold;
+    case 'swipe': return T.macro.kind.swipe + ' · ' + a.durationMs + ' ms';
     case 'swipeToCursor': return T.keymap.cursorSwipe + ' · ' + a.durationMs + ' ms';
-    case 'joystick': return t('摇杆');
-    case 'ldPlayerJoystick': return t('方向盘');
-    case 'systemKey': return a.key === 'HOME' ? t('Android 主页') : t('Android 返回');
-    case 'guestKey': return a.mode === 'pulse' ? t('短按 Android 返回') : t('按住 Android 返回');
-    case 'sequence': return t('连续点按') + ' · ' + a.steps.reduce((n, s) => n + s.durationMs, 0) + ' ms';
-    case 'macroRef': return (macro.onRelease ? t('两段宏') : t('宏')) + ' · ' + macro.name;
+    case 'aim': return T.keymap.aim;
+    case 'joystick': return T.keymapPreview.joystick;
+    case 'ldPlayerJoystick': return T.keymapPreview.wheel;
+    case 'systemKey': return a.key === 'HOME' ? T.keymapPreview.home : T.keymapPreview.back;
+    case 'guestKey': return a.mode === 'pulse' ? T.keymapPreview.pulse : T.keymapPreview.hold;
+    case 'sequence': return T.macroEditor.sequence + ' · ' + a.steps.reduce((n, s) => n + s.durationMs, 0) + ' ms';
+    case 'macroRef': return (macroMode(macro) || (macro.onRelease ? T.keymapPreview.twoPhase : T.keymapPreview.macro)) + ' · ' + macro.name;
     default: return a.type;
   }
 }
@@ -146,13 +218,13 @@ export function inspectBindings(profile, macros = []) {
   });
   const scale = Math.min(1200 / v.width, 680 / v.height);
   const canvas = h('canvas', { width: Math.max(1, Math.round(v.width * scale)),
-    height: Math.max(1, Math.round(v.height * scale)), 'aria-label': t('参考画面') });
+    height: Math.max(1, Math.round(v.height * scale)), 'aria-label': T.keymap.frame });
   const detail = h('div', { class: 'keymap-point-detail', role: 'status' });
   const buttons = entries.map((entry, i) => btn('btn btn-ghost', [
     h('strong', { text: entry.trigger }), h('span', { text: entry.label }),
   ], () => select(i)));
   const list = h('div', { class: 'keymap-point-list' }, buttons);
-  const title = h('p', { class: 'dlg-sub', text: t('源画面 {width} × {height}，旋转 {rotation}°', v) });
+  const title = h('p', { class: 'dlg-sub', text: T.keymapPreview.source(v) });
   openDialog({ title: profile.name, cls: 'dlg-keymap-points', body: h('div', { class: 'dlg-body keymap-points' },
     list, h('div', { class: 'keymap-point-view' }, title, h('div', { class: 'keymap-map' }, canvas), detail)) });
   function select(index) {

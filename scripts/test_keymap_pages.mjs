@@ -341,6 +341,71 @@ test('a swipe to the cursor shows only its start, while a fixed swipe still has 
   assert.deepEqual([doc().activeProfileId, doc().profiles[0]], ['', profile]);
 });
 
+test('macros distinguish a standalone modifier from a chord and require controls support', async () => {
+  const { macroTrigger, keyEar, needsMacroControls, takenBy } = await import('../internal/ui/web/js/keymap-bindings.js');
+  const { newStep } = await import('../internal/ui/web/js/keymap-macro-steps.js');
+  const record = { focus() {} };
+  const saved = [];
+  const ear = keyEar(record, { on() {}, hold() {}, wrong: assert.fail, done: key => saved.push(key) });
+  const event = (key, code, mods = []) => ({ key, code, preventDefault() {}, stopPropagation() {}, getModifierState: k => mods.includes(k) });
+  const ctrl = event('Control', 'ControlLeft', ['Control']);
+  ear.toggle();
+  record.onkeydown(ctrl);
+  record.onkeyup(ctrl);
+  assert.deepEqual(saved, [{ code: 'Control', modifiers: [] }]);
+  ear.toggle();
+  record.onkeydown(ctrl);
+  record.onkeydown(event('q', 'KeyQ', ['Control']));
+  record.onkeyup(ctrl);
+  record.onkeyup(event('q', 'KeyQ'));
+  assert.deepEqual(saved[1], { code: 'KeyQ', modifiers: ['Control'] });
+  const hold = macroTrigger({ mode: 'holdLoop' }, 'Control', []);
+  const toggle = macroTrigger({ mode: 'toggleLoop' }, 'Control', []);
+  assert.deepEqual(hold, { type: 'modifier', key: 'Control', mode: 'immediateHold' });
+  assert.equal(toggle.mode, 'isolatedTap');
+  assert.equal(macroTrigger({ onRelease: [] }, 'Control', []), null);
+  assert.equal(macroTrigger({}, 'Control', ['Shift']), null);
+  const chord = { trigger: macroTrigger({}, 'KeyQ', ['Control']) };
+  assert.equal(takenBy({ bindings: [chord] }, hold), chord);
+  assert.equal(takenBy({ bindings: [chord] }, toggle), undefined);
+  assert.deepEqual(newStep('BACK'), { op: 'systemKey', key: 'BACK' });
+  assert.equal(needsMacroControls({ macros: [{ onPress: [newStep('HOME')] }] }), true);
+  assert.equal(needsMacroControls({ macros: [{ onPress: [newStep()], reentry: 'ignore' }] }), false);
+  assert.equal(needsMacroControls({ macros: [{ onPress: [newStep()], reentry: 'restart' }] }), true);
+  assert.equal(needsMacroControls({ profiles: [{ bindings: [{ trigger: toggle, action: { type: 'macroRef' } }] }] }), true);
+});
+
+test('extended inputs retain physical codes and require the paired window', async () => {
+  const { keyEar, keyLabel, reservedShortcut, usesExtendedKeys } = await import('../internal/ui/web/js/keymap-bindings.js');
+  const record = { focus() {} };
+  const saved = [];
+  const ear = keyEar(record, { on() {}, hold() {}, wrong: assert.fail, done: key => saved.push(key) });
+  for (const code of ['Digit1', 'Numpad1', 'Enter', 'NumpadEnter', 'Semicolon', 'F1', 'F24']) {
+    ear.toggle();
+    const event = { code, preventDefault() {}, stopPropagation() {}, getModifierState: key => key === 'Shift' };
+    record.onkeydown(event);
+    record.onkeyup({ ...event, code: 'ShiftLeft' });
+    record.onkeyup(event);
+    assert.deepEqual(saved.at(-1), { code, modifiers: ['Shift'] });
+  }
+  assert.equal(new Set(saved.map(keyLabel)).size, saved.length);
+  assert.equal(reservedShortcut('F4', ['Alt']), true);
+  assert.equal(reservedShortcut('F11', []), true);
+  assert.equal(reservedShortcut('F11', ['Control']), false);
+  assert.equal(reservedShortcut('Delete', ['Control', 'Alt']), true);
+  assert.equal(usesExtendedKeys({ bindings: [{ trigger: { up: 'Numpad8' } }] }), true);
+  assert.equal(usesExtendedKeys({ bindings: [{ trigger: { code: 'MouseMiddle' } }] }), true);
+  const profile = scheme('ext', 'Num', [tap('NumpadEnter', 0, 0)]);
+  set(0, { ...v1(), activeProfileId: profile.id, profiles: [profile] });
+  await show(a17());
+  await open();
+  const k = keymapOf(0);
+  assert.equal(k.locked(profile), false);
+  k.caps = { ...k.caps, edit: ['keymap.v1'] };
+  assert.equal(k.locked(profile), true);
+  assert.equal(k.locked(v1().profiles[0]), false);
+});
+
 test('a swipe to the cursor requires both capabilities from the paired window', async () => {
   const profile = cursorSwipe();
   set(0, { ...v1(), activeProfileId: profile.id, profiles: [profile] });
@@ -507,11 +572,64 @@ test('copied from another instance, by the revision that was read there', async 
   assert.equal(entry(T.page.macro), undefined);
 });
 
-test('the document cannot be read: that, and another try', async () => {
+// Simulate a response already queued at the time of cancellation.
+function holdRecordings(t) {
+  const original = globalThis.fetch;
+  const pending = { requests: 0 };
+  t.mock.method(globalThis, 'fetch', (path, init) => {
+    if (path !== '/api/instances/0/keymap/recordings' || init.method !== 'GET') return original(path, init);
+    pending.requests++;
+    pending.signal = init.signal;
+    return new Promise(resolve => {
+      pending.release = () => resolve({
+        ok: true, headers: { get: () => 'application/json' }, json: async () => ({ revision: 1, recordings: [] }),
+      });
+    });
+  });
+  return pending;
+}
+
+test('repeated clicks during a slow read open only one recording library', async t => {
+  await show(a17());
+  await open();
+  const pending = holdRecordings(t);
+  await click(entry(T.recordings.title));
+  await click(entry(T.recordings.title));
+  assert.equal(pending.requests, 1);
+  pending.release();
+  await settle();
+  assert.equal(document.body.querySelectorAll('dialog').filter(d => d.open).length, 1);
+  assert.deepEqual(sent, []);
+});
+
+for (const action of ['switching instances', 'closing the pane']) {
+  test('a late recording library cannot open after ' + action, async t => {
+    await show(a17(0), a17(1));
+    await open();
+    const pending = holdRecordings(t);
+    await click(entry(T.recordings.title));
+    if (action === 'switching instances') await open('keymap', 1);
+    else p.closePane();
+    pending.release();
+    await settle();
+    assert.ok(!dialog());
+    assert.equal(pending.signal.aborted, true);
+    assert.deepEqual(sent, []);
+  });
+}
+
+test('a broken keymap still allows opening recordings and retrying the keymap', async t => {
   await show(a17());
   wrong['GET '] = { status: 500, code: 'internal', message: '读不了实例的按键映射文件' };
   await open();
   assert.deepEqual(now(), ['is-warn', T.keymap.bad, '读不了实例的按键映射文件']);
+  assert.equal(entry(T.page.macro), undefined);
+  const pending = holdRecordings(t);
+  await click(entry(T.recordings.title));
+  pending.release();
+  await settle();
+  assert.ok(dialog().textContent.includes(T.recordings.empty));
+  fire(dialog(), 'close');
   wrong = {};
   await click(button('重试'));
   assert.deepEqual(chosen(), ['基建']);
@@ -615,6 +733,41 @@ test('the macros with their steps and the key in the scheme in use', async () =>
   assert.deepEqual(doc().macros, MACROS());
   await click(button('添加步骤'));
   assert.deepEqual(doc().macros[1].onRelease.map((s) => s.op), ['tap', 'tap']);
+});
+
+test('a hold loop can replace its own Ctrl chord with Ctrl and back', async () => {
+  const d = structuredClone(server.handle('GET', new URL('http://x/api/instances/0/keymap'), '', a17()).json);
+  Object.assign(d.macros[0], { mode: 'holdLoop', loopIntervalMs: 100 });
+  const chord = runs('KeyG', 'm1');
+  chord.trigger.modifiers = ['Control'];
+  d.profiles[0].bindings = [chord];
+  set(0, d);
+  await show(a17());
+  await open('keymap.macro');
+  const bind = async (code, mods) => {
+    const el = all('.km-key')[0];
+    await click(el);
+    await press(el, code, mods);
+  };
+  await bind('Control');
+  assert.deepEqual(doc().profiles[0].bindings[0].trigger, { type: 'modifier', key: 'Control', mode: 'immediateHold' });
+  await bind('Control');
+  assert.equal(sent.length, 1, 'the same trigger needs no write');
+  await bind('KeyG', ['Control']);
+  assert.deepEqual(doc().profiles[0].bindings[0].trigger, chord.trigger);
+  assert.equal(sent.length, 2);
+});
+
+test('a window without extended keys cannot save a quick macro binding to F2', async () => {
+  await show(a17());
+  await open('keymap.macro');
+  const k = keymapOf(0);
+  k.caps = { ...k.caps, edit: k.caps.edit.filter(code => code !== 'extendedKeys.v1') };
+  const el = all('.km-key')[0];
+  await click(el);
+  await press(el, 'F2');
+  assert.equal(text('.tip.is-bad'), T.keymap.oldWin);
+  assert.deepEqual(sent, []);
 });
 
 test('a key: the one that is pressed, unless it is taken', async () => {

@@ -55,19 +55,32 @@
 
 键盘支持 `KeyA` 至 `KeyZ`、`Digit0` 至 `Digit9`、`Enter`、`Space`、`Tab`、`Escape`、`Backspace`、`ArrowUp`、`ArrowDown`、`ArrowLeft` 和 `ArrowRight`。鼠标按钮为 `MouseRight`、`MouseBack` 和 `MouseForward`。
 
+配套的 Windows 新引擎窗口还支持以下物理键位。
+
+- 功能键 `F1` 至 `F24`。单按 F11 切换全屏，绑定 F11 时要加修饰键。Alt+F4 和 Ctrl+Alt+Delete 留给系统。
+- 编辑与导航键 `Insert`、`Delete`、`Home`、`End`、`PageUp`、`PageDown`。
+- 小键盘 `Numpad0` 至 `Numpad9`、`NumpadAdd`、`NumpadSubtract`、`NumpadMultiply`、`NumpadDivide`、`NumpadDecimal`、`NumpadEnter`。小键盘与主键盘、独立方向键分开绑定。
+- 标点键 `Minus`、`Equal`、`BracketLeft`、`BracketRight`、`Backslash`、`IntlBackslash`、`Semicolon`、`Quote`、`Backquote`、`Comma`、`Period`、`Slash`。按美式键盘位置标注，不随输入法切换。
+- 鼠标中键 `MouseMiddle`，按下滚轮触发。
+
+使用这些键位的方案需要窗口在 `execute` 中声明 `keymap.v1` 和 `extendedKeys.v1`。新增、修改或启用还要在 `edit` 中声明这两项。没有配套窗口时可停用或导出方案。
+
+滚轮上下滚动使用鼠标按钮代码 `MouseWheelUp` 和 `MouseWheelDown`，每格触发一次。点按会排队，进行中的滑动忽略新的触发，宏按重入设置执行。滚轮不能绑定按住、方向技能、按住循环或两段宏。未绑定的方向保留原有行为。编辑和执行滚轮映射及方向技能需要在 `keymap.v1` 之外声明 `wheelAim.v1`。瞄准时鼠标离开画面会保留最后的方向。
+
 | 动作 `type` | 字段 |
 | --- | --- |
 | `tap` | `point` 和 `durationMs` |
 | `hold` | `point` |
 | `swipe` | 不同的 `from` 和 `to`，以及 `durationMs` |
 | `swipeToCursor` | 固定起点 `from` 和 `durationMs`，不含 `to`。仅支持 `button` 触发。 |
+| `aim` | 用 `button` 触发。按住后从 `center` 跟随鼠标瞄准，松开施放。`radius` 是半径占画面短边的比例。 |
 | `sequence` | 连续点按，按 `steps` 数组的顺序执行，使用 `button` 触发 |
 | `joystick` | `center` 和 `radius`，与 `directional` 触发配对 |
 | `ldPlayerJoystick` | `center` 和 `radius`，与 `directional` 触发配对。保留雷电默认方向盘的触点移动和松键行为。 |
 | `systemKey` | `key` 为 `BACK` 或 `HOME` |
 | `guestKey` | 保存和回执继续使用 `ESCAPE`：经典引擎送 Android Esc（111），新引擎送 Android 返回。`mode` 为 `pulse` 时发送一次按下和松开，为 `hold` 时跟随触发键并在取消时松开。多个 `hold` 共用同一个客体键，最后一个触发键松开时才松开客体键。保持期间触发 `pulse` 会立即松开客体键，之后松开原触发键不会再次发送松开事件。触发键限无修饰键的键盘字母、主键盘数字或空格。 |
 
-位置用 `[x, y]` 表示，数值在 0 到 1 之间，相对于内容画面。摇杆半径相对于内容画面的短边，大于 0 且最多为 0.5。整个圆必须在参考画面内。时长为 1 至 10000 的整数毫秒。单独轻按支持 `tap`、`swipe` 和 `systemKey`。立即按住只支持 `hold`，并与使用同一修饰键的组合冲突。Windows 保留的组合键无效。
+位置用 `[x, y]` 表示，数值在 0 到 1 之间，相对于内容画面。摇杆半径相对于内容画面的短边，大于 0 且最多为 0.5。整个圆必须在参考画面内。时长为 1 至 10000 的整数毫秒。单独轻按支持 `tap`、`swipe` 和 `systemKey`。立即按住支持 `hold` 和 v2 按住循环宏，并与使用同一修饰键的组合冲突。Windows 保留的组合键无效。
 
 「滑动到鼠标位置」在主键或鼠标按钮按下时记录一次鼠标在安卓画面内的位置。从 `from` 滑到该点后自动抬起，途中移动鼠标不改变终点。鼠标在画面外、黑边上或与起点重合时不发送触摸。可搭配修饰键，不能只绑定修饰键。示例动作为 `{"type":"swipeToCursor","from":[0.25,0.5],"durationMs":250}`。
 
@@ -80,21 +93,37 @@
 ## 版本 2 的原生宏
 
 - [双指示例](../../internal/keymap/testdata/two-fingers.modavd-macro.json) 使用 `format=modavd-macro`、`schemaVersion=2` 和非空的 `macros` 数组。0 和 40 毫秒分别按下两指，120 和 160 毫秒依次松开。可用 `validate --exchange` 校验。
-- v2 实例文档和 `modavd-keymap` 交换文件都要求 `macros` 数组，最多 128 个宏。绑定的 `trigger.type` 为 `button`，动作形如 `{"type":"macroRef","macroId":"two-fingers"}`。引用必须能在同一份文件内解析，且两个 `viewport` 完全相同。导入独立宏不会自动绑定。
-- 宏需要 `id`、`name`、`viewport`、`mode`、`reentry=ignore` 和 `onPress`。每个阶段至少有一次触摸，所有阶段合计最多 256 步。运行中忽略同一绑定的重按。失焦、暂停或断线会中止宏。暂不支持循环或脚本执行。
+- v2 实例文档和 `modavd-keymap` 交换文件都要求 `macros` 数组，最多 128 个宏。触发类型为 `button` 或 `modifier`，动作形如 `{"type":"macroRef","macroId":"two-fingers"}`。引用必须能在同一份文件内解析，且两个 `viewport` 完全相同。导入独立宏不会自动绑定。
+- 宏需要 `id`、`name`、`viewport`、`mode`、`reentry` 和 `onPress`。每个阶段至少有一次触摸或系统按键动作。每个宏合计最多 256 步，一轮的定时步骤合计最多 60 秒。失焦、暂停、断线、急停或切换方案会中止执行并抬起触点。
+- 运行中重按默认忽略（`reentry=ignore`）。只有单次宏可设为 `restart`，重按时先松开本次触点，从第一步开始，不排队。键盘自动重复不会重启或切换循环。
+- `mode=holdLoop` 按住时循环，松开主键或组合所需的任一修饰键就停止。`mode=toggleLoop` 再按一次停止。两者不带 `onRelease`，必须设置 `loopIntervalMs`（20～10000 毫秒），从本轮实际结束起算。可选 `loopCount`（1～10000 轮，含第一轮）或 `loopDurationMs`（1～86400000 毫秒，含间隔，到时立即停止并抬起触点），只能选一个。都省略时由按键或急停控制。
+- 单独绑定 Ctrl、Shift 或 Alt 时，按住循环用 `immediateHold`，不能与使用同一修饰键的组合共存。单次宏和切换循环用 `isolatedTap`。两段宏只能绑定普通键或鼠标按钮。
+- `{"op":"systemKey","key":"BACK"}` 和 `{"op":"systemKey","key":"HOME"}` 发送安卓返回和主页短按。指令文本写成 `systemKey BACK` 或 `systemKey HOME`。导航前必须松开当前宏的全部指位。窗口会结束其他映射输入，当前宏继续执行后续步骤。
 - 单次宏 `mode=once` 只有按下阶段，松键后仍执行到结束。[两段宏](../../internal/keymap/testdata/press-release.modavd-macro.json) 使用 `mode=pressRelease` 并增加 `onRelease`。点「添加松开阶段」可为当前宏添加这一段，两个阶段分别编辑和预演。正常松键时丢弃尚未执行的按下步骤，先抬起本次触点，再从空指位开始松开阶段。取消时只抬起，不补发松开动作。
 - `tap`、`hold` 使用 `slot`、`point`、`durationMs`，`swipe` 将位置换为不同的 `from`、`to`，坐标均归一化到 0 到 1。`wait` 只带时长。每个定时步骤为 1 到 10000 毫秒，合计最多 60000 毫秒，用户实际持键的等待时间不计入。
 - `touchDown`、`touchMove` 使用 `slot` 和 `point`。`touchUp` 只带 `slot`。`releaseMacroTouches` 无参数，只释放本次宏的触点。指位 0 到 7 可同时按下，移动或抬起前至少保持 1 毫秒。仅两段宏的按下阶段可留有触点等待松键，其他阶段结束时须松开全部触点。
 
 离线或保存冲突时可在宏编辑器中用「导出全部草稿」保留所有方案、宏和绑定。「导出所选宏」只包含这个宏。「从其他实例复制」按来源版本取一套方案，导入时重建方案、绑定及宏标识，保留副本内部的共享引用。替换后立即撤销会同时移除本次新增的宏。单独导出不引用宏的方案仍得到 v1 文件。
 
-首次保存 v2 需要确认升级。CLI 在 `save`、原生 `import` 或 `replace` 后加 `--upgrade-v2`。新增、修改或启用宏需要配对的新引擎窗口在 `execute` 和 `edit` 中都报告 `keymap.v2` 和 `macro.once.v2`。两段宏还要求两处都包含 `macro.pressRelease.v2`。旧组件无法读取 v2。仅使用 v1 不会触发升级。
+首次保存 v2 需要确认升级。CLI 在 `save`、原生 `import` 或 `replace` 后加 `--upgrade-v2`。新增、修改或启用宏需要配对的新引擎窗口在 `execute` 和 `edit` 中都报告 `keymap.v2` 和 `macro.once.v2`。循环、重按重启、宏内系统按键及单独修饰键绑定还要求两处都包含 `macro.controls.v2`。两段宏还要求两处都包含 `macro.pressRelease.v2`。旧组件无法读取 v2。仅使用 v1 不会触发升级。
 
 升级前在同目录保存 `modavd-keymap.json.v1-rN.json`，其中 N 是原修订号。用「恢复升级前的方案」或 `restore-v1` 恢复升级前的完整快照时，会先保存当前 `modavd-keymap.json.v2-rN.json`。备份失败时保留当前文档。这些备份是实例快照，分享方案请使用导出功能。
 
-回退后，在「按键映射 → 宏 → 宏编辑器 → 从备份取回…」中选择备份和需要的宏。取回的宏会作为独立副本加入草稿，保留当前方案和按键绑定。关机时可以预演或导出。保存到 v1 实例时仍需打开配套窗口并确认备份升级。命令行可用 `macro-backups` 列出备份，再用 `export` 取回宏，按需将导出结果交给 `import`。宏库为空时，导出的方案使用 v1 格式。
+回退后，在「按键映射 → 宏 → 宏编辑器 → 从备份取回」中选择备份和需要的宏。取回的宏会作为独立副本加入草稿，保留当前方案和按键绑定。关机时可以预演或导出。保存到 v1 实例时仍需打开配套窗口并确认备份升级。命令行可用 `macro-backups` 列出备份，再用 `export` 取回宏，按需将导出结果交给 `import`。宏库为空时，导出的方案使用 v1 格式。
 
 如果当前窗口无法确认备份中的客体 Esc 或「滑动到鼠标位置」操作，可以取消并打开配套窗口后重试，也可以选择「停用并恢复」（命令行加 `--disable-mapping`）。后者保留原方案和绑定，清空启用选择。撤销替换也不会自动启用映射。再次启用仍需窗口确认能力。
+
+## 操作录制
+
+在管理器的「按键映射」中打开「操作录制」可离线编辑。可以修改间隔和坐标、裁剪完整手势，或追加参考画面相同的录制。删除按下或抬起事件会删除该指位的整段手势。编辑和导入后需保存录制库。复制到其他实例会立即写入目标实例，保留已有录制。单条和整库均可导出为 `.modavd-record.json`。导出为单次宏按原始时间转换，不带倍速和循环。超过 256 步、60 秒或不符合宏规则时无法转换。
+
+Windows 新引擎窗口和管理器都需要更新。管理器在启动时声明 `recordings.v1`。转宏时，同一毫秒内触摸按移动、抬起、按下的顺序执行，无法保留原顺序时需先调整间隔。在窗口标题栏的更多菜单打开「操作录制」，点「开始录制」。在安卓画面上操作，标题栏可暂停或继续。点击带对勾的结束按钮，输入名称并保存。「急停」会同时停止录制、回放和按键映射，需在「按键映射」中解除。选择脚本可回放、修改回放设置或删除。切换脚本或关闭时会提示是否放弃修改。可以用未保存的设置试播，已保存的脚本保持不变。未保存的录制只保留在当前窗口内，关闭窗口前请先保存。
+
+- 录制主屏触摸、鼠标左键模拟的触摸、按键映射产生的触点以及返回和主页短按。记录的是发往安卓的动作，不保存宿主键码或输入的文字。暂停录制时补齐抬起事件，暂停期间的操作仍送给安卓。进入已识别的文字输入状态、失焦、旋转或打开映射编辑器会中断录制或回放。
+- 回放前先检查方向和宽高比，切换应用、手动导航或再次输入可中断回放。请先回到录制时的起始画面。回放不识别应用内容。暂停回放时抬起触点，继续时在原位置重新按下。
+- 每个实例在自己的 `modavd-recordings/library.json` 中保存最多 128 条录制，整个库上限 8 MiB。命令 `keymap recordings <i>` 读取完整录制库，`keymap save-recordings <i> --expect-revision N` 从标准输入保存完整录制库。必须保留刚读取的 `revision`，版本冲突时重新读取后再修改。写入不触发回放，不修改按键方案。
+- 文件包含 `format="modavd-record"`、`schemaVersion=1`、`revision` 和 `recordings`。每条录制含 `id`、`name`、`viewport`、`playback` 和 `events`。每条最多 60000 个事件、1 小时，`atMs` 是从开始计的非递减毫秒数。触摸的 `op` 为 `touchDown`、`touchMove` 或 `touchUp`，带 0 到 7 的 `slot` 和归一化 `point`，每次按下都要配对抬起。导航使用 `systemKey` 和 `key`（`BACK`、`HOME`）。
+- `playback.speed` 为 0.5 到 4，`loopIntervalMs` 为 20 到 60000。按次数时 `loopMode=count`，设 `loopCount`（1 到 10000）。按时长时用 `duration` 和 `loopDurationMs`（1 到 86400000）。手动停止用 `manual`，无需指定次数和时长。
 
 ## 导入厂商方案
 

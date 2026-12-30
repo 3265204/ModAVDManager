@@ -100,8 +100,34 @@ func WindowSnapshot(ctx context.Context, r *root.Root, index int, in io.Reader) 
 	}
 	// Qt parses the selected profile even when disabled. Inactive profiles
 	// must not prevent a compatible selection from loading after a downgrade.
-	if i := findProfile(doc.Profiles, doc.ActiveProfileID); i >= 0 && doc.Profiles[i].usesCursorSwipe() && !supportsCursorSwipe(c.Execute) {
-		return Document{}, unverified
+	if i := findProfile(doc.Profiles, doc.ActiveProfileID); i >= 0 {
+		p := doc.Profiles[i]
+		if !slices.Contains(c.Execute, MacroControlsFeature) && !doc.supportsSelectedControls(p) {
+			return Document{}, unverified
+		}
+		if p.usesWheelAim() && !supportsKeymapFeature(c.Execute, WheelAimFeature) ||
+			p.usesCursorSwipe() && !supportsKeymapFeature(c.Execute, SwipeToCursorFeature) ||
+			p.usesExtendedKeys() && !supportsKeymapFeature(c.Execute, ExtendedKeysFeature) {
+			return Document{}, unverified
+		}
 	}
 	return doc, nil
+}
+
+// Only the selected profile and its referenced macros are compiled by the
+// window. Keep the full document intact for editing and validate writes separately.
+func (d Document) supportsSelectedControls(p Profile) bool {
+	refs := make(map[string]bool)
+	for _, b := range p.Bindings {
+		if b.Action.Type == "macroRef" {
+			refs[b.Action.MacroID] = true
+		}
+	}
+	selected := Document{Profiles: []Profile{p}}
+	for _, macro := range d.Macros {
+		if refs[macro.ID] {
+			selected.Macros = append(selected.Macros, macro)
+		}
+	}
+	return selected.supportsMacroControls(nil)
 }
