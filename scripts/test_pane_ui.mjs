@@ -1562,6 +1562,19 @@ test('custom dimensions keep a manual DPI while typing a new height', async () =
   assert.deepEqual(patches(), [[0, { width: 1600, height: 800, dpi: 240 }]]);
 });
 
+test('custom dimensions save a fixed DPI even when it matches the new automatic value', async () => {
+  const setHeight = await openCustomDisplay();
+  await pick(T.set.dpi, 240);
+  await setHeight('700');
+  await click(button('保存'));
+  assert.deepEqual(patches(), [[0, { width: 1600, height: 700, dpi: 240 }]]);
+
+  await setHeight('900');
+  assert.equal(control(T.set.dpi).value, '240');
+  await click(button('保存'));
+  assert.deepEqual(patches()[1], [0, { width: 1600, height: 900 }]);
+});
+
 test('leaving custom discards the draft edges before saving a preset', async () => {
   await show(next(0));
   openPane({ id: 0 });

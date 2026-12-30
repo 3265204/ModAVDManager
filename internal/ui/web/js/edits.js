@@ -53,18 +53,23 @@ const all = new Map(kept?.all); // index -> {setting: value}
 const saving = new Set();
 const own = (i) => all.get(i) || {};
 
-// What saving the other edits alone would give this field. Automatic DPI follows the new height.
-function unedited(inst, key) {
-  if (key === 'dpi' && !inst.config?.dpi_setting && valueOf(inst, 'resolution') === 0) {
+export function valueOf(inst, key) {
+  const mine = own(inst.index);
+  if (key === 'dpi' && mine.dpi == null && !inst.config?.dpi_setting && valueOf(inst, 'resolution') === 0) {
     return customDPI(valueOf(inst, 'height'));
   }
-  return saved(inst, key);
+  return mine[key] ?? saved(inst, key);
 }
 
-export function valueOf(inst, key) {
-  return own(inst.index)[key] ?? unedited(inst, key);
+// For a custom canvas a DPI in the draft is a fixed choice. The saved setting is 0
+// for automatic, even when the preview happens to show the same number.
+function differs(inst, key) {
+  const previous = key === 'dpi' && valueOf(inst, 'resolution') === 0
+    ? inst.config?.dpi_setting ?? 0
+    : saved(inst, key);
+  return own(inst.index)[key] !== previous;
 }
-export const changed = (inst) => Object.keys(own(inst.index)).filter((key) => own(inst.index)[key] !== unedited(inst, key));
+export const changed = (inst) => Object.keys(own(inst.index)).filter((key) => differs(inst, key));
 export const isSaving = (i) => saving.has(i);
 
 // The limit of the storage can only grow; a new one that has not come true yet may still be taken back to the real size.
@@ -94,20 +99,15 @@ export function change(inst, key, value) {
     else if (mine.dpi === usual) delete mine.dpi;
   }
   all.set(inst.index, mine);
-  prune(inst, key);
+  prune(inst);
   update();
 }
 
 // Keep edits while saving: the old value may be what the user wants back.
-function prune(inst, edited) {
+function prune(inst) {
   if (saving.has(inst.index)) return;
   const mine = own(inst.index);
-  const resizing = !inst.config?.dpi_setting && mine.height != null && mine.height !== saved(inst, 'height');
-  for (const key of Object.keys(mine)) {
-    // A partly typed height can temporarily give the same automatic DPI as a manual choice.
-    if (key === 'dpi' && edited !== key && resizing) continue;
-    if (mine[key] === unedited(inst, key)) delete mine[key];
-  }
+  for (const key of Object.keys(mine)) if (!differs(inst, key)) delete mine[key];
 }
 
 export function discard(i) {
@@ -162,8 +162,7 @@ export async function save(inst) {
   update();
   try {
     const r = await patch(i, sent);
-    // A custom size also applies the automatic DPI when it matches the chosen value.
-    const applied = (key) => key in sent || ('width' in sent && (key === 'resolution' || key === 'dpi'));
+    const applied = (key) => key in sent || (key === 'resolution' && 'width' in sent);
     // what was changed meanwhile stays a change
     all.set(i, Object.fromEntries(Object.entries(own(i)).filter(([key, value]) => !applied(key) || submitted[key] !== value)));
     return r;
