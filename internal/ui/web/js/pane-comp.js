@@ -158,7 +158,13 @@ export const comp = {
         const classic = S.loadError || showClassicOptions(S.list);
         optBad.set(S.componentsError ? { tone: 'err', title: T.comp.optBad, text: [S.componentsError.message, S.componentsError.advice].filter(Boolean).join('\n') } : null);
         const extra = (S.components?.components || []).filter((p) => p.optional && p.id !== 'play-store' && p.id !== 'kernelsu');
-        own.set(extra.map((p) => ({ key: p.id, name: T.comp.own[p.id]?.[0] || p.name || p.id, note: T.comp.own[p.id]?.[1], value: [p.version, p.build].filter(Boolean).join(' · '), ok: p.installed, ...(!p.installed && { tag: T.val.no }) })));
+        // InstallerX is of use where an instance has it, not by being in the package. An Android 14 instance does not say
+        // which installer it has, and one that is starting does not know yet: with one of those there is no number to give.
+        const insts = S.list?.instances || [];
+        const told = insts.length > 0 && insts.every((inst) => ['installerx', 'stock'].includes(inst.installer?.actual));
+        const users = insts.filter((inst) => inst.installer?.actual === 'installerx').length;
+        const inUse = { value: !told ? '' : users ? T.comp.used(users) : T.comp.unused, ok: false };
+        own.set(extra.map((p) => ({ key: p.id, name: T.comp.own[p.id]?.[0] || p.name || p.id, note: T.comp.own[p.id]?.[1], value: [p.version, p.build].filter(Boolean).join(' · '), ok: p.installed, ...(!p.installed ? { tag: T.val.no } : p.id === 'installer' && inUse) })));
         shop.set(!!classic && !!S.components?.play_store);
         ksu.set(!!classic && ksuOffered());
         for (const id of Object.keys(frames)) frames[id].set(frameRuntimes().find((x) => x.id === id));
