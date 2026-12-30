@@ -39,7 +39,14 @@ func TestCustomDisplaySurvivesBoot(t *testing.T) {
 	for _, tc := range []struct {
 		size        DisplaySize
 		preset, dpi int
-	}{{DisplaySize{1600, 900}, 0, 280}, {DisplaySize{1024, 600}, 0, 240}, {DisplaySize{900, 1600}, 0, 280}, {DisplaySize{1280, 720}, 720, 240}, {DisplaySize{1920, 1080}, 1080, 280}} {
+	}{
+		{DisplaySize{1600, 900}, 0, 280},
+		{DisplaySize{1024, 600}, 0, 240},
+		{DisplaySize{900, 1600}, 0, 280},
+		{DisplaySize{720, 720}, 0, 240},
+		{DisplaySize{1280, 720}, 720, 240},
+		{DisplaySize{1920, 1080}, 1080, 280},
+	} {
 		t.Run(tc.size.String(), func(t *testing.T) {
 			r, err := root.New(t.TempDir())
 			if err != nil {
