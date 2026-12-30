@@ -1694,8 +1694,8 @@ func nextTemplateHas(key string) bool {
 	keys, limited := map[engine.ProcessModel][]string{
 		engine.LinuxNextProcess: {KeyNextHostComposer, KeyNextSystemGPUMem, KeyNextGPUCheck, KeyNextKernelSU, KeyNextLinkerAlias,
 			KeyNextTranslator, KeyCaptivePortalHTTPSURL, KeyNextRenderMode, KeyNextGraphics,
-			KeyNextSoCMaker, KeyNextSoCModel, KeyNextGLVendor, KeyNextGLRenderer},
-		engine.DarwinNextProcess: {KeyCaptivePortalHTTPSURL},
+			KeyNextSoCMaker, KeyNextSoCModel, KeyNextGLVendor, KeyNextGLRenderer, KeyResolution},
+		engine.DarwinNextProcess: {KeyCaptivePortalHTTPSURL, KeyResolution},
 	}[engine.Next.Runtime().Process]
 	o, _ := optionOf(key)
 	return slices.Contains(keys, key) || !limited && !o.classicOnly && key != KeyNextLinkerAlias && key != KeyNextGraphics
