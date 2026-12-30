@@ -12,6 +12,8 @@ type EngineCaps struct {
 	ForceStop bool `json:"force_stop"`
 	// WindowShow: the window of a running instance can be shown, or opened when it has none.
 	WindowShow bool `json:"window_show"`
+	// WindowHide: an existing window can be hidden without ending its session.
+	WindowHide bool `json:"window_hide"`
 	// WindowDetach: the window can be closed while the instance runs on in the background.
 	WindowDetach bool `json:"window_detach"`
 	// WindowFPS: the window can draw the Android frame rate (show_window_fps).

@@ -287,7 +287,7 @@ func TestSpecDataDisk(t *testing.T) {
 func TestEngineCapsOfEveryHost(t *testing.T) {
 	linuxNext := []string{"known", "boot", "resume", "force_stop", "window_fps", "device_profile", "disk.info"}
 	windowsNext := []string{"known", "clone", "boot", "resume", "play_store", "app_proxy", "proxy_next_boot", "app_keepalive", "diagnostics",
-		"keymap_manage", "storage_dir", "force_stop", "window_show", "window_detach", "window_fps", "app_root", "device_profile", "smart_memory_optimization",
+		"keymap_manage", "storage_dir", "force_stop", "window_show", "window_hide", "window_detach", "window_fps", "app_root", "device_profile", "smart_memory_optimization",
 		"disk.info", "disk.compact", "disk.trim", "disk.download_disk", "disk.grow"}
 	named := map[string]bool{}
 	for _, tc := range []struct {
@@ -300,12 +300,12 @@ func TestEngineCapsOfEveryHost(t *testing.T) {
 	}{
 		{"windows next", root.WindowsPlatform(), "", false, engine.Next, windowsNext},
 		{"windows classic", root.WindowsPlatform(), "", false, engine.Classic, []string{"known", "clone", "boot", "resume", "bridge", "play_store", "kernelsu",
-			"guest_lib_patches", "app_proxy", "app_keepalive", "diagnostics", "gles32", "keymap", "keymap_manage", "force_stop", "window_show",
+			"guest_lib_patches", "app_proxy", "app_keepalive", "diagnostics", "gles32", "keymap", "keymap_manage", "force_stop", "window_show", "window_hide",
 			"disk.info", "disk.compact", "disk.trim", "disk.download_disk", "disk.grow"}},
 		{"linux next", root.LinuxPlatform(), ":1", false, engine.Next, append([]string{"window_show", "window_detach"}, linuxNext...)},
 		{"linux next without display", root.LinuxPlatform(), "", true, engine.Next, linuxNext},
 		{"linux classic", root.LinuxPlatform(), ":1", false, engine.Classic, nil},
-		{"macos next", root.DarwinPlatform(), "", true, engine.Next, []string{"known", "boot", "resume", "window_show", "window_detach", "disk.info"}},
+		{"macos next", root.DarwinPlatform(), "", true, engine.Next, []string{"known", "boot", "resume", "window_show", "window_hide", "window_detach", "disk.info"}},
 		{"macos next without cgo", root.DarwinPlatform(), "", false, engine.Next, []string{"known", "boot", "resume", "disk.info"}},
 		{"macos classic", root.DarwinPlatform(), "", true, engine.Classic, nil},
 	} {
@@ -342,7 +342,7 @@ func TestEngineCapsOfEveryHost(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"force_stop", "window_show", "window_detach", "window_fps", "app_root", "device_profile"} {
+	for _, name := range []string{"force_stop", "window_show", "window_hide", "window_detach", "window_fps", "app_root", "device_profile"} {
 		if !strings.Contains(string(b), `"`+name+`":false`) {
 			t.Errorf("%s is left out when false, which reads as an older manager: %s", name, b)
 		}

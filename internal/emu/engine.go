@@ -159,6 +159,7 @@ func engineCapsOn(p root.Platform, k engine.Kind, nativeDarwin bool) EngineCaps 
 	caps := EngineCaps{
 		ForceStop:       hostOK && forceStopSupported(spec.Runtime),
 		WindowShow:      hostOK && windowShowSupported(p, spec.Runtime, nativeDarwin),
+		WindowHide:      hostOK && WindowHideSupported(p) && windowShowSupported(p, spec.Runtime, nativeDarwin),
 		WindowDetach:    hostOK && windowDetachSupported(p, spec.Runtime, nativeDarwin),
 		WindowFPS:       hostOK && windowFPSSupported(spec.Runtime),
 		AppRoot:         hostOK && approot.Supported(spec.Runtime),
