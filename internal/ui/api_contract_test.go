@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"modavd/internal/buildinfo"
+	"modavd/internal/emu"
 	"modavd/internal/root"
 	"modavd/internal/testutil"
 )
@@ -215,13 +216,24 @@ func TestInfoReportsAPIVersion(t *testing.T) {
 	w := httptest.NewRecorder()
 	(&server{root: r, mgr: &gameStartBackend{}}).handleInfo(w, httptest.NewRequest(http.MethodGet, "/api/info", nil))
 	var info struct {
-		Protocol   int `json:"protocol"`
-		APIVersion int `json:"api_version"`
+		Protocol          int   `json:"protocol"`
+		APIVersion        int   `json:"api_version"`
+		InstallNewPackage bool  `json:"install_new_package"`
+		LiveTouch         bool  `json:"live_touch"`
+		GameSessions      bool  `json:"game_sessions"`
+		APKDialog         bool  `json:"apk_dialog"`
+		WindowStart       *bool `json:"window_start"`
 	}
 	if err := json.Unmarshal(w.Body.Bytes(), &info); err != nil || w.Code != http.StatusOK {
 		t.Fatalf("GET /api/info: %d %s (%v)", w.Code, w.Body, err)
 	}
-	if info.APIVersion != buildinfo.HTTPAPIVersion || info.Protocol != buildinfo.Protocol {
+	sessions := emu.GameSessionsSupported()
+	if info.LiveTouch != (sharedMemoryScreenshots && emu.CanTouch("next")) ||
+		info.GameSessions != (sessions && !HeadlessHost()) || info.APKDialog != apkDialog ||
+		info.WindowStart == nil || *info.WindowStart != emu.WindowStartReady(r, sessions) {
+		t.Fatalf("GET /api/info capabilities: %s", w.Body)
+	}
+	if !info.InstallNewPackage || info.APIVersion != buildinfo.HTTPAPIVersion || info.Protocol != buildinfo.Protocol {
 		t.Fatalf("info = %+v", info)
 	}
 }

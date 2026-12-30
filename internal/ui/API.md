@@ -41,6 +41,7 @@
 | 重做失败的新建、复制 | `POST /api/instances/{i}/resume`、`POST /api/instances/{i}/clone` |
 | 开机、关机 | `POST /api/instances/{i}/start`、`POST /api/instances/{i}/stop` |
 | 装应用、列应用、打开应用 | `POST /api/instances/{i}/install`、`POST /api/instances/{i}/install/pick`、`POST /api/instances/{i}/launch`、`GET /api/instances/{i}/packages`、`GET /api/instances/{i}/apps`、`GET /api/app-icons/{hash}` |
+| 仅首次安装指定包名的应用 | `POST /api/instances/{i}/install-new/{package}` | `GET /api/info` → `install_new_package` |
 | 截图、点击输入 | `GET /api/instances/{i}/screenshot`、`POST /api/instances/{i}/screenshot`、`POST /api/instances/{i}/input` |
 | 日志 | `GET /api/instances/{i}/log` |
 | 数据盘 | `GET /api/instances/{i}/disk`、`POST /api/instances/{i}/disk-compact`、`POST /api/instances/{i}/disk-reclaim` |
@@ -213,7 +214,7 @@ GET `/api/keymap/vendor-sources?vendor=ldplayer` 列出安装，带 `sourceInsta
 
 | 方法 | 路径 | 请求 | 返回 |
 | --- | --- | --- | --- |
-| GET | `/api/info` | | `{"version","protocol","api_version","root":RootInfo,"live_screenshots":bool,"live_touch"?:bool,"bug_report_supported":bool,"host_gpu_supported"?:bool,"game_sessions"?:bool,"apk_dialog"?:bool,"window_start":bool}`。`window_start` 为 `true` 时，不带 `headless` 的开机现在会打开窗口：Windows 总是 `true`；Linux 要有 X11 或 XWayland，并装好窗口程序；macOS 要绑定独立窗口并通过签名校验（为此只在这里给出，实例列表里没有）。`apk_dialog` 为 `true` 时可以用 `POST /api/instances/{i}/install/pick`（仅 Windows）；`host_gpu_supported` 为 `true` 表示支持按实例选择宿主机物理显卡（仅 Windows） |
+| GET | `/api/info` | | `{"version","protocol","api_version","root":RootInfo,"live_screenshots":bool,"live_touch"?:bool,"bug_report_supported":bool,"host_gpu_supported"?:bool,"game_sessions"?:bool,"apk_dialog"?:bool,"install_new_package"?:bool,"window_start":bool}`。`window_start` 为 `true` 时，不带 `headless` 的开机现在会打开窗口：Windows 总是 `true`；Linux 要有 X11 或 XWayland，并装好窗口程序；macOS 要绑定独立窗口并通过签名校验（为此只在这里给出，实例列表里没有）。`apk_dialog` 为 `true` 时可以用 `POST /api/instances/{i}/install/pick`（仅 Windows）；`host_gpu_supported` 为 `true` 表示支持按实例选择宿主机物理显卡（仅 Windows） |
 | GET | `/api/usage` | | 存储用量，与 `modavd usage --json` 的 `data` 相同 |
 | GET | `/api/locale` | | `{"language","preference","system","languages":[{code,name}],"messages"}`：管理器现在用的语言（`zh-CN` / `en`）、设置里选的（`auto` 是跟随系统）、跟随系统时会选哪种、可选的语言，以及页面自己那部分字符串的译文（键是中文原文，中文时是 `{}`）。后端发给页面的文字（错误、进度、日志、检查项）已经按 `language` 翻好；命令行 `--json`、MCP、日志和问题包不翻，照旧是中文 |
 | PUT | `/api/locale` | `{preference: "auto"\|"zh-CN"\|"en"}` | 同上；记进这个 Windows 用户的 `%LOCALAPPDATA%\ModAVD\language.json`（命令行也按它选），管理器马上换语言，页面随后重新加载。之后在 Windows 上打开的新引擎窗口带上 `MODAVD_LANG=<language>`，已经打开的窗口不变 |
@@ -245,6 +246,7 @@ GET `/api/keymap/vendor-sources?vendor=ldplayer` 列出安装，带 `sourceInsta
 | POST | `/api/instances/{i}/import-game` | `player`、`source`、`installation`（`adb` 必填，其他来源可选）、`games`（每项含 `package`、可选的相对资源路径数组 `data` 和可选的布尔值 `overwrite`，默认 `false`） | 202 `Job`，目标为开机的实例。结果按游戏列出 `package`、`apk_bytes`、`resource_bytes`。ADB 直连传输中跳过了不可读文件、符号链接或特殊文件时，`skipped_files` 返回其数量。公开数据原样复制，不检查或转换游戏内部格式。进度见下「Job」：开始搬之前有一条 `step` 为 `estimate` 的、带 `estimate`（预计用时，秒）；搬字节时（`copy`）带 `speed`（字节/秒）和 `remaining`（整个导入还剩多少秒），这一条的 `message` 末尾也带「，剩余约 N 分钟」（「操作记录」展开后显示 `message`）；装安装包（`install`）和开机、关机这些不搬字节的阶段不带。MuMu、雷电和 ADB 直连来源也一样：开始搬以前先把所有应用的大小量完（估算量过的不用，一定重新量），打出整个导入的预计用时（`estimate` 那一条），进行中的剩余时间和进度条（`done` / `total`）按整个批量算。导入完成后，这次量到的速度记进根目录的 `mas-avd.json`（`importSpeed`），下一次预计用时用它；失败、取消或太小的导入不更新。 |
 | POST | `/api/instances/{i}/install` | `multipart/form-data`，文件字段 `apk` | 202 `Job`。服务端存到根目录的 `downloads\upload-*`，任务结束删掉；开始前检查所在磁盘的剩余空间，不够回 `precheck_failed`。没传完或被拒绝时，先读完页面还在发的内容再回错误 |
 | POST | `/api/instances/{i}/install/pick` | `{}`，仅限 Windows | 在这台电脑上打开系统的文件选择框，选中的 APK 直接从原位置安装，不复制。选好后回 202 `Job`（和 `install` 相同），取消回 200 `{}`。请求不能带路径；已经开着一个选择框时回 409 `busy` |
+| POST | `/api/instances/{i}/install-new/{package}` | `multipart/form-data`, `apk` | 要求 `/api/info` 的 `install_new_package: true`。与 `install` 同样上传单个 APK，返回 202 `Job`。路径中的 `package` 必须是完整包名。主机和安卓均核对包名，拒绝覆盖。失败时 `error.details.reason` 可为 `package_mismatch` 或 `package_already_installed`。不支持或失败时不要退回普通安装。 |
 | GET | `/api/instances/{i}/disk` | | `DiskDetailsResult`：数据盘的大小与稀疏属性（覆盖层和后备盘的逻辑大小、宿主占用、稀疏）。只读 qcow2 文件头和宿主文件属性，不拿实例启动锁，也不运行 `qemu-img check`，所以看详情不会挡住开机；打开实例页的详情时才读，列表轮询不调用。要已分配、可回收这类完整检查结果，用 `modavd disk <i> info` |
 | POST | `/api/instances/{i}/disk-compact` | `{}` | 202 `Job`（`kind` 是 `disk-compact`）：整理已关机实例的数据盘文件；预估收益不足时跳过重写；实例没关机时任务失败，code 是 `busy`；结果是 `DiskCompactResult` |
 | POST | `/api/instances/{i}/disk-reclaim` | `{yes?: bool}` | 202 `Job`（`kind` 是 `disk-reclaim`）：一次做完手动整理。实例关着就后台无头开机、回收并等客体回收做完、正常关机、整理，保持关机；实例开着时要 `yes: true` 才关机，做完按原来的方式（带窗口或无头）开回来，不带就任务失败，code 是 `busy`。整理失败或不被支持时也会先开回来，任务仍以失败结束。引擎不支持回收时任务以 `unsupported` 失败，不开机。等回收最多 5 分钟，到点照常整理，结果里标没确认完成。开机没有 root 时（新引擎 Play 实例关了 KernelSU）不回收：关着的直接整理，开着的不回收、关机整理后再开回来，结果的 `reclaim_skipped` 和 `reclaim_message` 写明原因。结果是 `DiskReclaimResult` |

@@ -39,13 +39,27 @@ type infoView struct {
 	BugReportSupported bool         `json:"bug_report_supported"`
 	HostGPUSupported   bool         `json:"host_gpu_supported,omitempty"`
 	GameSessions       bool         `json:"game_sessions,omitempty"`
+	InstallNewPackage  bool         `json:"install_new_package,omitempty"`
 	APKDialog          bool         `json:"apk_dialog,omitempty"` // POST …/install/pick works here
 	WindowStart        bool         `json:"window_start"`         // a start without headless opens a window now
 }
 
 func (s *server) handleInfo(w http.ResponseWriter, r *http.Request) {
 	sessions := emu.GameSessionsSupported()
-	writeJSON(w, http.StatusOK, infoView{buildinfo.Version, buildinfo.Protocol, buildinfo.HTTPAPIVersion, s.mgr.RootInfo(), sharedMemoryScreenshots, sharedMemoryScreenshots && emu.CanTouch("next"), diagCheckBugReport() == nil, emu.HostGPUSupported(), sessions && !HeadlessHost(), apkDialog, emu.WindowStartReady(s.root, sessions)})
+	writeJSON(w, http.StatusOK, infoView{
+		Version:            buildinfo.Version,
+		Protocol:           buildinfo.Protocol,
+		APIVersion:         buildinfo.HTTPAPIVersion,
+		Root:               s.mgr.RootInfo(),
+		LiveScreenshots:    sharedMemoryScreenshots,
+		LiveTouch:          sharedMemoryScreenshots && emu.CanTouch("next"),
+		BugReportSupported: diagCheckBugReport() == nil,
+		HostGPUSupported:   emu.HostGPUSupported(),
+		GameSessions:       sessions && !HeadlessHost(),
+		InstallNewPackage:  true,
+		APKDialog:          apkDialog,
+		WindowStart:        emu.WindowStartReady(s.root, sessions),
+	})
 }
 
 func (s *server) handleList(w http.ResponseWriter, r *http.Request) {

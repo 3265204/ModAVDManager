@@ -308,6 +308,11 @@ func (f *fakeManager) InstallAPK(ctx context.Context, i int, apkPath string) (*e
 	return &emu.InstallResult{Index: i, APK: apkPath, Output: "Success"}, nil
 }
 
+func (f *fakeManager) InstallNewAPK(_ context.Context, i int, apkPath, pkg string) (*emu.InstallResult, error) {
+	f.record("install-new " + itoa(i) + " " + pkg + " " + apkPath)
+	return &emu.InstallResult{Index: i, APK: apkPath, Package: pkg, Output: "Success"}, nil
+}
+
 func (f *fakeManager) LaunchApp(ctx context.Context, i int, t emu.AppTarget) (*emu.LaunchResult, error) {
 	f.record("launch " + itoa(i) + " " + t.String())
 	if f.launch != nil {
