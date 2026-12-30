@@ -494,7 +494,7 @@ func formatCreate(w io.Writer, in *emu.InstanceInfo) {
 }
 
 // appliedOrder is the order changes are listed in; unknown keys follow alphabetically.
-var appliedOrder = []string{"title", "memory_mb", "cpu", "fps", "resolution", "dpi", "orientation", "data_partition_gb"}
+var appliedOrder = []string{"title", "memory_mb", "cpu", "fps", "resolution", "width", "height", "dpi", "orientation", "data_partition_gb"}
 
 func appliedParts(applied map[string]any) []string {
 	keys := make([]string, 0, len(applied))
@@ -532,6 +532,10 @@ func appliedParts(applied map[string]any) []string {
 			parts = append(parts, fmt.Sprintf("核数 %v", v))
 		case "fps":
 			parts = append(parts, fmt.Sprintf("帧率 %v", v))
+		case "width":
+			parts = append(parts, fmt.Sprintf("分辨率 %v×%v", v, applied["height"]))
+		case "height":
+			// Shown with width.
 		case "resolution":
 			parts = append(parts, fmt.Sprintf("分辨率 %vp", v))
 		case "dpi":

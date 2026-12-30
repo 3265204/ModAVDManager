@@ -258,6 +258,7 @@ type CreateRequest struct {
 	DataEncryption *string
 	FPS            *int
 	Resolution     *int
+	Size           *avd.DisplaySize
 	DPI            *int    // nil / 0 = the resolution's density; else one of avd.DPIChoices
 	Orientation    *string // nil = landscape; "landscape" / "portrait"
 	// NoBridge: no execution bridge (bridge.go), recorded for good. By default a new instance gets the bridge's boot
@@ -298,6 +299,7 @@ type UpdateRequest struct {
 	CPU        *int
 	FPS        *int
 	Resolution *int
+	Size       *avd.DisplaySize
 	// DPI (0 = follow the resolution) and Orientation ("landscape" / "portrait") from the next boot; see
 	// avd.UpdateOptions.
 	DPI         *int

@@ -27,8 +27,9 @@ import (
 
 // A v1 reader ignores unknown settings. Use a version it rejects for a non-default disk.
 const (
-	Version          = 1
-	plaintextVersion = 2
+	Version              = 1
+	plaintextVersion     = 2
+	customDisplayVersion = 3
 )
 const MaxDisk = 512 << 30
 const maxMan = 16 << 10
@@ -47,6 +48,8 @@ type Settings struct {
 	CPU            int    `json:"cpu"`
 	FPS            int    `json:"fps"`
 	Resolution     int    `json:"resolution"`
+	Width          int    `json:"width,omitempty"`
+	Height         int    `json:"height,omitempty"`
 	DPI            int    `json:"dpi"`
 	Orientation    string `json:"orientation"`
 	DataGB         int    `json:"data_gb"`
@@ -56,6 +59,15 @@ type Settings struct {
 
 // Only v1 permits a missing mode, for archives written before the setting existed.
 func (s Settings) archiveVersion() int {
+	// Versions 1 and 2 would silently ignore width and height.
+	if s.Width != 0 || s.Height != 0 {
+		size := avd.DisplaySize{Width: s.Width, Height: s.Height}
+		if s.Resolution != 0 || !size.Valid() || size.Preset() != 0 ||
+			(s.DataEncryption != avd.DataEncryptionEncrypted && s.DataEncryption != avd.DataEncryptionNone) {
+			return 0
+		}
+		return customDisplayVersion
+	}
 	switch s.DataEncryption {
 	case "", avd.DataEncryptionEncrypted:
 		return Version

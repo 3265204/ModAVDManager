@@ -1,4 +1,5 @@
 {
+  "macOS 窗口无法显示 %d×%d。请使用后台模式，或将每边设为不超过 2400 且总像素不超过 2592000，关机后再启动": "The macOS window cannot display %d×%d. Use headless mode or choose at most 2400 per side and 2592000 pixels in total, then cold boot.",
   "这台实例不支持实时触摸": "Live touch is not supported on this instance",
   "最多同时按住 %d 根手指": "At most %d fingers can be down at once",
   "触摸未能发送到实例": "The touch could not be sent to the instance",
@@ -910,7 +911,7 @@
   "可用（%s %s）": "usable (%s %s)",
   "可用（HVF；macOS %s）": "usable (HVF; macOS %s)",
   "各组 L3 空余核数 %v 都不够 %d 个 vCPU，不绑核": "Free cores in every L3 group %v are fewer than the %d vCPUs needed; not pinning cores",
-  "启动 ModAVD 实例 %d（%s，%dp %d Hz，%d MB / %s 核，%s%s，ANDROID_EMU_VK_HIDE_REBAR=%s%s）: emulator %s": "Starting ModAVD instance %d (%s, %dp %d Hz, %d MB / %s cores, %s%s, ANDROID_EMU_VK_HIDE_REBAR=%s%s): emulator %s",
+  "启动 ModAVD 实例 %d（%s，%d×%d %d Hz，%d MB / %s 核，%s%s，ANDROID_EMU_VK_HIDE_REBAR=%s%s）: emulator %s": "Starting ModAVD instance %d (%s, %d×%d %d Hz, %d MB / %s cores, %s%s, ANDROID_EMU_VK_HIDE_REBAR=%s%s): emulator %s",
   "启动 ModAVD 实例 %d（新引擎，无头（-no-window），%d MB / %s 核，%s，ANDROID_EMU_VK_HIDE_REBAR=%s%s）: emulator %s": "Starting ModAVD instance %d (new engine, headless (-no-window), %d MB / %s cores, %s, ANDROID_EMU_VK_HIDE_REBAR=%s%s): emulator %s",
   "启动预读": "launch prefetch",
   "回收磁盘空间": "reclaiming disk space",

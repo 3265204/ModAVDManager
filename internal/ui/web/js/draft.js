@@ -9,7 +9,7 @@ import { api } from './api.js';
 import { carry } from './carry.js';
 import { S, hostCan, instance, update } from './store.js';
 import { bootGate, bootGateFetch, bootGateHint } from './bootgate.js';
-import { defaultOf, DPI_OF } from './edits.js';
+import { defaultOf, DPI_OF, validDimensions, customDPI } from './edits.js';
 import { defaultName, fmtMem } from './format.js';
 import { whyTask } from './receipts.js';
 import { runCheck } from './panels.js';
@@ -38,7 +38,7 @@ export function startDraft() {
   if (!S.list || d) return;
   const like = likeInstance();
   const usual = (key) => defaultOf(like, key);
-  d = { name: '', storage: '', count: 1, memory_mb: usual('memory_mb'), cpu: usual('cpu'), fps: usual('fps'), resolution: 1080, dpi: DPI_OF.get(1080), orientation: 'landscape',
+  d = { name: '', storage: '', count: 1, memory_mb: usual('memory_mb'), cpu: usual('cpu'), fps: usual('fps'), resolution: 1080, width: '1600', height: '900', dpi: DPI_OF.get(1080), orientation: 'landscape',
     disk: 'auto', gb: '64', encrypt: false, wrong: null, missing: null, busy: '', made: null };
   update();
 }
@@ -54,7 +54,11 @@ export function dropDraft() {
 export function setDraft(key, value) {
   if (!d || d.busy) return;
   d[key] = value;
-  if (key === 'resolution') d.dpi = DPI_OF.get(value); // it comes with its usual density
+  if (key === 'resolution') d.manualDPI = false;
+  if (key === 'dpi') d.manualDPI = true;
+  if (key === 'resolution' || (key === 'height' && !d.manualDPI)) {
+    d.dpi = DPI_OF.get(d.resolution) ?? customDPI(d.height);
+  }
   d.wrong = null; // that was said about another choice
   update();
 }
@@ -70,12 +74,13 @@ export function autoName() {
 }
 
 const sized = () => fixedDisk() || d.disk === 'manual';
+export const badDisplay = () => d.resolution === 0 && !validDimensions(d.width, d.height);
 export const badSize = () => sized() && !(/^\d+$/.test(d.gb.trim()) && Number(d.gb) >= GB_MIN && Number(d.gb) <= GB_MAX);
 
 // what the card says about it. plain: nothing but the memory and the processor differs from the usual
 export function summary() {
   const n = countOf();
-  const more = [d.resolution !== 1080 && d.resolution + 'p', d.orientation === 'portrait' && T.set.port, sized() && !badSize() && T.draft.limit(Number(d.gb)), d.encrypt && T.draft.enc, n > 1 && T.unit.sets(n)].filter(Boolean);
+  const more = [d.resolution === 0 ? d.width + ' × ' + d.height : d.resolution !== 1080 && d.resolution + 'p', d.orientation === 'portrait' && T.set.port, sized() && !badSize() && T.draft.limit(Number(d.gb)), d.encrypt && T.draft.enc, n > 1 && T.unit.sets(n)].filter(Boolean);
   if (fixedDisk() && d.gb === '64' && more.length === 1) more.length = 0; // every one has a limit there
   return { plain: !more.length && d.fps === defaultOf(likeInstance(), 'fps'), text: [T.card.cfg(d.cpu, fmtMem(d.memory_mb, ''), d.fps), ...more].join(' · ') };
 }
@@ -113,7 +118,7 @@ function verdict(report) {
 // make: ask for it. The components are looked at right before, whatever the last check said; nothing can be changed meanwhile.
 // Answers false when it could not be: why is in draft().wrong or in obstacle(), and everything chosen is still there.
 export async function make() {
-  if (!d || d.busy || badSize() || obstacle()) return false;
+  if (!d || d.busy || badSize() || badDisplay() || obstacle()) return false;
   const mine = d;
   const engine = next() ? 'next' : 'classic';
   Object.assign(mine, { busy: 'check', wrong: null, missing: null, count: countOf() });
@@ -134,7 +139,9 @@ export async function make() {
     mine.busy = 'send';
     const name = mine.name.trim();
     const res = await api.post('/api/instances', {
-      memory_mb: mine.memory_mb, cpu: mine.cpu, fps: mine.fps, engine, title: name || undefined, resolution: mine.resolution, dpi: mine.dpi,
+      memory_mb: mine.memory_mb, cpu: mine.cpu, fps: mine.fps, engine, title: name || undefined,
+      dpi: mine.resolution === 0 && !mine.manualDPI ? undefined : mine.dpi,
+      ...(mine.resolution === 0 ? { width: Number(mine.width), height: Number(mine.height) } : { resolution: mine.resolution }),
       orientation: mine.orientation === 'portrait' ? 'portrait' : undefined,
       data_partition_gb: sized() ? Number(mine.gb) : undefined, // no size: it grows by itself
       storage_dir: canChooseStorage() ? mine.storage?.trim() || undefined : undefined,

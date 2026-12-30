@@ -30,6 +30,9 @@ func (m *Manager) Update(ctx context.Context, i int, req UpdateRequest) (*Update
 	if err := requireLifecycle(); err != nil {
 		return nil, err
 	}
+	if _, err := avd.ValidateDisplay(req.Resolution, req.Size); err != nil {
+		return nil, err
+	}
 	in, err := m.instance(i)
 	if err != nil {
 		return nil, err
@@ -184,10 +187,10 @@ func (m *Manager) Update(ctx context.Context, i int, req UpdateRequest) (*Update
 			return nil, err
 		}
 	}
-	if req.Title != nil || req.MemoryMB != nil || req.CPU != nil || req.FPS != nil || req.Resolution != nil || req.DPI != nil ||
+	if req.Title != nil || req.MemoryMB != nil || req.CPU != nil || req.FPS != nil || req.Resolution != nil || req.Size != nil || req.DPI != nil ||
 		req.Orientation != nil || req.DataPartitionGB != nil || req.DataDiskAuto || req.Sound != nil || req.DeviceNames.Changed() || req.GraphicsBackend != nil || req.DeviceProfile != nil {
 		options := avd.UpdateOptions{
-			Title: req.Title, MemoryMB: req.MemoryMB, CPU: req.CPU, FPS: req.FPS, Resolution: req.Resolution,
+			Title: req.Title, MemoryMB: req.MemoryMB, CPU: req.CPU, FPS: req.FPS, Resolution: req.Resolution, Size: req.Size,
 			DPI: req.DPI, Orientation: req.Orientation, DataPartitionGB: req.DataPartitionGB,
 			DataDiskAuto: req.DataDiskAuto, Sound: req.Sound, DeviceProfile: req.DeviceProfile, DeviceNames: req.DeviceNames, GraphicsBackend: req.GraphicsBackend,
 		}

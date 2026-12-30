@@ -8,6 +8,7 @@
 # nearest step, 1–14 up to 15, above 60 to 60), also when reading config.ini. ModAVD#153: no data partition size given is 自动扩盘 (256 GB,
 # dataDiskMode "auto"); a given size is dataDiskMode "manual". ModAVD#375 preserves memory and CPU on
 # settings updates that omit those fields. A new instance has sound "window" (avd.DefaultSound).
+# ModAVD/ModAVD#1051 keeps valid custom sizes in their original orientation.
 #
 #   python -I instances_ref.py <job.json> <out.json>
 #
@@ -288,13 +289,9 @@ def remove_instance_meta(root, native_index):
 def display_changes(config):
     width = _int_or_none(config.get("hw.lcd.width")) or 0
     height = _int_or_none(config.get("hw.lcd.height")) or 0
-    portrait = height > width
-    if sorted((width, height)) == [1080, 1920]:
-        width, height, density = 1920, 1080, 280
-    else:
-        width, height, density = 1280, 720, 240
-    if portrait:
-        width, height = height, width
+    if not all(160 <= edge <= 4096 and edge % 2 == 0 for edge in (width, height)):
+        width, height = (720, 1280) if height > width else (1280, 720)
+    density = 240 if min(width, height) <= 720 else 280
     return {
         "hw.lcd.width": str(width),
         "hw.lcd.height": str(height),

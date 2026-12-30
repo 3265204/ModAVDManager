@@ -210,6 +210,13 @@ func (m *Manager) openNextDisplay(ctx context.Context, i int, q host.Process, d 
 		return none, emuboot.NextLeaseBusy(i)
 	}
 
+	inst, err := m.instance(i)
+	if err != nil {
+		return none, err
+	}
+	if err := emuwindow.CheckNextDisplay(inst, true); err != nil {
+		return none, err
+	}
 	r, err := m.reserveDisplay(ctx, l, func() (displayGuest, error) {
 		return m.ADB.NextSession(ctx, i, q)
 	}, d.Launch)

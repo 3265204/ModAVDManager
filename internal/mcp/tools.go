@@ -101,6 +101,11 @@ func resolutionProp(desc string) prop {
 	return prop{"resolution", false, map[string]any{"type": "integer", "enum": avd.ResolutionChoices, "description": desc}}
 }
 
+func edgeProp(name string) prop {
+	return prop{name, false, map[string]any{"type": "integer", "minimum": avd.MinDisplayEdge, "maximum": avd.MaxDisplayEdge, "multipleOf": 2,
+		"description": "Custom canvas in pixels. Supply both width and height instead of resolution. Width must be at least height. Use orientation for portrait."}}
+}
+
 func dpiProp(desc string) prop {
 	return prop{"dpi", false, map[string]any{"type": "integer", "enum": append([]int{0}, avd.DPIChoices...), "description": desc}}
 }
@@ -281,6 +286,7 @@ func toolDefs(caps toolCaps) []*toolDef {
 					"description": "/data encryption of the new instance. Omitted: unencrypted (plaintext) on Windows Next Android 17 Google Play instances, encrypted on any other. encrypted turns encryption on; none on an unsupported instance is an error. Cannot be changed after creation."}},
 				createFPS,
 				resolutionProp("Display preset: 1080 = 1920×1080 / DPI 280 (default), 720 = 1280×720 / DPI 240."),
+				edgeProp("width"), edgeProp("height"),
 				dpiProp("Display density; 0 (default) = the resolution's own (720p 240, 1080p 280)."),
 				orientationProp("landscape (default) or portrait. Automation such as MAA needs landscape."),
 			},
@@ -328,6 +334,9 @@ func toolDefs(caps toolCaps) []*toolDef {
 				if req.Resolution, err = a.optInt("resolution"); err != nil {
 					return nil, err
 				}
+				if req.Size, err = a.displaySize(req.Resolution); err != nil {
+					return nil, err
+				}
 				if req.DPI, err = a.optInt("dpi"); err != nil {
 					return nil, err
 				}
@@ -356,6 +365,7 @@ func toolDefs(caps toolCaps) []*toolDef {
 				fpsProp("New display refresh rate in Hz: 15, 30 or 60. Another value goes to the nearest step below " +
 					"(1-14: 15, above 60: 60); the result's warnings say so."),
 				resolutionProp("Display preset: 1080 = 1920×1080 / DPI 280, 720 = 1280×720 / DPI 240. Preserves orientation and DPI; next boot."),
+				edgeProp("width"), edgeProp("height"),
 				dpiProp("New display density; 0 = the resolution's own again (720p 240, 1080p 280). Next boot."),
 				orientationProp("New orientation: landscape or portrait. Automation such as MAA needs landscape. Next boot."),
 				{"data_partition_gb", false, map[string]any{"type": "integer", "minimum": avd.MinDataPartitionGB,
@@ -393,6 +403,9 @@ func toolDefs(caps toolCaps) []*toolDef {
 				if req.Resolution, err = a.optInt("resolution"); err != nil {
 					return nil, err
 				}
+				if req.Size, err = a.displaySize(req.Resolution); err != nil {
+					return nil, err
+				}
 				if req.DPI, err = a.optInt("dpi"); err != nil {
 					return nil, err
 				}
@@ -413,7 +426,7 @@ func toolDefs(caps toolCaps) []*toolDef {
 				if req.Sound, err = avd.SoundModeJSON(a["sound"]); err != nil {
 					return nil, err
 				}
-				if req.Title == nil && req.MemoryMB == nil && req.CPU == nil && req.FPS == nil && req.Resolution == nil && req.DPI == nil && req.Orientation == nil &&
+				if req.Title == nil && req.MemoryMB == nil && req.CPU == nil && req.FPS == nil && req.Resolution == nil && req.Size == nil && req.DPI == nil && req.Orientation == nil &&
 					req.DataPartitionGB == nil && !req.DataDiskAuto && req.Sound == nil && req.AppKeepalive == nil {
 					return nil, errs.New(errs.Usage, "没有要改的选项：title、memory_mb、cpu、fps、resolution、dpi、orientation、data_partition_gb、data_disk_auto、sound、app_keepalive 至少给一项")
 				}
@@ -803,6 +816,18 @@ func (a args) reqInt(name string) (int, error) {
 		return 0, errs.Newf(errs.Usage, "缺少参数 %s", name)
 	}
 	return *v, nil
+}
+
+func (a args) displaySize(preset *int) (*avd.DisplaySize, error) {
+	width, err := a.optInt("width")
+	if err != nil {
+		return nil, err
+	}
+	height, err := a.optInt("height")
+	if err != nil {
+		return nil, err
+	}
+	return avd.DisplayRequest(preset, width, height)
 }
 
 func (a args) optString(name string) (*string, error) {

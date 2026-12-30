@@ -15,8 +15,8 @@ import { desk, sizeOf } from './desk.js';
 import { SIZES } from './grid.js';
 import { resizeCard } from './arrange.js';
 import { quickRows, moreRows, systemRows, powerRow, removal } from './inst-rows.js';
-import { change, valueOf, changed, patch } from './edits.js';
-import { section, line, toggle, radios, choice, tip, notice, entries, question, saveBar } from './pane-parts.js';
+import { change, valueOf, changed, patch, displayBad } from './edits.js';
+import { section, line, displayDimensions, toggle, radios, choice, tip, notice, entries, question, saveBar } from './pane-parts.js';
 import { loadDiagnostics, frameRuntimes } from './diagnostics.js';
 import { openComponents } from './panels.js';
 import { readModels, modelName } from './pane-model.js';
@@ -77,7 +77,8 @@ export const settings = {
 
     const resTip = tip();
     const dpi = choice(T.set.dpi, edit('dpi', Number));
-    const disp = section(T.set.disp, few('resolution', T.set.res, RESOLUTIONS, Number),
+    const dimensions = displayDimensions((key, value) => change(ctx.inst(), key, value));
+    const disp = section(T.set.disp, few('resolution', T.set.res, [...RESOLUTIONS, ['0', T.set.custom]], Number), ...dimensions.el,
       setting('dpi', T.set.dpi, dpi, (inst, value) => dpi.set(densities(value, inst), value)),
       few('orientation', T.set.dir, DIRECTIONS), resTip.el);
 
@@ -255,7 +256,8 @@ export const settings = {
         rows.host_gpu.show(inst, hostGPU, marks);
         if (!hostGPU) gpuTip.set('');
         fpsBad.set(cfg.fps_invalid && !edited.includes('fps') ? T.set.fpsBad : '');
-        resTip.set(edited.includes('resolution') ? T.set.resTip : '');
+        dimensions.set(valueOf(inst, 'resolution'), valueOf(inst, 'width'), valueOf(inst, 'height'), displayBad(inst));
+        resTip.set(edited.some((k) => ['resolution', 'width', 'height'].includes(k)) ? T.set.resTip : '');
         sound.set(valueOf(inst, 'sound'));
         soundLater.hidden = !marks.has('sound');
         soundTip.set(valueOf(inst, 'sound') === 'window' ? T.set.sndTip : '');

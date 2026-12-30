@@ -56,6 +56,8 @@ The `modavd.toml` template of an instance lists only the switches that work on m
 
 ## Standalone window
 
+The macOS NextDisplay window accepts at most 2400 pixels per edge and 2,592,000 pixels in total. Larger sizes such as 2560×1440 can run headless. If the window refuses to open, use `--headless` or reduce the size and cold boot. Attaching to a running instance checks the current hardware dimensions when available.
+
 The manager does not include the window program `NextDisplay.app`. Build it with the [NextDisplay instructions](https://github.com/ModAVD/ModAVD/blob/main/ports/macos/next-display/README.md) in the ModAVD repository, then bind it to the CLI. The CLI must be a native cgo build for Apple Silicon.
 
 1. Put `NextDisplay.app` in the folder of the CLI executable or in one of its subfolders.

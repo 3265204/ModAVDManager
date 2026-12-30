@@ -2114,3 +2114,31 @@ func TestLifecycleToolErrorDetails(t *testing.T) {
 		}
 	}
 }
+
+func TestCustomResolution(t *testing.T) {
+	h := newHarness(t, nil, nil)
+	h.initialize("2025-11-25")
+	for i, tc := range []struct {
+		tool string
+		args map[string]any
+		fail bool
+	}{
+		{"create_instance", map[string]any{"width": 1600, "height": 900}, false},
+		{"update_instance", map[string]any{"index": 1, "width": 1920, "height": 1200}, false},
+		{"create_instance", map[string]any{"width": 1600}, true},
+		{"create_instance", map[string]any{"width": 1600, "height": 900, "resolution": 720}, true},
+		{"update_instance", map[string]any{"index": 1, "height": 900, "dpi": 320}, true},
+		{"update_instance", map[string]any{"index": 1, "width": 1601, "height": 900}, true},
+	} {
+		if msg, failed, _ := toolText(t, h.call(i+2, tc.tool, tc.args, nil)); failed != tc.fail {
+			t.Fatalf("%s %v: %s", tc.tool, tc.args, msg)
+		}
+	}
+	if len(h.f.creates) != 1 || len(h.f.updates) != 1 {
+		t.Fatal("invalid request reached backend")
+	}
+	c, u := h.f.creates[0], h.f.updates[0]
+	if c.Resolution != nil || c.Size == nil || c.Size.Width != 1600 || c.Size.Height != 900 || u.Resolution != nil || u.Size == nil || u.Size.Width != 1920 || u.Size.Height != 1200 {
+		t.Fatalf("create %v, update %v", c.Size, u.Size)
+	}
+}
