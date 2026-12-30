@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"sort"
+	"sync"
 	"syscall"
 	"time"
 	"unsafe"
@@ -175,9 +176,71 @@ func ListProcesses() ([]Process, error) {
 	return ListProcessesMatching(nil)
 }
 
-// ListProcessesMatching filters the toolhelp snapshot before opening process
+// Only the filtered scans used for polling reuse storage. Neither process
+// identities nor results are cached. Copy the names before dropping the lock
+// and run arbitrary predicates and handle queries outside it.
+type processWorkspace struct {
+	sync.Mutex
+	buf        processBuffer
+	until      time.Time
+	generation uint64
+}
+
+var pollingWorkspace processWorkspace
+
+func (w *processWorkspace) candidates() ([]Process, error) {
+	w.Lock()
+	defer w.Unlock()
+	buf := w.buf
+	b, err := buf.read()
+	if err != nil {
+		return nil, err
+	}
+	out, err := parseProcessCandidates(b, uint64(uintptr(unsafe.Pointer(&b[0]))))
+	clear(b)
+	w.retain(buf)
+	return out, err
+}
+
+// One cleanup chain per burst. A delayed callback must not release the
+// workspace or start a second chain after a new burst has begun.
+func (w *processWorkspace) retain(buf processBuffer) {
+	if len(buf)*8 > 2<<20 {
+		return
+	}
+	const idle = 15 * time.Second
+	now := time.Now()
+	if w.buf == nil || !now.Before(w.until) {
+		w.generation++
+		gen := w.generation
+		time.AfterFunc(idle, func() { w.expire(gen) })
+	}
+	w.buf, w.until = buf, now.Add(idle)
+}
+
+func (w *processWorkspace) expire(gen uint64) {
+	w.Lock()
+	defer w.Unlock()
+	if gen != w.generation {
+		return
+	}
+	if left := time.Until(w.until); left > 0 {
+		time.AfterFunc(left, func() { w.expire(gen) })
+		return
+	}
+	w.buf = nil
+}
+
+// ListProcessesMatching filters a fresh snapshot before opening process
 // handles for creation times. A nil predicate includes every process.
 func ListProcessesMatching(match func(string) bool) ([]Process, error) {
+	if match != nil {
+		// Use the same native table as host diagnostics. Keep Toolhelp for
+		// unsupported layouts and failures, never a partial candidate list.
+		if procs, err := pollingWorkspace.candidates(); err == nil {
+			return filterSnapshot(procs, match, creationTime), nil
+		}
+	}
 	procs, err := snapshot()
 	if err != nil {
 		return nil, err
