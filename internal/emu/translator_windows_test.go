@@ -423,21 +423,16 @@ func TestTranslatorAutomaticFallback(t *testing.T) {
 	}{
 		{"mount", "failed mount-lib64", "mount_failed", "mount-lib64", true, false},
 		{"image", "unsupported stock-files", "image_unsupported", "stock-files", true, false},
-		{"unfinished boot", "hang", "boot_unfinished", "", true, false},
 		{"check after boot", "verify", "verify_failed", "", true, true},
 		{"conflict", "conflict ndk-table-patch", "conflict", "ndk-table-patch", false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newTranslatorFixture(t)
-			digest := packDigitalis(t, f.m, "2.0.0")
+			packDigitalis(t, f.m, "2.0.0")
 			if _, _, err := f.boot(false); err != nil {
 				t.Fatal(err)
 			}
 			f.guest.outcome = tc.outcome
-			if tc.outcome == "hang" {
-				// Android never came up; the user started the instance again.
-				f.guest.boot(digest, "")
-			}
 			_, ab, err := f.boot(false)
 			if err != nil || ab.nextRestart != tc.restart || ab.translatorFallback != tc.restart || len(f.warns) != 1 {
 				t.Fatal(err, ab.nextRestart, f.warns)
@@ -474,6 +469,166 @@ func TestTranslatorAutomaticFallback(t *testing.T) {
 			}
 		})
 	}
+}
+
+// hang is a boot with Digitalis that never finishes, whoever ended it.
+func (f *translatorFixture) hang() {
+	f.t.Helper()
+	settings := f.m.bootSettings(f.in)
+	plan := f.m.ksuService().PlanTranslator(f.in, &settings, false, false)
+	if plan.Digest() == "" {
+		f.t.Fatal("did not ask for Digitalis")
+	}
+	outcome := f.guest.outcome
+	f.guest.outcome = "hang"
+	f.guest.boot(plan.Digest(), plan.PreviousDigest())
+	f.m.ksuService().TranslatorLaunched(f.in, plan)
+	f.guest.outcome = outcome
+}
+
+// Stopping an instance while it starts looks like a boot Digitalis hung. One of those costs one boot on Google;
+// three in a row, without a verified boot between them, rule the component out.
+func TestTranslatorCutShort(t *testing.T) {
+	f := newTranslatorFixture(t)
+	packDigitalis(t, f.m, "2.0.0")
+	_, _, _ = f.boot(false)
+	google := func(step string, ruledOut bool) {
+		t.Helper()
+		_, ab, err := f.boot(false)
+		if err != nil || ab.nextRestart || f.guest.starting || len(f.warns) != 1 {
+			t.Fatal(step, err, ab.nextRestart, f.guest.starting, f.warns)
+		}
+		if s := f.record(); s.Actual != "google" || s.Reason != "boot_unfinished" || !s.Fallback || (s.Failed != nil) != ruledOut {
+			t.Fatalf("%s: %+v", step, s)
+		}
+	}
+	for _, step := range []string{"first", "after a verified boot", "again"} {
+		f.hang()
+		google(step, false)
+		if _, _, err := f.boot(false); err != nil {
+			t.Fatal(err)
+		}
+		f.expect(step, "digitalis", "", false, 0)
+	}
+	for n := 1; n <= 3; n++ {
+		f.hang()
+		google(fmt.Sprint("in a row ", n), n == 3)
+	}
+	if p, _, err := f.boot(false); err != nil || p.Digest() != "" {
+		t.Fatal("tried a component that hangs every boot:", err)
+	}
+	v := "auto"
+	if _, err := f.m.Update(t.Context(), f.in.Index, UpdateRequest{NextTranslator: &v}); err != nil {
+		t.Fatal(err)
+	}
+	f.hang()
+	google("chosen again", false)
+}
+
+// One unfinished boot counts once, however many starts take over the boot after it.
+func TestTranslatorCutShortTakenOver(t *testing.T) {
+	for _, set := range []string{"auto", "digitalis"} {
+		f := newTranslatorFixture(t)
+		packDigitalis(t, f.m, "2.0.0")
+		f.set(fmt.Sprintf("next_translator = %q", set))
+		_, _, _ = f.boot(false)
+		_, _, _ = f.boot(false)
+		f.hang()
+		settings := f.m.bootSettings(f.in)
+		plan := f.m.ksuService().PlanTranslator(f.in, &settings, false, false)
+		f.guest.boot(plan.Digest(), plan.PreviousDigest())
+		f.m.ksuService().TranslatorLaunched(f.in, plan)
+		for n := 1; n <= 4; n++ {
+			got, err := f.m.setupTranslator(context.WithValue(t.Context(), translatorPlanKey{}, plan), f.in, setupOwed, false, &progressor{})
+			if err != nil || got.Restart || f.guest.starting || f.record().Failed != nil {
+				t.Fatal(set, n, err, got, f.guest.starting)
+			}
+		}
+		if p, _, err := f.boot(false); err != nil || p.Digest() == "" {
+			t.Fatal(set, err)
+		}
+		f.expect(set, "digitalis", "", false, 0)
+	}
+}
+
+// Digitalis brings Android down and the guest comes back up by itself, inside the same QEMU and on Google. A start
+// restarts for that once, then names Digitalis and not the KernelSU setup.
+func TestTranslatorCutShortTwiceInOneStart(t *testing.T) {
+	f := newTranslatorFixture(t)
+	packDigitalis(t, f.m, "2.0.0")
+	f.set(`next_translator = "digitalis"`)
+	_, _, _ = f.boot(false)
+	_, _, _ = f.boot(false)
+	current := host.Process{}
+	withVar(t, &qemuScan, func([]int) map[int]host.Process {
+		if current.PID == 0 {
+			return nil
+		}
+		return map[int]host.Process{f.in.Index: current}
+	})
+	withVar(t, &stopOpsOf, func(*Manager, context.Context, int, host.Process) stopOps {
+		return (&stopFake{syncOK: true, onGraceful: func() { current = host.Process{} }}).ops()
+	})
+	f.guest.outcome = "hang"
+	boots := 0
+	withVar(t, &startInstanceStep, func(_ *Manager, ctx context.Context, _ *avd.Instance, opt StartOptions, _ time.Time) (*StartResult, error) {
+		boots++
+		current = fakeProcessAt(uint32(4216+8*boots), time.Now())
+		settings := f.m.bootSettings(f.in)
+		plan := f.m.ksuService().PlanTranslator(f.in, &settings, false, opt.translatorGoogle)
+		plan.Restarted = opt.nextRestarted
+		f.guest.boot(plan.Digest(), plan.PreviousDigest())
+		f.m.ksuService().TranslatorLaunched(f.in, plan)
+		f.guest.boot(plan.Digest(), plan.PreviousDigest())
+		ab, err := f.m.afterBoot(context.WithValue(ctx, translatorPlanKey{}, plan), f.in, settings, setupLaunched, "", time.Time{}, "", "", &progressor{})
+		return &StartResult{Launched: true, qemu: current, nextRestart: ab.nextRestart, translatorFallback: ab.translatorFallback}, err
+	})
+	_, err := f.m.Start(t.Context(), f.in.Index, StartOptions{NoBridge: true})
+	if boots != 2 || errs.CodeOf(err) != errs.LaunchFailed || !strings.Contains(fmt.Sprint(err), "Digitalis") || f.guest.starting {
+		t.Fatalf("%d boots, %v", boots, err)
+	}
+}
+
+// Managers up to 1.11.0 left instances on Google for good after one canceled start.
+func TestTranslatorCutShortOldRecord(t *testing.T) {
+	f := newTranslatorFixture(t)
+	digest := packDigitalis(t, f.m, "2.0.0")
+	_, _, _ = f.boot(false)
+	for _, reason := range []string{"mount_failed", "boot_unfinished"} {
+		writeTestFile(t, filepath.Join(f.in.Dir, "modavd-translator.json"),
+			fmt.Sprintf(`{"actual":"google","fallback":true,"reason":%q,"failed":{"component":%q,"reason":%q}}`, reason, digest, reason))
+		if p, _, err := f.boot(false); err != nil || (p.Digest() != "") != (reason == "boot_unfinished") {
+			t.Fatal(reason, err, p.Digest())
+		}
+	}
+	f.expect("old record", "digitalis", "", false, 0)
+}
+
+// Pinned, Digitalis is back in the same start; only a component that keeps hanging fails it.
+func TestTranslatorCutShortExplicit(t *testing.T) {
+	f := newTranslatorFixture(t)
+	packDigitalis(t, f.m, "2.0.0")
+	f.set(`next_translator = "digitalis"`)
+	_, _, _ = f.boot(false)
+	f.hang()
+	if _, ab, err := f.boot(false); err != nil || !ab.nextRestart || ab.translatorFallback || f.guest.starting || len(f.warns) != 0 {
+		t.Fatal(err, ab, f.warns)
+	}
+	if _, ab, err := f.boot(false); err != nil || ab.nextRestart {
+		t.Fatal(err, ab)
+	}
+	f.expect("restarted", "digitalis", "", false, 0)
+	for n := 1; n <= 4; n++ {
+		f.hang()
+		_, ab, err := f.boot(false)
+		if gaveUp := errs.CodeOf(err) == errs.LaunchFailed; gaveUp != (n >= 3) || ab.nextRestart == gaveUp || f.guest.starting || f.record().Failed != nil {
+			t.Fatal(n, err, ab.nextRestart, f.guest.starting)
+		}
+	}
+	if _, _, err := f.boot(false); err != nil {
+		t.Fatal(err)
+	}
+	f.expect("tried again", "digitalis", "", false, 0)
 }
 
 // Choosing again is the way to retry the same files.

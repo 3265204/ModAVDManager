@@ -166,14 +166,24 @@ type translatorState struct {
 	TranslatorStatus
 	Verified *verifiedDigitalis `json:"verified,omitempty"`
 	Failed   *translatorFailure `json:"failed,omitempty"`
+	// CutShort counts the boots with one component that never finished, since the last one that checked out.
+	CutShort *translatorCutShort `json:"cut_short,omitempty"`
 	// Module and Stages count the cold boots that staged the same module without it ever becoming active.
 	Module string `json:"module,omitempty"`
 	Stages int    `json:"stages,omitempty"`
 }
 
+type translatorCutShort struct {
+	Component string `json:"component"`
+	Boots     int    `json:"boots"`
+}
+
 const (
 	translatorStateName = "modavd-translator.json"
 	translatorMaxStages = 3
+	// The guest's marker of an unfinished boot looks the same whether Digitalis hung it, the user stopped the
+	// instance or the power went. So one is no failure yet; this many in a row are.
+	translatorMaxCutShort = 3
 )
 
 var errTranslatorStages = errors.New("the Digitalis module was staged repeatedly without becoming active")
@@ -213,6 +223,10 @@ func readTranslatorState(dir string) translatorState {
 		}
 	} else if s.Actual == translatorDigitalis && s.Reason == "" && !s.Fallback {
 		s.Verified = legacyDigitalis(s.Version)
+	}
+	// Up to manager 1.11.0 a single unfinished boot, a canceled one included, ruled the component out for good.
+	if s.Failed != nil && s.Failed.Reason == whyInterrupted && s.CutShort == nil {
+		s.CutShort, s.Failed = &translatorCutShort{Component: s.Failed.Component, Boots: 1}, nil
 	}
 	// These go into problem reports: nothing but our own short words.
 	s.Version, s.Reason, s.Detail = translatorWord(s.Version), translatorWord(s.Reason), translatorWord(s.Detail)
@@ -279,8 +293,8 @@ func (m Service) SetNextTranslator(in *avd.Instance, value string) error {
 	if !WindowsTranslator(in) {
 		return nil
 	}
-	if s := readTranslatorState(in.Dir); s.Failed != nil || s.Stages != 0 {
-		return m.editTranslatorState(in, func(s *translatorState) { s.Failed, s.Module, s.Stages = nil, "", 0 })
+	if s := readTranslatorState(in.Dir); s.Failed != nil || s.CutShort != nil || s.Stages != 0 {
+		return m.editTranslatorState(in, func(s *translatorState) { s.Failed, s.CutShort, s.Module, s.Stages = nil, nil, "", 0 })
 	}
 	return nil
 }
@@ -293,6 +307,7 @@ type TranslatorPlan struct {
 	status    TranslatorStatus   // without a component: why it is Google
 	warning   string             // said once the instance is up
 	Err       error              // an explicit choice that cannot be met; stops a launch, never an adoption
+	Restarted bool               // this start has already restarted the instance once and cannot do it again
 }
 
 // Digest is the boot argument for Digitalis, empty when the guest should keep its current translator.
@@ -449,6 +464,7 @@ func (m Service) SetupTranslator(ctx context.Context, in *avd.Instance, t *Trans
 		status.Actual, status.Version = translatorDigitalis, running.Version
 	}
 
+	var counted *translatorCutShort // set once this boot is known to follow an unfinished one
 	// fail ends this boot's attempt. sticky: this component is not tried again by itself.
 	fail := func(reason, detail string, sticky bool) (TranslatorBoot, error) {
 		status.Reason, status.Detail, status.Fallback = reason, translatorWord(detail), status.Actual == translatorGoogle
@@ -456,6 +472,9 @@ func (m Service) SetupTranslator(ctx context.Context, in *avd.Instance, t *Trans
 		leave := state.Selected() && launched && !t.explicit
 		recorded := m.editTranslatorState(in, func(s *translatorState) {
 			s.TranslatorStatus = status
+			if counted != nil {
+				s.CutShort = counted
+			}
 			if sticky && (!t.explicit || state.Previous) {
 				s.Failed = &translatorFailure{Component: running.Digest, Reason: reason, Detail: status.Detail, At: time.Now().Format(time.RFC3339)}
 			}
@@ -465,7 +484,11 @@ func (m Service) SetupTranslator(ctx context.Context, in *avd.Instance, t *Trans
 			ClearStarting(g)
 		}
 		if t.explicit {
-			return boot, errs.Newf(errs.LaunchFailed, "实例 %d 未能使用 Digitalis：%s", i, status.why()).WithAdvice(translatorAdvice)
+			advice := translatorAdvice
+			if reason == whyInterrupted {
+				advice = "再冷启动一次会重试；仍开不了机时，把转译层改成 google"
+			}
+			return boot, errs.Newf(errs.LaunchFailed, "实例 %d 未能使用 Digitalis：%s", i, status.why()).WithAdvice(advice)
 		}
 		switch {
 		case leave:
@@ -478,6 +501,37 @@ func (m Service) SetupTranslator(ctx context.Context, in *avd.Instance, t *Trans
 		default:
 			m.Log.Warnf("实例 %d 本次使用 Google 转译：%s", i, status.why())
 		}
+		return boot, nil
+	}
+
+	// cutShort handles a boot on Google because the one before never finished. Digitalis is back at the next cold
+	// boot, which a pinned choice gets at once.
+	cutShort := func() (TranslatorBoot, error) {
+		counted = &translatorCutShort{Component: running.Digest, Boots: 1}
+		if before := readTranslatorState(in.Dir).CutShort; before != nil && before.Component == running.Digest {
+			counted.Boots = before.Boots
+			// Without the marker this boot has been counted already: another start took the same boot over.
+			if state.Starting {
+				counted.Boots++
+			}
+		}
+		status.Reason, status.Fallback = whyInterrupted, true
+		recorded := m.editTranslatorState(in, func(s *translatorState) { s.TranslatorStatus, s.CutShort = status, counted }) == nil
+		// Uncounted, or with the marker still there, another try could go on forever.
+		if counted.Boots >= translatorMaxCutShort || !recorded || !ClearStarting(g) {
+			return fail(whyInterrupted, "", counted.Boots >= translatorMaxCutShort)
+		}
+		if launched && (t.explicit || setup.Restarting) {
+			if !setup.Restarting {
+				if t.Restarted {
+					return fail(whyInterrupted, "", false)
+				}
+				boot = TranslatorBoot{Restart: true, TraceReason: "translator-switch"}
+			}
+			m.Log.Infof("实例 %d：%s，重启后恢复 Digitalis", i, status.why())
+			return boot, nil
+		}
+		m.Log.Warnf("实例 %d 本次使用 Google 转译：%s，下次冷启动恢复 Digitalis", i, status.why())
 		return boot, nil
 	}
 
@@ -537,7 +591,7 @@ func (m Service) SetupTranslator(ctx context.Context, in *avd.Instance, t *Trans
 			}
 		}
 		_ = m.editTranslatorState(in, func(s *translatorState) {
-			s.TranslatorStatus, s.Verified, s.Failed = status, running, nil
+			s.TranslatorStatus, s.Verified, s.Failed, s.CutShort = status, running, nil, nil
 			if state.Current {
 				s.Module, s.Stages = "", 0
 			}
@@ -558,7 +612,7 @@ func (m Service) SetupTranslator(ctx context.Context, in *avd.Instance, t *Trans
 		m.Log.Infof("实例 %d 的转译层：%s", i, status.Text())
 		return boot, nil
 	case word == "interrupted":
-		return fail(whyInterrupted, "", true)
+		return cutShort()
 	case word == "conflict":
 		return fail(whyConflict, detail, false)
 	case word == "unsupported":
