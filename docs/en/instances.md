@@ -17,8 +17,8 @@ Choose **Custom** under Resolution when creating an instance or editing its sett
 
 A change takes effect on the next cold boot. Setting only DPI or orientation preserves the dimensions. A valid existing size is kept, including a tall legacy canvas. Missing or invalid legacy dimensions fall back to 720p. To revert before using an older manager, run `modavd set 0 --resolution 1080 --dpi auto`.
 
-- The manager writes the canvas to `config.ini` without runtime `wm size` or `wm density` overrides.
-- **DPI options**: Choose `160`, `240`, `280`, `320`, `400`, `480`, or `--dpi auto` (follows the resolution). Changing the preset in the manager resets DPI to that preset's default; CLI `--dpi` and MCP `dpi` preserve the current DPI when only the resolution changes.
+- A custom size is kept in the instance's [`modavd.toml`](advanced.md#modavdtoml) (`resolution` under `[emulator]`), which you can also edit directly. Before each boot, the manager writes the size to `config.ini`, which the emulator reads, without runtime `wm size` or `wm density` overrides.
+- **DPI options**: Choose `160`, `240`, `280`, `320`, `400`, `480`, or `--dpi auto` (follows the resolution). Changing the preset in the manager resets DPI to that preset's default, and going from a preset to a custom size makes DPI automatic unless you had picked another value; CLI `--dpi` and MCP `dpi` preserve the current DPI when only the resolution changes.
 - **Orientation**: Defaults to `landscape`. With `--orientation portrait`, the canvas remains wide, `hw.initialOrientation` in `config.ini` is set to `portrait`, and Android rotates after boot. Automation tools such as MAA require landscape.
 - **AUTO-MAS compatibility**: AUTO-MAS prefers the packaged CLI, which preserves the chosen preset. Older roots without a usable CLI fall back to the Python launch path fixed at `720p`.
 

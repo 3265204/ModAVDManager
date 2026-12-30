@@ -58,8 +58,8 @@ const own = (i) => all.get(i) || {};
 
 export function valueOf(inst, key) {
   const mine = own(inst.index);
-  if (key === 'dpi' && mine.dpi == null && !inst.config?.dpi_setting && valueOf(inst, 'resolution') === 0) {
-    return customDPI(valueOf(inst, 'height'));
+  if (key === 'dpi' && valueOf(inst, 'resolution') === 0) { // 0: it follows the size
+    return (mine.dpi ?? inst.config?.dpi_setting) || customDPI(valueOf(inst, 'height'));
   }
   return mine[key] ?? saved(inst, key);
 }
@@ -101,7 +101,10 @@ export function change(inst, key, value) {
       delete mine.height;
     }
     if (value !== 0 && value !== saved(inst, 'resolution')) mine.dpi = DPI_OF.get(value);
-    else if (mine.dpi === usual) delete mine.dpi;
+    else if (mine.dpi === usual || mine.dpi === 0) delete mine.dpi;
+    // an instance made here has its preset's usual density written out: with a custom size that one follows the size
+    const fixed = inst.config?.dpi_setting;
+    if (value === 0 && mine.dpi == null && fixed && fixed === DPI_OF.get(saved(inst, 'resolution'))) mine.dpi = 0;
   }
   all.set(inst.index, mine);
   prune(inst);
@@ -149,6 +152,7 @@ export function patchOf(inst) {
     delete body.resolution;
     body.width = Number(valueOf(inst, 'width'));
     body.height = Number(valueOf(inst, 'height'));
+    if ('dpi' in body) body.dpi = own(inst.index).dpi;
   } else if ('resolution' in body) body.dpi = valueOf(inst, 'dpi');
   if ('data_limit' in body) {
     Object.assign(body, body.data_limit === 'auto' ? { data_disk_auto: true } : { data_partition_gb: body.data_limit });

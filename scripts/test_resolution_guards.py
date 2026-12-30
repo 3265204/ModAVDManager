@@ -32,7 +32,7 @@ CASES = [
     ("pre-boot preset", "internal/avd/avd.go", "avd", "TestResolutionCreateSwitchAndReboot",
      "displayChanges(cfg, resolutionFor(cfg), \"\", dpi, nil)", "displayChanges(cfg, 720, \"\", dpi, nil)"),
     ("pre-boot dpi", "internal/avd/avd.go", "avd", "TestDPIAndOrientation",
-     "changes := DisplayChanges(cfg, DPIMeta(r.InstanceMeta(i)))", "changes := DisplayChanges(cfg, 0)"),
+     "changes := DisplayChanges(cfg, dpi)", "changes := DisplayChanges(cfg, 0)"),
     ("orientation key", "internal/avd/avd.go", "avd", "TestDPIAndOrientation",
      '{"hw.initialOrientation", orientation}', '{"hw.omittedOrientation", orientation}'),
     ("CLI create wiring", "internal/cli/commands.go", "cli", "TestBuildCreateRequest",

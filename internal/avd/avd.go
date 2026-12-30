@@ -665,6 +665,7 @@ func listInstances(r *root.Root, only *int) ([]*Instance, error) {
 		if err != nil {
 			cfg = NewIni() // read_ini: unreadable = {}
 		}
+		showPinnedSize(cfg, dir)
 		name := root.AvdName(i)
 		title := cfg.Value("avd.ini.displayname")
 		if title == "" {
@@ -998,14 +999,11 @@ type DisplaySize struct {
 }
 
 const (
-	MinDisplayEdge = 160
-	MaxDisplayEdge = 4096
+	MinDisplayEdge = instsettings.MinDisplayEdge
+	MaxDisplayEdge = instsettings.MaxDisplayEdge
 )
 
-func (s DisplaySize) Valid() bool {
-	return s.Width >= s.Height && s.Height >= MinDisplayEdge && s.Width <= MaxDisplayEdge &&
-		s.Width%2 == 0 && s.Height%2 == 0
-}
+func (s DisplaySize) Valid() bool { return instsettings.ValidResolution(s.Width, s.Height) }
 
 // Preset preserves the numeric API. Zero denotes a custom size, never a request for a preset.
 func (s DisplaySize) Preset() int {
@@ -1018,7 +1016,7 @@ func (s DisplaySize) Preset() int {
 	return 0
 }
 
-func (s DisplaySize) String() string { return fmt.Sprintf("%dx%d", s.Width, s.Height) }
+func (s DisplaySize) String() string { return instsettings.FormatResolution(s.Width, s.Height) }
 
 // DisplayRequest keeps missing width/height distinct from omitted display settings.
 func DisplayRequest(preset, width, height *int) (*DisplaySize, error) {
@@ -1394,6 +1392,10 @@ func Create(r *root.Root, i int, opt CreateOptions) (*Instance, error) {
 		return cause
 	}
 	if err := WriteIni(filepath.Join(dir, "config.ini"), cfg); err != nil {
+		return nil, rollback(err)
+	}
+	opt.Engine = spec.Kind
+	if err := SaveNewSize(dir, opt); err != nil {
 		return nil, rollback(err)
 	}
 	// instances.<i> before mas_<i>.ini, which makes the instance listed: a list in between must not find it without
@@ -1882,6 +1884,9 @@ func Update(r *root.Root, i int, opt UpdateOptions) (map[string]any, error) {
 		settings = append(settings, [2]string{instsettings.KeyNextGraphics, *opt.GraphicsBackend})
 		moved = append(moved, graphicsBackendKey)
 	}
+	if value, write := ResolutionSetting(in.Dir, opt.Resolution, opt.Size); write {
+		settings = append(settings, [2]string{instsettings.KeyResolution, value})
+	}
 	if opt.DeviceProfile != nil {
 		changes = append(changes, [2]string{deviceProfileKey, *opt.DeviceProfile})
 	}
@@ -2242,7 +2247,7 @@ func displayChanges(cfg *Ini, resolution int, orientation string, dpi int, size 
 	return changes
 }
 
-// ApplyDisplay writes DisplayChanges (with the density instances.<i>.dpi sets) into config.ini when any differs;
+// ApplyDisplay writes DisplayChanges (with the size modavd.toml and the density instances.<i>.dpi set) into config.ini when any differs;
 // returns whether it wrote. Only while stopped. Under the instance's root.LockInstanceConfig, like Update.
 func ApplyDisplay(r *root.Root, i int) (bool, error) {
 	l, noDir, err := lockInstance(r, i)
@@ -2258,7 +2263,11 @@ func ApplyDisplay(r *root.Root, i int) (bool, error) {
 	if err != nil || cfg.Len() == 0 {
 		return false, configUnreadable(i, err)
 	}
-	changes := DisplayChanges(cfg, DPIMeta(r.InstanceMeta(i)))
+	dpi := DPIMeta(r.InstanceMeta(i))
+	changes := DisplayChanges(cfg, dpi)
+	if size := pinnedSize(filepath.Dir(path)); size != nil {
+		changes = displayChanges(cfg, size.Preset(), "", dpi, size)
+	}
 	same := true
 	for _, kv := range changes {
 		if v, ok := cfg.Get(kv[0]); !ok || v != kv[1] {

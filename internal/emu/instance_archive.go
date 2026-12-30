@@ -288,6 +288,9 @@ func (m *Manager) ImportInstance(ctx context.Context, file, title string, progre
 			}
 		})
 	}, func() error {
+		if err := avd.SaveNewSize(dir, opt); err != nil {
+			return err
+		}
 		var regErr error
 		in, regErr = avd.RegisterCopy(m.Root, dst, cfg, opt.Title, meta)
 		return regErr

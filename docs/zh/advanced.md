@@ -84,6 +84,7 @@
 | `[emulator] next_render_mode` | 新 | 跟随 `config.ini` 的 `hw.gpu.mode`，新建实例为硬件渲染 | — | Windows 和 Linux。`"hardware"` 用显卡，`"software"` 只用处理器，很慢，游戏会占满 CPU。显卡或驱动有问题、开不了机或花屏时可设为 `"software"` 对比。macOS 只支持硬件渲染。下次开机生效。 |
 | `[emulator] next_graphics_backend` | 新 | Vulkan | — | 仅 Linux 的 Google Play 实例，需要硬件渲染。安卓应用的 OpenGL ES 画面交给 `"vulkan"` 还是 `"opengl"`，某个游戏花屏、闪退时可换一种对比。`"opengl"` 会加载 KernelSU，允许客体 `adb shell` 使用 root，第一次开机会多冷启动一次。也能在实例设置里或用 `modavd set <编号> --graphics-backend` 改。0.61 版选过、保存在 `config.ini` 里的后端，在这里没写或写 `"auto"` 时继续生效。下次冷启动生效。 |
 | `[emulator] next_dns` | 新 | `"auto"` | — | 仅 Windows。安卓解析域名用的 DNS，详见下文。 |
+| `[emulator] resolution` | 两种 | 沿用 `config.ini` 里的宽高，新建实例为 `1920x1080` | — | 安卓画面的宽和高，写成 `"1600x900"`。范围和竖屏的设置方法见[分辨率和 DPI](instances.md#分辨率和-dpi)。在管理器或命令行里选自定义尺寸时写到这里，选回 1080p、720p 时恢复 `"auto"`。下次冷启动生效。 |
 | `[emulator] sync_io` | 经典 | `true` | `MODAVD_SYNC_IO` | 仅 Windows。见上方[同步小块写加速](#宿主调度和游戏优化)。 |
 | `[host] qos_boost` | 两种 | `true` | `MODAVD_QOS_BOOST` | 仅 Windows。阻止 Windows 对 qemu 应用 EcoQoS 降频或调度到能效核。 |
 | `[host] data_prefetch` | 两种 | `true` | `MODAVD_DATA_PREFETCH` | 开机时在后台把数据盘文件的前 2 GB 读进 Windows 的文件缓存。新建过程中的立即重启默认跳过，设为 true 可保留。可用内存不到 4 GB 时不读。 |

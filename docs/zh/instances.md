@@ -17,8 +17,8 @@
 
 修改在下次冷启动生效。单独改 DPI 或方向会保留分辨率。已有实例的有效宽高会保留，包括旧的纵向画布。宽高缺失或无效时沿用 720p 回退规则。换回旧管理器前，可运行 `modavd set 0 --resolution 1080 --dpi auto` 恢复预设。
 
-- 管理器将宽高写入 `config.ini`，不在运行时用 `wm size` 或 `wm density` 覆盖。
-- **DPI 选项**：可选择 `160`、`240`、`280`、`320`、`400`、`480` 或 `--dpi auto`（跟随分辨率）。管理器切换预设时会同步重置 DPI 为该档默认值；CLI `--dpi` 与 MCP `dpi` 在单独修改分辨率时保留原有 DPI。
+- 自定义宽高保存在实例的 [`modavd.toml`](advanced.md#modavdtoml)（`[emulator]` 下的 `resolution`），也可以直接改这个文件。每次开机前，管理器把宽高写入模拟器读取的 `config.ini`，不在运行时用 `wm size` 或 `wm density` 覆盖。
+- **DPI 选项**：可选择 `160`、`240`、`280`、`320`、`400`、`480` 或 `--dpi auto`（跟随分辨率）。管理器切换预设时会同步重置 DPI 为该档默认值，从预设改成自定义时改为自动，手选过的其他 DPI 会保留；CLI `--dpi` 与 MCP `dpi` 在单独修改分辨率时保留原有 DPI。
 - **屏幕方向**：默认横屏（`landscape`），可改为竖屏（`--orientation portrait`）。画布仍保持横向，`config.ini` 的 `hw.initialOrientation` 设为 `portrait`，开机后由 Android 旋转为竖屏。MAA 等自动化任务需要横屏。
 - **AUTO-MAS 兼容性**：AUTO-MAS 当前优先调用包内 CLI，可保留所选分辨率；缺少可用 CLI 的旧根目录会回退到固定 720p 的 Python 启动路径。
 

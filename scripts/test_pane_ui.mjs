@@ -1659,3 +1659,58 @@ test('leaving custom discards the draft edges before saving a preset', async () 
   await click(button('保存'));
   assert.deepEqual(patches(), [[0, { resolution: 1080, dpi: 280 }]]);
 });
+
+const preset = (resolution, dpi_setting) => next(0, { config: { resolution, width: resolution === 1080 ? 1920 : 1280, height: resolution, dpi: dpi_setting || (resolution === 1080 ? 280 : 240), dpi_setting } });
+const typeSize = async (...edges) => {
+  for (const [k, value] of edges.entries()) {
+    const field = all('.input').find((x) => x.getAttribute('aria-label') === [T.set.width, T.set.height][k]);
+    field.value = value;
+    fire(field, 'input');
+  }
+  await settle();
+};
+
+test('a preset turned into a custom size leaves its usual DPI behind', async () => {
+  await show(preset(720, 240));
+  openPane({ id: 0 });
+  await choose(T.set.res, T.set.custom);
+  await typeSize('2560', '1440');
+  assert.equal(control(T.set.dpi).value, '280');
+  await typeSize('1280', '600');
+  assert.equal(control(T.set.dpi).value, '240');
+  await typeSize('2560', '1440');
+  await click(button('保存'));
+  assert.deepEqual(patches(), [[0, { width: 2560, height: 1440, dpi: 0 }]]);
+});
+
+test('a DPI chosen by hand stays with a custom size, picked before or after it', async () => {
+  await show(preset(720, 320));
+  openPane({ id: 0 });
+  await choose(T.set.res, T.set.custom);
+  await typeSize('2560', '1440');
+  assert.equal(control(T.set.dpi).value, '320');
+  await click(button('保存'));
+  assert.deepEqual(patches(), [[0, { width: 2560, height: 1440 }]]);
+
+  edits.discard(0);
+  server.sent.length = 0;
+  await show(preset(720, 240));
+  await choose(T.set.res, T.set.custom);
+  await typeSize('2560', '1440');
+  await pick(T.set.dpi, 160);
+  await typeSize('1600', '900');
+  assert.equal(control(T.set.dpi).value, '160');
+  await click(button('保存'));
+  assert.deepEqual(patches(), [[0, { width: 1600, height: 900, dpi: 160 }]]);
+});
+
+test('back at the saved preset nothing is left to save', async () => {
+  const inst = preset(1080, 280);
+  await show(inst);
+  openPane({ id: 0 });
+  await choose(T.set.res, T.set.custom);
+  await typeSize('1600', '900');
+  await choose(T.set.res, '1080p');
+  assert.deepEqual(edits.changed(inst), []);
+  assert.equal(control(T.set.dpi).value, '280');
+});

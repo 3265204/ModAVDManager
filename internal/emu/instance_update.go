@@ -208,10 +208,11 @@ func (m *Manager) Update(ctx context.Context, i int, req UpdateRequest) (*Update
 			DPI: req.DPI, Orientation: req.Orientation, DataPartitionGB: req.DataPartitionGB,
 			DataDiskAuto: req.DataDiskAuto, Sound: req.Sound, DeviceProfile: req.DeviceProfile, DeviceNames: req.DeviceNames, GraphicsBackend: req.GraphicsBackend,
 		}
+		_, sizeSetting := avd.ResolutionSetting(in.Dir, req.Resolution, req.Size)
 		switch {
 		case growSpec.Kind == engine.Next: // takes the start lock too
 			applied, err = m.updateNextGrowth(ctx, i, growSpec, options)
-		case req.DeviceNames.Changed() || req.GraphicsBackend != nil:
+		case req.DeviceNames.Changed() || req.GraphicsBackend != nil || sizeSetting:
 			applied, err = m.updateWithStartLock(i, options)
 		default:
 			applied, err = avd.Update(m.Root, i, options)

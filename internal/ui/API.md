@@ -640,7 +640,7 @@ ModAVD/ModAVD#101，只有 Windows。
 
 新建或修改实例时，可以传数字预设 `resolution`（1080 或 720），也可以同时传像素宽高，如 `{"width":1600,"height":900}`。客户端先检查 `GET /api/info` 返回的 `custom_resolution` 是否为 `true`。宽高均为 160 到 4096 的偶数，宽度不小于高度。竖屏用 `orientation` 设置。只传一边或同时传预设和宽高都会报错，不写入设置。
 
-新建默认 1920×1080。`InstanceInfo.config.resolution` 对 1920×1080 返回 1080，对 1280×720 返回 720，其他有效尺寸返回 0，具体尺寸读 `width` 和 `height`。请求不能用 0 指定预设。配置表示下次冷启动的设置。自动 DPI 在短边不超过 720 像素时为 240，超过时为 280。单独改 DPI 或方向会保留分辨率。
+新建默认 1920×1080。`InstanceInfo.config.resolution` 对 1920×1080 返回 1080，对 1280×720 返回 720，其他有效尺寸返回 0，具体尺寸读 `width` 和 `height`。请求不能用 0 指定预设。自定义宽高保存在实例 `modavd.toml` 的 `[emulator]` 表（`resolution`），开机前写入 `config.ini`。配置表示下次冷启动的设置。自动 DPI 在短边不超过 720 像素时为 240，超过时为 280。单独改 DPI 或方向会保留分辨率。
 
 `dpi` 是 0（跟随分辨率，默认）或 160、240、280、320、400、480 之一，记在 `mas-avd.json` 的 `instances.<i>.dpi`，每次开机前写进 config.ini 的 `hw.lcd.density`，换分辨率时保留；`config.dpi` 是下次开机用的 DPI，`config.dpi_setting` 是设的值（0 = 跟随分辨率）。`orientation` 是 `landscape`（横屏，默认）或 `portrait`（竖屏），写进 config.ini 的 `hw.initialOrientation`。设置方向时使用横画布，已有实例保留原画布直到重新设置方向。安卓的旋转值相对于画布的自然方向。竖屏实例允许应用请求横屏，横屏实例固定方向；`config.orientation` 是当前设置。通过 API 修改的设置在下次开机生效。点击模拟器标题栏的旋转按钮（Windows 新引擎在标题栏的三点菜单里）会立即转屏，并保留原画布尺寸。
 

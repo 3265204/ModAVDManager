@@ -35,7 +35,7 @@ func TestBootSettings(t *testing.T) {
 
 	c2 := &bootTestLines{}
 	log = logx.New(c2.sink)
-	text := "[emulator]\nwhpx_kernel_irqchip = \"off\"\nsync_io = \"auto\"\n[guest]\ndownload_disk = false\nresource_watch = true\n"
+	text := "[emulator]\nwhpx_kernel_irqchip = \"off\"\nsync_io = \"auto\"\nresolution = \"auto\"\n[guest]\ndownload_disk = false\nresource_watch = true\n"
 	writeBootFile(t, dir, text)
 	s = BootSettings(i, dir, engine.Classic, log)
 	if s.DownloadDisk || s.WHPXKernelIRQChip != IRQChipOff || !s.ResourceWatch || !s.SyncIO {
@@ -54,7 +54,7 @@ func TestBootSettings(t *testing.T) {
 	logged := strings.Join(c2.lines, "\n")
 	// resource_watch = true is what auto is now, but written out it is pinned: listed; sync_io = "auto" is not
 	if !strings.Contains(logged, "实例 4 这次开机固定了的设置（其余都是 auto）: emulator.whpx_kernel_irqchip = 固定为 \"off\"（modavd.toml 第 2 行）；"+
-		"guest.download_disk = 固定为 false（modavd.toml 第 5 行）；guest.resource_watch = 固定为 true（modavd.toml 第 6 行）") ||
+		"guest.download_disk = 固定为 false（modavd.toml 第 6 行）；guest.resource_watch = 固定为 true（modavd.toml 第 7 行）") ||
 		strings.Contains(logged, "补上了设置文件模板") || strings.Contains(logged, "sync_io") {
 		t.Errorf("log:\n%s", logged)
 	}
