@@ -61,13 +61,15 @@ export function valueOf(inst, key) {
   return mine[key] ?? saved(inst, key);
 }
 
-// For a custom canvas a DPI in the draft is a fixed choice. The saved setting is 0
+// A DPI explicitly picked for a custom canvas is fixed. The saved setting is 0
 // for automatic, even when the preview happens to show the same number.
+export function changesDPI(inst, dpi, resolution = saved(inst, 'resolution')) {
+  return dpi !== (resolution === 0 ? inst.config?.dpi_setting ?? 0 : saved(inst, 'dpi'));
+}
+
 function differs(inst, key) {
-  const previous = key === 'dpi' && valueOf(inst, 'resolution') === 0
-    ? inst.config?.dpi_setting ?? 0
-    : saved(inst, key);
-  return own(inst.index)[key] !== previous;
+  const value = own(inst.index)[key];
+  return key === 'dpi' ? changesDPI(inst, value, valueOf(inst, 'resolution')) : value !== saved(inst, key);
 }
 export const changed = (inst) => Object.keys(own(inst.index)).filter((key) => differs(inst, key));
 export const isSaving = (i) => saving.has(i);

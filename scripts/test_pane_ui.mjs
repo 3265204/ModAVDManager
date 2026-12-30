@@ -181,6 +181,7 @@ const { initPane, openPane, closePane, updatePane, paneAt } = await import('../i
 const { PAGES } = await import('../internal/ui/web/js/pages.js');
 const { settings } = await import('../internal/ui/web/js/pane-settings.js');
 const edits = await import('../internal/ui/web/js/edits.js');
+const batch = await import('../internal/ui/web/js/batch.js');
 const { quickRows, moreRows, systemRows, powerRow, removal } = await import('../internal/ui/web/js/inst-rows.js');
 const { collect, dropReceipt } = await import('../internal/ui/web/js/notices.js');
 const { openDelete } = await import('../internal/ui/web/js/delete.js');
@@ -1573,6 +1574,33 @@ test('custom dimensions save a fixed DPI even when it matches the new automatic 
   assert.equal(control(T.set.dpi).value, '240');
   await click(button('保存'));
   assert.deepEqual(patches()[1], [0, { width: 1600, height: 900 }]);
+});
+
+test('batch DPI fixes every automatic custom canvas, including the one already showing 240', async (t) => {
+  const custom = (index, height, dpi, dpi_setting = 0) =>
+    next(index, { config: { resolution: 0, width: 1600, height, dpi, dpi_setting } });
+  await show(custom(0, 900, 280), custom(1, 700, 240), custom(2, 700, 240, 240));
+  batch.picks.on = true;
+  for (const i of [0, 1, 2]) batch.picks.numbers.add(i);
+  t.after(() => { batch.picks.on = false; batch.picks.numbers.clear(); batch.forgetAll(); });
+  openPane({ kind: 'batch' });
+  const dpi = all('select').find((x) => x.getAttribute('aria-label') === T.set.dpi);
+  assert.equal(dpi.value, '');
+  assert.deepEqual(batch.changedKeys(), []);
+  dpi.value = '240';
+  fire(dpi, 'change');
+  await settle();
+  await click(button('保存'));
+  assert.deepEqual(patches(), [[0, { dpi: 240 }], [1, { dpi: 240 }]]);
+
+  openPane({ id: 1 });
+  const height = all('.input').find((x) => x.getAttribute('aria-label') === T.set.height);
+  height.value = '900';
+  fire(height, 'input');
+  await settle();
+  assert.equal(control(T.set.dpi).value, '240');
+  await click(button('保存'));
+  assert.deepEqual(patches()[2], [1, { width: 1600, height: 900 }]);
 });
 
 test('leaving custom discards the draft edges before saving a preset', async () => {
