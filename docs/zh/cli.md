@@ -60,7 +60,7 @@ modavd [--root <目录>] [--json] [--quiet] [--verbose] <命令> [参数]
 
 ```text
 modavd create [--index N | --count N] [--title T] [--storage-dir DIR] [--memory 6G] [--cpu N]
-              [--data-gb auto|N] [--data-encryption encrypted|none] [--fps F] [--resolution 1080|720] [--dpi auto|N]
+              [--data-gb auto|N] [--data-encryption encrypted|none] [--fps F] [--resolution 1080|720|WxH] [--dpi auto|N]
               [--orientation landscape|portrait] [--language host|preserve|语言]
               [--timezone host|preserve|IANA]
               [--engine next] [--stock-installer] [--timeout 1200]
@@ -76,7 +76,7 @@ modavd create --resume N
 | `--memory M` / `--cpu N` / `--fps F` | 见上方[引擎资源限制](#引擎资源限制)。 |
 | `--data-gb auto\|N` | `auto`（默认，256 GB 稀疏盘）或 `16–512` GB 固定大小。详见[数据盘](instances.md#数据盘)。 |
 | `--data-encryption` | Windows 新引擎 Google Play 实例默认不加密 `/data`（`none`）；新建时可指定 `encrypted`。其他平台请省略。 |
-| `--resolution 1080\|720` | 默认 `1080`（`1920×1080 / DPI 280`）；`720` 为 `1280×720 / DPI 240`。 |
+| `--resolution 1080\|720\|WxH` | 默认 `1080`（1920×1080）。可选 `720`（1280×720）或[自定义宽高](instances.md)，如 `1600x900`。 |
 | `--dpi auto\|N` | `auto`（默认跟随分辨率）或 `160 / 240 / 280 / 320 / 400 / 480`。 |
 | `--orientation` | `landscape`（默认）或 `portrait`。 |
 | `--language` / `--timezone` | 仅 Windows，首次开机设置一次，见[语言和时区](instances.md#语言和时区windows)。 |
@@ -102,7 +102,7 @@ modavd create --resume 2
 
 ```text
 modavd device-options <i>
-modavd set <i> [--title T] [--memory M] [--cpu N] [--fps F] [--resolution 1080|720]
+modavd set <i> [--title T] [--memory M] [--cpu N] [--fps F] [--resolution 1080|720|WxH]
                [--dpi auto|N] [--orientation landscape|portrait] [--data-gb auto|N]
                [--language host|preserve|语言] [--timezone host|preserve|IANA]
                [--diagnostics on|off] [--sound always|window|off]
@@ -140,7 +140,7 @@ modavd set <i> [--title T] [--memory M] [--cpu N] [--fps F] [--resolution 1080|7
 | --- | --- | --- |
 | `clone` | `modavd clone <i> [--title T] [--storage-dir DIR]` | 复制已关机的 Android 17 实例（含游戏、登录态与设置）到新编号与新端口。安卓 14 实例不能复制（退出码 `2`）。要求足够磁盘空间；**两台实例共享相同的 Android ID 与 GSF ID**。macOS 和 Linux 暂不支持。 |
 | `export` | `modavd export <i> <file.modavd>` | 导出已关机的实例（Windows 打包版新引擎 Android 17 Google Play x86_64）。备份含游戏、客体数据和基础实例设置，可能含登录状态；不覆盖已有文件，请勿公开分享。 |
-| `import` | `modavd import <file.modavd> [--title T]` | 从可信的备份导入一台新实例。目标根目录需有相同的原版系统镜像，且镜像和实例目录在同一磁盘。导入保留数据盘的加密设置。加密实例沿用第 1 版归档，未加密实例使用第 2 版归档，只认第 1 版的管理器会拒绝导入。管理器自动分配新编号、保持关机，不覆盖原有实例。不指定 `--title` 时，重名的实例会自动加上数字，未命名的实例使用新编号的默认名称。保留客体数据和基础硬件设置，不带宿主路径、代理、快捷键和外部绑定；带额外 SD 卡的实例暂不支持备份。空洞和未改动的后备数据不会重复写入归档；导入、以及导出含压缩磁盘的实例时，需要额外空间存放临时磁盘。管理器上方点「导入实例」，源实例的设置页「更多」里有「导出实例」。 |
+| `import` | `modavd import <file.modavd> [--title T]` | 从可信的备份导入一台新实例。目标根目录需有相同的原版系统镜像，且镜像和实例目录在同一磁盘。导入保留数据盘的加密设置。预设分辨率的加密和未加密实例分别沿用第 1、2 版归档。自定义分辨率用第 3 版保存宽高，旧管理器会拒绝导入。管理器自动分配新编号、保持关机，不覆盖原有实例。不指定 `--title` 时，重名的实例会自动加上数字，未命名的实例使用新编号的默认名称。保留客体数据和基础硬件设置，不带宿主路径、代理、快捷键和外部绑定；带额外 SD 卡的实例暂不支持备份。空洞和未改动的后备数据不会重复写入归档；导入、以及导出含压缩磁盘的实例时，需要额外空间存放临时磁盘。管理器上方点「导入实例」，源实例的设置页「更多」里有「导出实例」。 |
 | `delete` | `modavd delete <i> [<j> …] --yes` | 永久删除已关机实例及数据盘。若上次删除卡在空目录，关闭占用它的程序后重试同一命令。批量删除时跳过运行中或忙的实例，退出码取首个失败项。 |
 | `forget-storage` | `modavd forget-storage <i> --yes` | 仅限 Windows。已登记的外部实例无法访问时，确认只移除本地登记并释放编号，保留外部数据。恢复原路径也不会自动找回实例。 |
 

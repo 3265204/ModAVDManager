@@ -1,11 +1,33 @@
 package window
 
 import (
+	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
+	"modavd/internal/avd"
 	"modavd/internal/errs"
 )
+
+// CheckNextDisplay mirrors NextDisplay's FrameRules.h. This is a window
+// limit only. When attaching, prefer the live canvas over pending edits.
+func CheckNextDisplay(in *avd.Instance, running bool) error {
+	w, h, _ := in.Display(0)
+	if running {
+		if hw, err := avd.ReadIni(filepath.Join(in.Dir, "hardware-qemu.ini")); err == nil {
+			x, _ := strconv.Atoi(hw.Value("hw.lcd.width"))
+			y, _ := strconv.Atoi(hw.Value("hw.lcd.height"))
+			if x > 0 && y > 0 {
+				w, h = x, y
+			}
+		}
+	}
+	if w > 2400 || h > 2400 || w*h > 2592000 {
+		return errs.Newf(errs.Unsupported, "macOS 窗口无法显示 %d×%d。请使用后台模式，或将每边设为不超过 2400 且总像素不超过 2592000，关机后再启动", w, h)
+	}
+	return nil
+}
 
 // ModeRequest is the caller's explicit mode of an already-running instance.
 type ModeRequest struct {

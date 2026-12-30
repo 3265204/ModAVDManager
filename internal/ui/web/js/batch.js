@@ -6,7 +6,7 @@ import { S, instance, update } from './store.js';
 import { can, engineCapsOf } from './enginecaps.js';
 import { hasSettings } from './cardlook.js';
 import { bootGate } from './bootgate.js';
-import { saved, patch, DPI_OF } from './edits.js';
+import { saved, patch, DPI_OF, changesDPI } from './edits.js';
 import { allows } from './levels.js';
 import { fmtMem, label } from './format.js';
 import { askOnLine } from './notices.js';
@@ -43,7 +43,11 @@ function wanted(inst, key) {
   if (key === 'dpi' && 'resolution' in values && values.resolution !== saved(inst, 'resolution')) return DPI_OF.get(values.resolution);
   return saved(inst, key);
 }
-const differs = (inst, key) => fits(inst, key) && wanted(inst, key) !== saved(inst, key);
+function differs(inst, key) {
+  if (!fits(inst, key)) return false;
+  if (key === 'dpi' && 'dpi' in values) return changesDPI(inst, values.dpi);
+  return wanted(inst, key) !== saved(inst, key);
+}
 
 // the value all of them will have; undefined when they differ
 export function common(list, key) {

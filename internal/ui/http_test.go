@@ -590,3 +590,24 @@ func TestErrorOutput(t *testing.T) {
 		t.Fatalf("%+v", e)
 	}
 }
+
+func TestCustomResolution(t *testing.T) {
+	h := newHarness(t, nil)
+	var j jobView
+	expect(t, h.do("POST", "/api/instances", `{"index":2,"width":1600,"height":900}`), http.StatusAccepted, &j)
+	h.waitJob(j.ID, stateIs(stateDone))
+	expect(t, h.do("PATCH", "/api/instances/2", `{"width":1920,"height":1200}`), http.StatusOK, nil)
+	for _, body := range []string{`{"width":1600}`, `{"height":900,"dpi":320}`, `{"width":1600,"height":900,"resolution":1080}`, `{"width":1601,"height":900}`} {
+		expectError(t, h.do("POST", "/api/instances", body), 400, errs.InvalidArgument)
+		expectError(t, h.do("PATCH", "/api/instances/2", body), 400, errs.InvalidArgument)
+	}
+	h.f.mu.Lock()
+	defer h.f.mu.Unlock()
+	if len(h.f.created) != 1 || len(h.f.updated) != 1 {
+		t.Fatal("invalid request reached backend")
+	}
+	c, u := h.f.created[0], h.f.updated[0]
+	if c.Resolution != nil || c.Size == nil || c.Size.Width != 1600 || c.Size.Height != 900 || u.Resolution != nil || u.Size == nil || u.Size.Width != 1920 || u.Size.Height != 1200 {
+		t.Fatalf("create %v, update %v", c.Size, u.Size)
+	}
+}

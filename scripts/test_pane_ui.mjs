@@ -181,6 +181,7 @@ const { initPane, openPane, closePane, updatePane, paneAt } = await import('../i
 const { PAGES } = await import('../internal/ui/web/js/pages.js');
 const { settings } = await import('../internal/ui/web/js/pane-settings.js');
 const edits = await import('../internal/ui/web/js/edits.js');
+const batch = await import('../internal/ui/web/js/batch.js');
 const { quickRows, moreRows, systemRows, powerRow, removal } = await import('../internal/ui/web/js/inst-rows.js');
 const { collect, dropReceipt } = await import('../internal/ui/web/js/notices.js');
 const { openDelete } = await import('../internal/ui/web/js/delete.js');
@@ -1566,4 +1567,150 @@ test('graphics backend: there where it is declared and KernelSU is ready for Ope
   await pick(T.set.gfx, 'vulkan');
   await click(button('保存'));
   assert.deepEqual(patches(), [[0, { graphics_backend: 'vulkan' }]]);
+});
+
+async function openCustomDisplay() {
+  await show(next(0, { config: { resolution: 0, width: 1600, height: 900, dpi: 280, dpi_setting: 0 } }));
+  openPane({ id: 0 });
+  const height = all('.input').find((x) => x.getAttribute('aria-label') === T.set.height);
+  assert.equal(height.value, '900');
+  return async (value) => {
+    height.value = value;
+    fire(height, 'input');
+    await settle();
+  };
+}
+
+test('custom dimensions travel as a pair even when only one changes', async () => {
+  const setHeight = await openCustomDisplay();
+  await setHeight('701');
+  await click(button('保存'));
+  assert.equal(patches().length, 0);
+  await setHeight('700');
+  assert.equal(control(T.set.dpi).value, '240');
+  await click(button('保存'));
+  assert.deepEqual(patches(), [[0, { width: 1600, height: 700 }]]);
+});
+
+test('custom dimensions keep a manual choice of the previous automatic DPI', async () => {
+  const setHeight = await openCustomDisplay();
+  await setHeight('700');
+  assert.equal(control(T.set.dpi).value, '240');
+  await pick(T.set.dpi, 280);
+  assert.equal(control(T.set.dpi).value, '280');
+  await click(button('保存'));
+  assert.deepEqual(patches(), [[0, { width: 1600, height: 700, dpi: 280 }]]);
+});
+
+test('custom dimensions keep a manual DPI while typing a new height', async () => {
+  const setHeight = await openCustomDisplay();
+  await pick(T.set.dpi, 240);
+  for (const value of ['8', '80', '800']) await setHeight(value);
+  assert.equal(control(T.set.dpi).value, '240');
+  await click(button('保存'));
+  assert.deepEqual(patches(), [[0, { width: 1600, height: 800, dpi: 240 }]]);
+});
+
+test('custom dimensions save a fixed DPI even when it matches the new automatic value', async () => {
+  const setHeight = await openCustomDisplay();
+  await pick(T.set.dpi, 240);
+  await setHeight('700');
+  await click(button('保存'));
+  assert.deepEqual(patches(), [[0, { width: 1600, height: 700, dpi: 240 }]]);
+
+  await setHeight('900');
+  assert.equal(control(T.set.dpi).value, '240');
+  await click(button('保存'));
+  assert.deepEqual(patches()[1], [0, { width: 1600, height: 900 }]);
+});
+
+test('batch DPI fixes every automatic custom canvas, including the one already showing 240', async (t) => {
+  const custom = (index, height, dpi, dpi_setting = 0) =>
+    next(index, { config: { resolution: 0, width: 1600, height, dpi, dpi_setting } });
+  await show(custom(0, 900, 280), custom(1, 700, 240), custom(2, 700, 240, 240));
+  batch.picks.on = true;
+  for (const i of [0, 1, 2]) batch.picks.numbers.add(i);
+  t.after(() => { batch.picks.on = false; batch.picks.numbers.clear(); batch.forgetAll(); });
+  openPane({ kind: 'batch' });
+  const dpi = all('select').find((x) => x.getAttribute('aria-label') === T.set.dpi);
+  assert.equal(dpi.value, '');
+  assert.deepEqual(batch.changedKeys(), []);
+  dpi.value = '240';
+  fire(dpi, 'change');
+  await settle();
+  await click(button('保存'));
+  assert.deepEqual(patches(), [[0, { dpi: 240 }], [1, { dpi: 240 }]]);
+
+  openPane({ id: 1 });
+  const height = all('.input').find((x) => x.getAttribute('aria-label') === T.set.height);
+  height.value = '900';
+  fire(height, 'input');
+  await settle();
+  assert.equal(control(T.set.dpi).value, '240');
+  await click(button('保存'));
+  assert.deepEqual(patches()[2], [1, { width: 1600, height: 900 }]);
+});
+
+test('leaving custom discards the draft edges before saving a preset', async () => {
+  await show(next(0));
+  openPane({ id: 0 });
+  await choose(T.set.res, T.set.custom);
+  await choose(T.set.res, '1080p');
+  await click(button('保存'));
+  assert.deepEqual(patches(), [[0, { resolution: 1080, dpi: 280 }]]);
+});
+
+const preset = (resolution, dpi_setting) => next(0, { config: { resolution, width: resolution === 1080 ? 1920 : 1280, height: resolution, dpi: dpi_setting || (resolution === 1080 ? 280 : 240), dpi_setting } });
+const typeSize = async (...edges) => {
+  for (const [k, value] of edges.entries()) {
+    const field = all('.input').find((x) => x.getAttribute('aria-label') === [T.set.width, T.set.height][k]);
+    field.value = value;
+    fire(field, 'input');
+  }
+  await settle();
+};
+
+test('a preset turned into a custom size leaves its usual DPI behind', async () => {
+  await show(preset(720, 240));
+  openPane({ id: 0 });
+  await choose(T.set.res, T.set.custom);
+  await typeSize('2560', '1440');
+  assert.equal(control(T.set.dpi).value, '280');
+  await typeSize('1280', '600');
+  assert.equal(control(T.set.dpi).value, '240');
+  await typeSize('2560', '1440');
+  await click(button('保存'));
+  assert.deepEqual(patches(), [[0, { width: 2560, height: 1440, dpi: 0 }]]);
+});
+
+test('a DPI chosen by hand stays with a custom size, picked before or after it', async () => {
+  await show(preset(720, 320));
+  openPane({ id: 0 });
+  await choose(T.set.res, T.set.custom);
+  await typeSize('2560', '1440');
+  assert.equal(control(T.set.dpi).value, '320');
+  await click(button('保存'));
+  assert.deepEqual(patches(), [[0, { width: 2560, height: 1440 }]]);
+
+  edits.discard(0);
+  server.sent.length = 0;
+  await show(preset(720, 240));
+  await choose(T.set.res, T.set.custom);
+  await typeSize('2560', '1440');
+  await pick(T.set.dpi, 160);
+  await typeSize('1600', '900');
+  assert.equal(control(T.set.dpi).value, '160');
+  await click(button('保存'));
+  assert.deepEqual(patches(), [[0, { width: 1600, height: 900, dpi: 160 }]]);
+});
+
+test('back at the saved preset nothing is left to save', async () => {
+  const inst = preset(1080, 280);
+  await show(inst);
+  openPane({ id: 0 });
+  await choose(T.set.res, T.set.custom);
+  await typeSize('1600', '900');
+  await choose(T.set.res, '1080p');
+  assert.deepEqual(edits.changed(inst), []);
+  assert.equal(control(T.set.dpi).value, '280');
 });

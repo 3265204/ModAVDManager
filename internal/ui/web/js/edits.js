@@ -14,6 +14,13 @@ import { engineCapsOf } from './enginecaps.js';
 // the density an instance gets with a resolution
 export const DPI_OF = new Map([[1080, 280], [720, 240]]);
 export const SOUNDS = ['always', 'window', 'off']; // when boots get a sound card; window leaves it out of the ones without a window
+export function validDimensions(width, height) {
+  const edge = (s) => /^\d+$/.test(s) && Number(s) >= 160 && Number(s) <= 4096 && Number(s) % 2 === 0;
+  return edge(width) && edge(height) && Number(width) >= Number(height);
+}
+export const customDPI = (height) => Number(height) <= 720 ? 240 : 280;
+export const displayBad = (inst) => valueOf(inst, 'resolution') === 0 && !validDimensions(valueOf(inst, 'width'), valueOf(inst, 'height'));
+
 const DEFAULTS = { memory_mb: 6144, cpu: 6, fps: 60 };
 
 export const defaultOf = (inst, key) => engineCapsOf(inst)?.['default_' + key] || DEFAULTS[key];
@@ -24,8 +31,10 @@ export function saved(inst, key) {
   switch (key) {
     case 'memory_mb': case 'cpu': return cfg[key] || defaultOf(inst, key);
     case 'fps': return cfg.fps_invalid === true ? null : cfg.fps || defaultOf(inst, key); // null: another one has to be chosen
-    case 'resolution': return cfg.resolution || 1080;
-    case 'dpi': return cfg.dpi_setting || DPI_OF.get(cfg.resolution || 1080);
+    case 'resolution': return cfg.resolution ?? 1080;
+    case 'width': return String(Math.max(cfg.width, cfg.height) || 1600);
+    case 'height': return String(Math.min(cfg.width, cfg.height) || 900);
+    case 'dpi': return cfg.dpi_setting || cfg.dpi || DPI_OF.get(cfg.resolution ?? 1080);
     case 'orientation': return cfg.orientation || 'landscape';
     case 'sound': return SOUNDS.includes(cfg.sound) ? cfg.sound : 'off';
     case 'next_translator': case 'graphics_backend': return cfg[key];
@@ -47,9 +56,25 @@ const all = new Map(kept?.all); // index -> {setting: value}
 const saving = new Set();
 const own = (i) => all.get(i) || {};
 
-// what the panel shows: the change, or what the instance has
-export const valueOf = (inst, key) => own(inst.index)[key] ?? saved(inst, key);
-export const changed = (inst) => Object.keys(own(inst.index)).filter((key) => own(inst.index)[key] !== saved(inst, key));
+export function valueOf(inst, key) {
+  const mine = own(inst.index);
+  if (key === 'dpi' && valueOf(inst, 'resolution') === 0) { // 0: it follows the size
+    return (mine.dpi ?? inst.config?.dpi_setting) || customDPI(valueOf(inst, 'height'));
+  }
+  return mine[key] ?? saved(inst, key);
+}
+
+// A DPI explicitly picked for a custom canvas is fixed. The saved setting is 0
+// for automatic, even when the preview happens to show the same number.
+export function changesDPI(inst, dpi, resolution = saved(inst, 'resolution')) {
+  return dpi !== (resolution === 0 ? inst.config?.dpi_setting ?? 0 : saved(inst, 'dpi'));
+}
+
+function differs(inst, key) {
+  const value = own(inst.index)[key];
+  return key === 'dpi' ? changesDPI(inst, value, valueOf(inst, 'resolution')) : value !== saved(inst, key);
+}
+export const changed = (inst) => Object.keys(own(inst.index)).filter((key) => differs(inst, key));
 export const isSaving = (i) => saving.has(i);
 
 // The limit of the storage can only grow; a new one that has not come true yet may still be taken back to the real size.
@@ -71,18 +96,26 @@ export function change(inst, key, value) {
   // another resolution comes with its usual density; back at the first one, so is the density, unless it was chosen
   if (key === 'resolution') {
     const usual = DPI_OF.get(valueOf(inst, 'resolution'));
-    if (value !== saved(inst, 'resolution')) mine.dpi = DPI_OF.get(value);
-    else if (mine.dpi === usual) delete mine.dpi;
+    if (value !== 0) {
+      delete mine.width;
+      delete mine.height;
+    }
+    if (value !== 0 && value !== saved(inst, 'resolution')) mine.dpi = DPI_OF.get(value);
+    else if (mine.dpi === usual || mine.dpi === 0) delete mine.dpi;
+    // an instance made here has its preset's usual density written out: with a custom size that one follows the size
+    const fixed = inst.config?.dpi_setting;
+    if (value === 0 && mine.dpi == null && fixed && fixed === DPI_OF.get(saved(inst, 'resolution'))) mine.dpi = 0;
   }
   all.set(inst.index, mine);
   prune(inst);
   update();
 }
 
-// what is the same as in the instance is no change. Not while it is being saved: then the old value may be what the user wants back
+// Keep edits while saving: the old value may be what the user wants back.
 function prune(inst) {
+  if (saving.has(inst.index)) return;
   const mine = own(inst.index);
-  if (!saving.has(inst.index)) for (const key of Object.keys(mine)) if (mine[key] === saved(inst, key)) delete mine[key];
+  for (const key of Object.keys(mine)) if (!differs(inst, key)) delete mine[key];
 }
 
 export function discard(i) {
@@ -115,7 +148,12 @@ export async function patch(i, body) {
 
 export function patchOf(inst) {
   const body = Object.fromEntries(changed(inst).filter((key) => key !== 'data_limit' || !limitWaits(inst)).map((key) => [key, valueOf(inst, key)]));
-  if ('resolution' in body) body.dpi = valueOf(inst, 'dpi'); // always together
+  if (valueOf(inst, 'resolution') === 0 && ('resolution' in body || 'width' in body || 'height' in body)) {
+    delete body.resolution;
+    body.width = Number(valueOf(inst, 'width'));
+    body.height = Number(valueOf(inst, 'height'));
+    if ('dpi' in body) body.dpi = own(inst.index).dpi;
+  } else if ('resolution' in body) body.dpi = valueOf(inst, 'dpi');
   if ('data_limit' in body) {
     Object.assign(body, body.data_limit === 'auto' ? { data_disk_auto: true } : { data_partition_gb: body.data_limit });
     delete body.data_limit;
@@ -125,14 +163,17 @@ export function patchOf(inst) {
 
 export async function save(inst) {
   const i = inst.index;
+  if (displayBad(inst)) return null;
+  const submitted = own(i);
   const sent = patchOf(inst);
   if (saving.has(i) || !Object.keys(sent).length) return null;
   saving.add(i);
   update();
   try {
     const r = await patch(i, sent);
+    const applied = (key) => key in sent || (key === 'resolution' && 'width' in sent);
     // what was changed meanwhile stays a change
-    all.set(i, Object.fromEntries(Object.entries(own(i)).filter(([key, value]) => sent[key] !== value)));
+    all.set(i, Object.fromEntries(Object.entries(own(i)).filter(([key, value]) => !applied(key) || submitted[key] !== value)));
     return r;
   } finally {
     saving.delete(i);

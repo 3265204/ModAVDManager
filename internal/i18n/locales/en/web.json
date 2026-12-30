@@ -1,4 +1,8 @@
 {
+  "宽度": "Width",
+  "高度": "Height",
+  "宽高须为 160 到 4096 的偶数，宽度不能小于高度": "Use even numbers from 160 to 4096. Width must be at least height.",
+  "宽 × 高": "Width × height",
   "此安装需要手动更新": "Update this installation yourself",
   "更新通道": "Update channel",
   "正式版": "Release",

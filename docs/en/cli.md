@@ -60,7 +60,7 @@ Run `modavd layer-fps 0 --json` on a running instance with an Android image that
 
 ```text
 modavd create [--index N | --count N] [--title T] [--storage-dir DIR] [--memory 6G] [--cpu N]
-              [--data-gb auto|N] [--data-encryption encrypted|none] [--fps F] [--resolution 1080|720] [--dpi auto|N]
+              [--data-gb auto|N] [--data-encryption encrypted|none] [--fps F] [--resolution 1080|720|WxH] [--dpi auto|N]
               [--orientation landscape|portrait] [--language host|preserve|tag]
               [--timezone host|preserve|IANA]
               [--engine next] [--stock-installer] [--timeout 1200]
@@ -76,7 +76,7 @@ modavd create --resume N
 | `--memory M` / `--cpu N` / `--fps F` | See [Engine resource limits](#engine-resource-limits) above. |
 | `--data-gb auto\|N` | `auto` (default, 256 GB sparse) or fixed `16–512` GB. See [Data disk](instances.md#data-disk). |
 | `--data-encryption` | Windows Next Play instances default to unencrypted `/data` (`none`). Use `encrypted` at creation to opt in to encryption. Omit on other platforms. |
-| `--resolution 1080\|720` | Default `1080` (`1920×1080 / DPI 280`); `720` is `1280×720 / DPI 240`. |
+| `--resolution 1080\|720\|WxH` | Defaults to `1080` (1920×1080). Choose `720` (1280×720) or a [custom size](instances.md) such as `1600x900`. |
 | `--dpi auto\|N` | `auto` (follows resolution) or `160 / 240 / 280 / 320 / 400 / 480`. |
 | `--orientation` | `landscape` (default) or `portrait`. |
 | `--language` / `--timezone` | Windows only; applied once at first boot. See [Language and time zone](instances.md#language-and-time-zone-windows). |
@@ -102,7 +102,7 @@ modavd create --resume 2
 
 ```text
 modavd device-options <i>
-modavd set <i> [--title T] [--memory M] [--cpu N] [--fps F] [--resolution 1080|720]
+modavd set <i> [--title T] [--memory M] [--cpu N] [--fps F] [--resolution 1080|720|WxH]
                [--dpi auto|N] [--orientation landscape|portrait] [--data-gb auto|N]
                [--language host|preserve|tag] [--timezone host|preserve|IANA]
                [--diagnostics on|off] [--sound always|window|off]
@@ -140,7 +140,7 @@ modavd set <i> [--title T] [--memory M] [--cpu N] [--fps F] [--resolution 1080|7
 | --- | --- | --- |
 | `clone` | `modavd clone <i> [--title T] [--storage-dir DIR]` | Copies a stopped Android 17 instance (games, logins, settings) to a new index and ports. Android 14 instances cannot be copied (exit code `2`). Needs sufficient free space; **both instances share identical Android ID and GSF ID**. Unsupported on macOS and Linux. |
 | `export` | `modavd export <i> <file.modavd>` | Export a stopped instance (Windows bundled Next engine, Android 17 Google Play x86_64). The archive contains games, guest data and basic instance settings; it may contain login sessions, so keep it private. An existing file is never overwritten. |
-| `import` | `modavd import <file.modavd> [--title T]` | Import a trusted archive as a new instance. The target root needs the same original system image on the same drive as its instance directory. Import preserves the data disk encryption setting. Encrypted instances use archive version 1. Unencrypted instances use version 2 so older readers reject them. The restored instance takes a new index, remains shut down and never replaces an existing instance. Without `--title`, the manager adds a number if the name is already in use. An unnamed instance gets its new default name. The archive preserves guest data and basic hardware settings, not host paths, proxies, hotkeys or external bindings. Instances with a separate SD card cannot be archived yet. The archive skips holes and does not duplicate inherited disk data; restore and export of compressed instance disks need extra space for temporary disks. In the manager, use Import instance at the top and Export instance under More in the source instance's settings. |
+| `import` | `modavd import <file.modavd> [--title T]` | Import a trusted archive as a new instance. The target root needs the same original system image on the same drive as its instance directory. Import preserves the data disk encryption setting. Preset sizes use archive version 1 for encrypted disks and version 2 for unencrypted disks. Custom sizes require version 3 to preserve both dimensions. Older managers reject that version. The restored instance takes a new index, remains shut down and never replaces an existing instance. Without `--title`, the manager adds a number if the name is already in use. An unnamed instance gets its new default name. The archive preserves guest data and basic hardware settings, not host paths, proxies, hotkeys or external bindings. Instances with a separate SD card cannot be archived yet. The archive skips holes and does not duplicate inherited disk data; restore and export of compressed instance disks need extra space for temporary disks. In the manager, use Import instance at the top and Export instance under More in the source instance's settings. |
 | `delete` | `modavd delete <i> [<j> …] --yes` | Permanently deletes stopped instances and their data disks. If deletion stalled on an empty directory, close any program using it and retry the same command. Batch mode skips running/busy instances and exits with the first failure code. |
 | `forget-storage` | `modavd forget-storage <i> --yes` | Windows only. For a registered external instance whose storage is unavailable, remove the local registration and release the index. External data stays intact. Restoring the path later will not restore the registration. |
 

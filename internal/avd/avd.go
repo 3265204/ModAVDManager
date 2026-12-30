@@ -2,7 +2,7 @@
 // mas-avd.json. File operations only; nothing here looks at processes or ports (callers pass a busy-port check).
 //
 // Port of AUTO-MAS app/utils/common/emulator2/avd/instances.py (+ the choices in constants.py). Files must come out
-// compatible with AUTO-MAS, except for the two display presets added in ModAVD#100.
+// compatible with AUTO-MAS, with display presets and custom sizes managed here.
 package avd
 
 import (
@@ -665,6 +665,7 @@ func listInstances(r *root.Root, only *int) ([]*Instance, error) {
 		if err != nil {
 			cfg = NewIni() // read_ini: unreadable = {}
 		}
+		showPinnedSize(cfg, dir)
 		name := root.AvdName(i)
 		title := cfg.Value("avd.ini.displayname")
 		if title == "" {
@@ -991,6 +992,61 @@ func ValidateResolution(resolution *int) (int, error) {
 	return value, nil
 }
 
+// DisplaySize is the unrotated canvas. Portrait is an independent setting.
+type DisplaySize struct {
+	Width  int `json:"width"`
+	Height int `json:"height"`
+}
+
+const (
+	MinDisplayEdge = instsettings.MinDisplayEdge
+	MaxDisplayEdge = instsettings.MaxDisplayEdge
+)
+
+func (s DisplaySize) Valid() bool { return instsettings.ValidResolution(s.Width, s.Height) }
+
+// Preset preserves the numeric API. Zero denotes a custom size, never a request for a preset.
+func (s DisplaySize) Preset() int {
+	switch s {
+	case DisplaySize{1920, 1080}:
+		return 1080
+	case DisplaySize{1280, 720}:
+		return 720
+	}
+	return 0
+}
+
+func (s DisplaySize) String() string { return instsettings.FormatResolution(s.Width, s.Height) }
+
+// DisplayRequest keeps missing width/height distinct from omitted display settings.
+func DisplayRequest(preset, width, height *int) (*DisplaySize, error) {
+	if width == nil && height == nil {
+		return nil, nil
+	}
+	if width == nil || height == nil {
+		return nil, errs.New(errs.InvalidArgument, "请同时指定分辨率的宽度和高度")
+	}
+	size := DisplaySize{*width, *height}
+	if _, err := ValidateDisplay(preset, &size); err != nil {
+		return nil, err
+	}
+	return &size, nil
+}
+
+// ValidateDisplay returns a preset or zero when size supplies the dimensions.
+func ValidateDisplay(preset *int, size *DisplaySize) (int, error) {
+	if size == nil {
+		return ValidateResolution(preset)
+	}
+	if preset != nil {
+		return 0, errs.New(errs.InvalidArgument, "分辨率预设和自定义宽高只能选一种")
+	}
+	if !size.Valid() {
+		return 0, errs.New(errs.InvalidArgument, "宽高须为 160 到 4096 的偶数，宽度不能小于高度。竖屏请修改方向")
+	}
+	return 0, nil
+}
+
 // ValidateDPI takes 0 (the resolution's own density) or one of DPIChoices.
 func ValidateDPI(dpi int) error {
 	if dpi != 0 && !slices.Contains(DPIChoices, dpi) {
@@ -1128,7 +1184,8 @@ type CreateOptions struct {
 	CPU             int
 	DataPartitionGB int
 	FPS             int
-	Resolution      int    // 0 = DefaultResolution
+	Resolution      int // 0 = DefaultResolution unless Size is set
+	Size            *DisplaySize
 	DPI             int    // 0 = the resolution's density; else one of DPIChoices (DPIKey)
 	Orientation     string // "" = landscape; OrientationChoices
 	// DataDiskManual: DataPartitionGB is a size the user chose (dataDiskMode manual); otherwise the data disk grows by
@@ -1170,7 +1227,7 @@ func configForNewInstance(i int, spec engine.Spec, opt *CreateOptions, saved boo
 	if opt.Resolution != 0 {
 		resolutionArg = &opt.Resolution
 	}
-	resolution, err := ValidateResolution(resolutionArg)
+	resolution, err := ValidateDisplay(resolutionArg, opt.Size)
 	if err != nil {
 		return nil, err
 	}
@@ -1181,7 +1238,7 @@ func configForNewInstance(i int, spec engine.Spec, opt *CreateOptions, saved boo
 	if err != nil {
 		return nil, err
 	}
-	display := displayChanges(nil, resolution, orientation, opt.DPI)
+	display := displayChanges(nil, resolution, orientation, opt.DPI, opt.Size)
 	if err := validateTitle(opt.Title); err != nil {
 		return nil, err
 	}
@@ -1335,6 +1392,10 @@ func Create(r *root.Root, i int, opt CreateOptions) (*Instance, error) {
 		return cause
 	}
 	if err := WriteIni(filepath.Join(dir, "config.ini"), cfg); err != nil {
+		return nil, rollback(err)
+	}
+	opt.Engine = spec.Kind
+	if err := SaveNewSize(dir, opt); err != nil {
 		return nil, rollback(err)
 	}
 	// instances.<i> before mas_<i>.ini, which makes the instance listed: a list in between must not find it without
@@ -1630,6 +1691,7 @@ type UpdateOptions struct {
 	CPU           *int
 	FPS           *int
 	Resolution    *int
+	Size          *DisplaySize
 	// DPI sets the density (DPIKey; 0 = the resolution's own again); Orientation turns the display ("landscape" /
 	// "portrait": hw.initialOrientation on the wide canvas, see displayChanges). Both are written into config.ini with
 	// the resolution's size, and again before every boot (ApplyDisplay).
@@ -1715,7 +1777,7 @@ func Update(r *root.Root, i int, opt UpdateOptions) (map[string]any, error) {
 	}
 	// Sound alone also works with an old out-of-range data disk.
 	if opt.Sound != nil && !opt.DeviceNames.Changed() && opt.GraphicsBackend == nil && opt.DeviceProfile == nil && opt.Title == nil && opt.MemoryMB == nil && opt.CPU == nil && opt.FPS == nil &&
-		opt.Resolution == nil && opt.DPI == nil && opt.Orientation == nil && opt.DataPartitionGB == nil && !opt.DataDiskAuto {
+		opt.Resolution == nil && opt.Size == nil && opt.DPI == nil && opt.Orientation == nil && opt.DataPartitionGB == nil && !opt.DataDiskAuto {
 		if _, err := r.ReadMetadata(); err != nil {
 			return nil, err
 		}
@@ -1738,11 +1800,9 @@ func Update(r *root.Root, i int, opt UpdateOptions) (map[string]any, error) {
 			return nil, err
 		}
 	}
-	var resolution int
-	if opt.Resolution != nil {
-		if resolution, err = ValidateResolution(opt.Resolution); err != nil {
-			return nil, err
-		}
+	resolution, err := ValidateDisplay(opt.Resolution, opt.Size)
+	if err != nil {
+		return nil, err
 	}
 	if opt.DPI != nil {
 		if err := ValidateDPI(*opt.DPI); err != nil {
@@ -1824,6 +1884,9 @@ func Update(r *root.Root, i int, opt UpdateOptions) (map[string]any, error) {
 		settings = append(settings, [2]string{instsettings.KeyNextGraphics, *opt.GraphicsBackend})
 		moved = append(moved, graphicsBackendKey)
 	}
+	if value, write := ResolutionSetting(in.Dir, opt.Resolution, opt.Size); write {
+		settings = append(settings, [2]string{instsettings.KeyResolution, value})
+	}
 	if opt.DeviceProfile != nil {
 		changes = append(changes, [2]string{deviceProfileKey, *opt.DeviceProfile})
 	}
@@ -1840,16 +1903,16 @@ func Update(r *root.Root, i int, opt UpdateOptions) (map[string]any, error) {
 	if opt.FPS != nil {
 		changes = append(changes, [2]string{"hw.lcd.vsync", strconv.Itoa(fps)})
 	}
-	if opt.Resolution != nil || opt.DPI != nil || opt.Orientation != nil {
+	if opt.Resolution != nil || opt.Size != nil || opt.DPI != nil || opt.Orientation != nil {
 		res := resolution
-		if opt.Resolution == nil {
+		if opt.Resolution == nil && opt.Size == nil {
 			res = resolutionFor(in.Config)
 		}
 		dpi := DPIMeta(r.InstanceMeta(i))
 		if opt.DPI != nil {
 			dpi = *opt.DPI
 		}
-		changes = append(changes, displayChanges(in.Config, res, orientation, dpi)...)
+		changes = append(changes, displayChanges(in.Config, res, orientation, dpi, opt.Size)...)
 	}
 	if opt.DataPartitionGB != nil || opt.DataDiskAuto {
 		changes = append(changes, [2]string{"disk.dataPartition.size", strconv.Itoa(data) + "G"})
@@ -1926,6 +1989,8 @@ func Update(r *root.Root, i int, opt UpdateOptions) (map[string]any, error) {
 	}
 	if opt.Resolution != nil {
 		applied["resolution"] = resolution
+	} else if opt.Size != nil {
+		applied["width"], applied["height"] = opt.Size.Width, opt.Size.Height
 	}
 	if opt.DPI != nil {
 		applied["dpi"] = *opt.DPI
@@ -2120,32 +2185,45 @@ func deleteFolderError(dir string, err error) *errs.Error {
 
 // ---- display -----------------------------------------------------------------------------------------------------
 
-// Resolution identifies 1080p in either orientation. All other old configurations stay 720p.
+// Resolution returns 0 for a custom canvas. The actual dimensions are in Display.
 func (in *Instance) Resolution() int { return resolutionFor(in.Config) }
 
-func resolutionFor(cfg *Ini) int {
+func configuredSize(cfg *Ini) DisplaySize {
 	w, _ := intOrNone(cfg.Value("hw.lcd.width"))
 	h, _ := intOrNone(cfg.Value("hw.lcd.height"))
-	if (w == 1920 && h == 1080) || (w == 1080 && h == 1920) {
-		return 1080
-	}
-	return 720
+	return DisplaySize{max(w, h), min(w, h)}
 }
 
-// DisplayChanges normalizes the current preset's dimensions, preserving orientation, with density dpi (DPIMeta; 0 =
-// the preset's).
+func resolutionFor(cfg *Ini) int {
+	size := configuredSize(cfg)
+	if !size.Valid() {
+		return 720 // missing or malformed legacy configuration
+	}
+	return size.Preset()
+}
+
+// DisplayChanges keeps the configured canvas, including a legacy tall canvas.
 func DisplayChanges(cfg *Ini, dpi int) [][2]string {
-	return displayChanges(cfg, resolutionFor(cfg), "", dpi)
+	return displayChanges(cfg, resolutionFor(cfg), "", dpi, nil)
 }
 
 // displayChanges: dpi 0 is the resolution's own density. orientation "" leaves the orientation alone: the size keeps
 // cfg's (an old instance whose height is larger stays that way) and hw.initialOrientation is not written. A given
 // orientation writes the landscape canvas of the resolution and hw.initialOrientation: portrait is the same wide
 // canvas turned (ModAVD/ModAVD#247).
-func displayChanges(cfg *Ini, resolution int, orientation string, dpi int) [][2]string {
+func displayChanges(cfg *Ini, resolution int, orientation string, dpi int, size *DisplaySize) [][2]string {
 	width, height, density := 1280, 720, 240
 	if resolution == 1080 {
 		width, height, density = 1920, 1080, 280
+	} else if resolution == 0 {
+		if size == nil {
+			stored := configuredSize(cfg)
+			size = &stored
+		}
+		width, height = size.Width, size.Height
+		if height > 720 {
+			density = 280
+		}
 	}
 	if dpi != 0 {
 		density = dpi
@@ -2169,7 +2247,7 @@ func displayChanges(cfg *Ini, resolution int, orientation string, dpi int) [][2]
 	return changes
 }
 
-// ApplyDisplay writes DisplayChanges (with the density instances.<i>.dpi sets) into config.ini when any differs;
+// ApplyDisplay writes DisplayChanges (with the size modavd.toml and the density instances.<i>.dpi set) into config.ini when any differs;
 // returns whether it wrote. Only while stopped. Under the instance's root.LockInstanceConfig, like Update.
 func ApplyDisplay(r *root.Root, i int) (bool, error) {
 	l, noDir, err := lockInstance(r, i)
@@ -2185,7 +2263,11 @@ func ApplyDisplay(r *root.Root, i int) (bool, error) {
 	if err != nil || cfg.Len() == 0 {
 		return false, configUnreadable(i, err)
 	}
-	changes := DisplayChanges(cfg, DPIMeta(r.InstanceMeta(i)))
+	dpi := DPIMeta(r.InstanceMeta(i))
+	changes := DisplayChanges(cfg, dpi)
+	if size := pinnedSize(filepath.Dir(path)); size != nil {
+		changes = displayChanges(cfg, size.Preset(), "", dpi, size)
+	}
 	same := true
 	for _, kv := range changes {
 		if v, ok := cfg.Get(kv[0]); !ok || v != kv[1] {

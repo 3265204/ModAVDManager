@@ -117,7 +117,7 @@ var (
 	optCPU             = flagSpec{"cpu", kindInt, "N", "核数：2 / 4 / 6"}
 	optDataGB          = flagSpec{"data-gb", kindString, "auto|N", "数据盘：auto 自动扩盘（默认），或指定大小 16–512 GB"}
 	optDataEncryption  = flagSpec{"data-encryption", kindString, "encrypted|none", "新建实例：Windows 新引擎 Android 17 Google Play 默认不加密 /data；写 encrypted 改回加密，none 在其他实例上会报错"}
-	optResolution      = flagSpec{"resolution", kindInt, "", "分辨率：1080 / 720，DPI 随档位切换；新建默认 1080"}
+	optResolution      = flagSpec{"resolution", kindString, "1080|720|WxH", "分辨率：1080（默认）、720 或宽x高，如 1600x900。宽高为 160 到 4096 的偶数，宽度不小于高度"}
 	optDPI             = flagSpec{"dpi", kindString, "auto|N", "DPI：auto 跟随分辨率（720p 240、1080p 280，默认），或 160 / 240 / 280 / 320 / 400 / 480"}
 	optOrientation     = flagSpec{"orientation", kindString, "landscape|portrait", "方向：landscape 横屏（默认），portrait 竖屏（MAA 等自动化任务要横屏）"}
 	optFPS             = flagSpec{"fps", kindInt, "F", "帧率：15、30 或 60，默认 60；别的值落到往下最近的一档（1–14 取 15，高于 60 取 60）"}
@@ -247,7 +247,7 @@ func init() {
 	createEngineFlag := optCreateEngineOld
 	optMemory.help = "内存：3072 / 4096 / 5120 / 6144 / 8192 MB，也可写 6G"
 	createMemory, createCPU, createFPS, createNoBridge := optMemory, optCPU, optFPS, optNoBridge
-	createArgs := "[--index N | --count N] [--title T] [--memory 6G] [--cpu N] [--data-gb auto|N] [--data-encryption none] [--fps F] [--resolution 1080|720] [--dpi auto|N] [--orientation landscape|portrait] [--language host|preserve|语言] [--timezone host|preserve|IANA] [--no-bridge] [--timeout 1200] | --resume N"
+	createArgs := "[--index N | --count N] [--title T] [--memory 6G] [--cpu N] [--data-gb auto|N] [--data-encryption none] [--fps F] [--resolution 1080|720|WxH] [--dpi auto|N] [--orientation landscape|portrait] [--language host|preserve|语言] [--timezone host|preserve|IANA] [--no-bridge] [--timeout 1200] | --resume N"
 	componentsArgs := "[status]"
 	nextSpec, nextOK := engine.For(engine.Next)
 	if nextOK {
@@ -361,7 +361,7 @@ func init() {
 				"language": hasRegional, "timezone": hasRegional},
 		},
 		{
-			name: "set", args: "<i> [--title T] [--memory M] [--cpu N] [--fps F] [--resolution 1080|720] [--dpi auto|N] [--orientation landscape|portrait] [--data-gb auto|N] [--language host|preserve|语言] [--timezone host|preserve|IANA] [--diagnostics on|off] [--sound always|window|off] [--app-keepalive on|off] [--next-translator auto|google|digitalis] [--next-installer auto|installerx|stock] [--graphics-backend vulkan|opengl] [--show-window-fps on|off] [--smart-memory-optimization on|off] [--frame-generation off|fsr|xess|dlss] [--frame-multiplier N] [--super-resolution off|1080p|1440p|2160p] [--boss-key 组合|none] [--device-profile ID] [--soc-manufacturer NAME] [--soc-model NAME] [--gl-vendor NAME] [--gl-renderer NAME]",
+			name: "set", args: "<i> [--title T] [--memory M] [--cpu N] [--fps F] [--resolution 1080|720|WxH] [--dpi auto|N] [--orientation landscape|portrait] [--data-gb auto|N] [--language host|preserve|语言] [--timezone host|preserve|IANA] [--diagnostics on|off] [--sound always|window|off] [--app-keepalive on|off] [--next-translator auto|google|digitalis] [--next-installer auto|installerx|stock] [--graphics-backend vulkan|opengl] [--show-window-fps on|off] [--smart-memory-optimization on|off] [--frame-generation off|fsr|xess|dlss] [--frame-multiplier N] [--super-resolution off|1080p|1440p|2160p] [--boss-key 组合|none] [--device-profile ID] [--soc-manufacturer NAME] [--soc-model NAME] [--gl-vendor NAME] [--gl-renderer NAME]",
 			summary: "修改实例设置、诊断模式和老板键",
 			details: "至少给一个选项。诊断模式和老板键立即生效；其它改动下次开机生效。诊断模式最多多用约 4 GiB 磁盘和 48 MiB 客体内存，日志可能含账号信息，只存本机；关闭立即删回平常保留规则。" +
 				dataDiskHelp + "数据盘只能改大，游戏数据不动：下次开机时模拟器（0.36 起）扩大磁盘镜像，开机后再在线扩大文件系统。" +
@@ -921,7 +921,10 @@ func buildCreateRequest(inv *invocation) (emu.CreateRequest, error) {
 		req.DataEncryption = &v
 	}
 	req.FPS = intPtrOpt(inv, "fps")
-	req.Resolution = intPtrOpt(inv, "resolution")
+	req.Resolution, req.Size, err = resolutionOpt(inv)
+	if err != nil {
+		return req, err
+	}
 	if req.DPI, err = dpiOpt(inv); err != nil {
 		return req, err
 	}
@@ -983,7 +986,10 @@ func buildUpdateRequest(inv *invocation) (emu.UpdateRequest, error) {
 	}
 	req.CPU = intPtrOpt(inv, "cpu")
 	req.FPS = intPtrOpt(inv, "fps")
-	req.Resolution = intPtrOpt(inv, "resolution")
+	req.Resolution, req.Size, err = resolutionOpt(inv)
+	if err != nil {
+		return req, err
+	}
 	if req.DPI, err = dpiOpt(inv); err != nil {
 		return req, err
 	}
@@ -1058,7 +1064,7 @@ func buildUpdateRequest(inv *invocation) (emu.UpdateRequest, error) {
 		k := inv.strOpt("boss-key")
 		req.BossKey = &k
 	}
-	if req.Title == nil && req.MemoryMB == nil && req.CPU == nil && req.FPS == nil && req.Resolution == nil && req.DPI == nil && req.Orientation == nil && req.DataPartitionGB == nil &&
+	if req.Title == nil && req.MemoryMB == nil && req.CPU == nil && req.FPS == nil && req.Resolution == nil && req.Size == nil && req.DPI == nil && req.Orientation == nil && req.DataPartitionGB == nil &&
 		!req.DataDiskAuto && req.Diagnostics == nil && req.Sound == nil && req.AppKeepalive == nil && req.BossKey == nil && req.NextTranslator == nil && req.NextInstaller == nil && req.GraphicsBackend == nil && req.ShowWindowFPS == nil && req.SmartMemoryOptimization == nil && !req.FrameGeneration.Any() && req.DeviceProfile == nil && !req.DeviceNames.Changed() && req.Language == nil && req.TimeZone == nil {
 		return req, errs.New(errs.Usage, "没有要改的内容：至少给 --title、--memory、--cpu、--fps、--resolution、--dpi、--orientation、--data-gb、--language、--timezone、--diagnostics、--sound、--app-keepalive、--next-translator、--next-installer、--graphics-backend、--show-window-fps、--smart-memory-optimization、--frame-generation、--frame-multiplier、--super-resolution、--boss-key、--device-profile、--soc-manufacturer、--soc-model、--gl-vendor、--gl-renderer 中的一个").
 			WithAdvice(findCommand("set").usageAdvice())
@@ -1159,6 +1165,24 @@ func strPtrOpt(inv *invocation, name string) *string {
 	}
 	v := strings.ToLower(strings.TrimSpace(inv.strOpt(name)))
 	return &v
+}
+
+func resolutionOpt(inv *invocation) (*int, *avd.DisplaySize, error) {
+	if !inv.isSet("resolution") {
+		return nil, nil, nil
+	}
+	value := strings.TrimSpace(inv.strOpt("resolution"))
+	if n, err := strconv.Atoi(value); err == nil {
+		return &n, nil, nil
+	}
+	w, h, ok := strings.Cut(strings.ToLower(value), "x")
+	width, we := strconv.Atoi(w)
+	height, he := strconv.Atoi(h)
+	if !ok || we != nil || he != nil {
+		return nil, nil, errs.New(errs.Usage, "--resolution 请填写 1080、720 或宽x高，例如 1600x900")
+	}
+	size, err := avd.DisplayRequest(nil, &width, &height)
+	return nil, size, err
 }
 
 // dpiOpt is --dpi: auto (0, the resolution's own density) or a number; nil when not given. The choices are checked

@@ -73,6 +73,7 @@ const (
 	KeyNextRenderMode    = "emulator.next_render_mode"
 	KeyNextGraphics      = "emulator.next_graphics_backend"
 	KeyNextDNS           = "emulator.next_dns"
+	KeyResolution        = "emulator.resolution"
 	KeySyncIO            = "emulator.sync_io"
 	KeyQoSBoost          = "host.qos_boost"
 	KeyDataPrefetch      = "host.data_prefetch"
@@ -206,6 +207,8 @@ type Settings struct {
 	// NextDNS is where Android's names are looked up: auto (hostdns decides at each start) | off (the engine reads the
 	// computer's list itself) | up to 4 addresses separated by commas
 	NextDNS string
+	// Resolution is the display's size: auto (config.ini's) | WxH (FormatResolution)
+	Resolution string
 	// BakeLibPatches writes the guest library patches into the overlay of an instance with a writable system image
 	BakeLibPatches bool
 	// CaptivePortalHTTPSURL is an explicitly pinned URL; "" (auto) leaves the probe to the manager: the guest's own
@@ -255,6 +258,8 @@ type option struct {
 	privateHTTPSURL bool
 	// dnsServers: besides values, the switch takes DNS server addresses separated by commas (hostdns.ParseList).
 	dnsServers bool
+	// displaySize: besides values, the switch takes a size (ParseResolution).
+	displaySize bool
 	// deviceName: a CPU or GPU name (ValidDeviceName); file-only, and like privateHTTPSURL its value is never shown.
 	deviceName bool
 	// list: a list of package names, written in the file as an array of strings and kept here as one string, the names
@@ -518,6 +523,13 @@ var options = []option{
 			"start, skip those that do not answer, and use a common public one when none does. off: no check, the emulator uses " +
 			"the computer's first DNS server. If pages do not open in Android while the computer is online, try a fixed server.",
 		field: func(s *Settings) any { return &s.NextDNS },
+	},
+	{
+		key: KeyResolution, values: []string{AutoValue}, auto: AutoValue, displaySize: true,
+		autoZh: "沿用 config.ini 里的宽高，新建的实例是 1920x1080", autoEn: "the size in config.ini, 1920x1080 for a new instance",
+		zh:    "安卓画面的宽和高。宽高为 160 到 4096 的偶数，宽度不小于高度，竖屏在实例设置的「方向」里改。在管理器里选「自定义」也会写到这里。下次冷启动生效。",
+		en:    "The width and height of the Android display. Use even numbers from 160 to 4096 with width at least height; portrait is set under Orientation in the instance settings. Choosing Custom in the manager writes it here too. Takes effect at the next cold boot.",
+		field: func(s *Settings) any { return &s.Resolution },
 	},
 	{
 		key: KeyNextKernelSU, values: []string{AutoValue, "on", "off"}, auto: "on", autoZh: "开", autoEn: "on",
@@ -1272,6 +1284,10 @@ func valueOf(o option, v *unstable.Node) (value string, auto, ok bool) {
 		s, ok := hostdns.ParseList(s)
 		return s, false, ok
 	}
+	if o.displaySize {
+		width, height, ok := ParseResolution(s)
+		return FormatResolution(width, height), false, ok
+	}
 	return s, false, slices.Contains(o.values, s)
 }
 
@@ -1294,6 +1310,9 @@ func allowed(o option) string {
 	}
 	if o.dnsServers {
 		q = append(q, `英文双引号括起来的 DNS 地址，比如 "8.8.8.8"，多个用英文逗号隔开，最多 4 个`)
+	}
+	if o.displaySize {
+		q = append(q, `英文双引号括起来的宽x高，比如 "1600x900"`)
 	}
 	return strings.Join(q, " / ")
 }
@@ -1370,7 +1389,7 @@ func inTemplate(o option, k engine.Kind) bool {
 		return k == engine.Next && k.Runtime().Process != engine.DarwinNextProcess
 	case KeyNextBalloon, KeyNextMinitouch, KeyNextWiFi, KeyNextAppRoot, KeyNextInstaller:
 		return k == engine.Next && !stockNext(k)
-	case KeyCaptivePortalHTTPSURL:
+	case KeyCaptivePortalHTTPSURL, KeyResolution:
 		return true
 	default:
 		return !stockNext(k)
@@ -1395,6 +1414,9 @@ func writeOption(b *strings.Builder, o option, k engine.Kind) {
 	if o.values != nil {
 		line += "   # " + strings.Join(o.values, " | ")
 	}
+	if o.displaySize {
+		line += " | 1600x900"
+	}
 	b.WriteString(line + "\n")
 }
 
@@ -1417,6 +1439,9 @@ func (o option) pinHint() (zh, en string) {
 		return fmt.Sprintf("auto 现在是：%s。想固定就写 DNS 地址，比如 \"8.8.8.8\"，多个用英文逗号隔开，最多 4 个；写 \"off\" 不检查。", o.autoText()),
 			fmt.Sprintf("auto is now: %s. To pin it, write DNS server addresses such as \"8.8.8.8\", up to 4, separated by "+
 				"commas; \"off\" turns the check off.", o.autoTextEn())
+	case o.displaySize:
+		return fmt.Sprintf("auto 现在是：%s。想固定就写宽x高，比如 \"1600x900\"。", o.autoText()),
+			fmt.Sprintf("auto is now: %s. To pin it, write width x height, such as \"1600x900\".", o.autoTextEn())
 	case o.values != nil:
 		var fixed []string
 		for _, v := range o.values {

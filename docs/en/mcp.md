@@ -54,6 +54,8 @@ Linux example:
 
 ## Tool catalog
 
+For `create_instance` or `update_instance`, pass either `resolution` (1080 or 720) or both `width` and `height`. For example, `{"index":0,"width":1600,"height":900,"orientation":"portrait"}` sets a [custom canvas](instances.md) that rotates at the next boot.
+
 All tools reject unknown arguments (`additionalProperties: false`). Tools marked **destructive** modify or delete state.
 
 The server offers only the tools and arguments that work on the current platform. The tables below describe Windows:
