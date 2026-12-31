@@ -90,7 +90,9 @@ export function cfgText(cfg, space, full = false) {
   cfg = cfg || {};
   const parts = [T.card.cfg(cfg.cpu || '—', fmtMem(cfg.memory_mb, ''), cfg.fps_invalid === true ? '—' : cfg.fps || '—')];
   if (full && cfg.data_disk_mode === 'manual') parts.push(T.card.limit(cfg.data_partition_gb || '—'));
-  if (space && space.host_bytes >= 0) parts.push(T.card.disk(shortBytes(space.host_bytes)));
+  if (space && space.host_bytes >= 0) parts.push(space.shared_bytes > 0
+    ? T.card.sharedDisk(shortBytes(space.host_bytes), shortBytes(space.shared_bytes))
+    : T.card.disk(shortBytes(space.host_bytes)));
   return parts.join(' · ');
 }
 

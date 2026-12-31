@@ -1746,6 +1746,9 @@ func TestCloneRefusesClassic(t *testing.T) {
 	if errs.CodeOf(err) != errs.Usage || !strings.Contains(err.Error(), avd.ClassicCreationRetired) {
 		t.Fatalf("clone of a classic instance: %v", err)
 	}
+	if _, err := m.SharedDisk(t.Context(), created.Index, "share", nil); errs.CodeOf(err) != errs.Unsupported {
+		t.Fatalf("share of a classic instance: %v", err)
+	}
 	nothingOfOtherInstances(t, m, created.Index)
 }
 

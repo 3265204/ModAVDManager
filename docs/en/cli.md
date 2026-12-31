@@ -138,11 +138,28 @@ modavd set <i> [--title T] [--memory M] [--cpu N] [--fps F] [--resolution 1080|7
 
 | Command | Syntax | Description & limits |
 | --- | --- | --- |
-| `clone` | `modavd clone <i> [--title T] [--storage-dir DIR]` | Copies a stopped Android 17 instance (games, logins, settings) to a new index and ports. Android 14 instances cannot be copied (exit code `2`). Needs sufficient free space; **both instances share identical Android ID and GSF ID**. Unsupported on macOS and Linux. |
+| `clone` | `modavd clone <i> [--title T] [--shared] [--storage-dir DIR]` | Copy a stopped Android 17 instance to a free index and ports. The default is a full copy. `--shared` keeps private writes over a read-only disk and cannot be combined with the Windows `--storage-dir` option. Android 14 does not support cloning. |
 | `export` | `modavd export <i> <file.modavd>` | Export a stopped instance (Windows bundled Next engine, Android 17 Google Play x86_64). The archive contains games, guest data and basic instance settings; it may contain login sessions, so keep it private. An existing file is never overwritten. |
 | `import` | `modavd import <file.modavd> [--title T]` | Import a trusted archive as a new instance. The target root needs the same original system image on the same drive as its instance directory. Import preserves the data disk encryption setting. Preset sizes use archive version 1 for encrypted disks and version 2 for unencrypted disks. Custom sizes require version 3 to preserve both dimensions. Older managers reject that version. The restored instance takes a new index, remains shut down and never replaces an existing instance. Without `--title`, the manager adds a number if the name is already in use. An unnamed instance gets its new default name. The archive preserves guest data and basic hardware settings, not host paths, proxies, hotkeys or external bindings. Instances with a separate SD card cannot be archived yet. The archive skips holes and does not duplicate inherited disk data; restore and export of compressed instance disks need extra space for temporary disks. In the manager, use Import instance at the top and Export instance under More in the source instance's settings. |
 | `delete` | `modavd delete <i> [<j> …] --yes` | Permanently deletes stopped instances and their data disks. If deletion stalled on an empty directory, close any program using it and retry the same command. Batch mode skips running/busy instances and exits with the first failure code. |
 | `forget-storage` | `modavd forget-storage <i> --yes` | Windows only. For a registered external instance whose storage is unavailable, remove the local registration and release the index. External data stays intact. Restoring the path later will not restore the registration. |
+
+### Shared data disks
+
+Shut down the instance and choose **Share a read-only data disk** when copying, or run `modavd clone 8 --shared`. Both instances use a read-only base in `avd/.modavd-shared` and keep their changes in separate writable layers. The new index has its own ports. Apps, sign-ins and device identifiers are copied. Avoid using the same account on both devices at once. Only share instances belonging to the same user in the default instance directory.
+
+| Command while stopped | Purpose |
+| --- | --- |
+| `modavd disk 8 shared` | Show the object ID and allocations for the private layer, read-only base and index. Count each shared object once across all instances. |
+| `modavd disk 8 share` | Merge an existing disk by content. Run on one instance, then on other instances of the same capacity. For a shared base this builds its missing index once. |
+| `modavd disk 8 verify-shared` | Read the base and verify its index and SHA-256. If a fast copy has no index yet, the first run records a baseline. Run again to compare. |
+| `modavd disk 8 detach` | Restore an independent disk with all current changes. Detach before resizing, compacting, moving or exporting one instance, or using an older manager. |
+
+A copy from a known source usually copies just the private files and writable layer. Merging independent disks compares logical 64 KiB blocks at matching offsets. More divergence means less space saved. Initial conversion, fallback on a file system without fast transfers and detaching can require temporary space for a full disk. Snapshots and unsupported backing chains prevent conversion.
+
+Windows supports NTFS and ReFS. macOS supports APFS. Linux and macOS also use file-level copy-on-write for private images where available. File sizes count each file’s allocation, so actual disk growth may be smaller.
+
+Shut down all instances and back up the entire `avd` folder and `mas-avd.json` together. Preserve hidden files, timestamps and permissions. Leave the shared base in place. Removing one instance in the manager drops its own reference. The base is reclaimed only after confirming the last reference is gone. If a base is missing or modified, restore the complete set from one backup.
 
 ## Starting, stopping and launching apps
 

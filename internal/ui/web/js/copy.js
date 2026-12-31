@@ -1201,6 +1201,10 @@ export const T = {
   clone: {
     off: t('关机后才能复制'),
     name: t('新实例的名称'),
+    shared: t('共享只读存储'),
+    mode: t('原实例和副本各自保存改动，首次转换需要临时空间'),
+    defaultOnly: t('使用默认存放位置才能共享'),
+    warning: t('副本保留登录状态，请勿同时登录同一账号。备份时请保留整个 avd 文件夹，包括隐藏文件。'),
     ing: (name) => t('正在复制为「{name}」', { name }),
     full: t('删除不需要的实例后才能复制'),
     note: (size) => t('将复制游戏、登录状态和设置，需要占用 {size}。新实例与原实例会被识别为同一台设备，请勿同时登录同一账号。', { size }),
@@ -1210,6 +1214,7 @@ export const T = {
     cfg: (cpu, mem, fps) => t('{cpu} 核 · {mem} GB · {fps} 帧', { cpu, mem, fps }),
     line: (state, cpu, mem) => t('{state} · {cpu} 核 {mem} GB', { state, cpu, mem }), // a small card
     disk: (size) => t('已占用 {size}', { size }),
+    sharedDisk: (own, shared) => t('独占 {own} · 共享 {shared}', { own, shared }),
     limit: (gb) => t('存储容量上限 {gb} GB', { gb }),
     proxy: t('正在使用应用代理'),
     proxyOf: (state) => t('应用代理：{state}', { state }),

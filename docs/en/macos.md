@@ -119,9 +119,11 @@ The [local update package](../macos/MACOS.en.md) contains `sdk/emulator` but can
 
 In a compatible root folder, pass `--package ZIP --sha256 HEX` together when specifying a signed local full package for `update prepare` or `update install`. `ZIP` is the file path. `HEX` is the 64-character hexadecimal SHA-256 digest obtained from an independent, trusted source.
 
+On APFS you can make full copies of stopped instances or use [shared data disks](cli.md#shared-data-disks). Keep `qemu-img` in the SDK.
+
 ## Not supported yet
 
-- Copying, exporting and importing instances, and choosing where an instance is stored.
+- Exporting and importing instances, and choosing where an instance is stored.
 - The disk commands `trim`, `compact` and `reclaim`, and enlarging the data disk of an existing instance. `disk <i> info` works.
 - Per-app proxy, app keepalive, app root access, key mapping and diagnostic mode.
 - Device presets, custom CPU and GPU names, and setting an instance's language and time zone.

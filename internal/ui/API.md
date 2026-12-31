@@ -254,7 +254,7 @@ GET `/api/keymap/vendor-sources?vendor=ldplayer` 列出安装，带 `sourceInsta
 | POST | `/api/instances/{i}/disk-reclaim` | `{yes?: bool}` | 202 `Job`（`kind` 是 `disk-reclaim`）：一次做完手动整理。实例关着就后台无头开机、回收并等客体回收做完、正常关机、整理，保持关机；实例开着时要 `yes: true` 才关机，做完按原来的方式（带窗口或无头）开回来，不带就任务失败，code 是 `busy`。整理失败或不被支持时也会先开回来，任务仍以失败结束。引擎不支持回收时任务以 `unsupported` 失败，不开机。等回收最多 5 分钟，到点照常整理，结果里标没确认完成。开机没有 root 时（新引擎 Play 实例关了 KernelSU）不回收：关着的直接整理，开着的不回收、关机整理后再开回来，结果的 `reclaim_skipped` 和 `reclaim_message` 写明原因。结果是 `DiskReclaimResult` |
 | POST | `/api/instances/{i}/export` | `{path: string}` | 202 `Job`（`export-instance`，任务挂在源实例上）：导出已关机的实例，路径是本机新的 `.modavd` 文件，不覆盖已有文件。 |
 | POST | `/api/instances/import` | `{path: string, title?: string}` | 202 `Job`（`import-instance`，`index: -1`）：从本机备份导入为一台新实例，不接管或覆盖已有实例。`title` 留空且重名时自动加上数字。复制数据和重建磁盘时的 `progress.step` 分别为 `archive` 和 `archive_rebuild`。 |
-| POST | `/api/instances/{i}/clone` | `{title?: string, storage_dir?: string}` | 202 `Job`（`kind` 是 `clone`，任务挂在源实例上）：把已关机的实例整份复制成一台新实例（同 `modavd clone <i>`）；源实例没关机时任务失败，code 是 `busy`；可用空间不够是 `precheck_failed`；取消任务会删掉复制到一半的实例；结果是 `CloneResult`（`source`、`instance`、`copied_bytes`） |
+| POST | `/api/instances/{i}/clone` | `{title?: string, storage_dir?: string, shared?: bool}` | 202 `Job`（`kind` 为 `clone`，挂在源实例上）。关机后复制，默认生成完整副本。`shared: true` 让源和副本各自写入独立层，共用只读数据盘，仅支持默认实例目录。运行中返回 `busy`，空间不足返回 `precheck_failed`。取消会清理未完成的副本。结果 `CloneResult` 包含 `source`、`instance`、`copied_bytes` 和可选的 `shared`。 |
 | POST | `/api/instances/{i}/resume` | `{}` | 202 `Job`（`kind` 是 `create`）：重做新建失败的那台的初始化 |
 | GET | `/api/instances/{i}/app-root` | | 按需返回 `AppRootStatus`；不启动实例，不修改设置。无法确认管理应用是否安装时 `manager_installed` 为 `null`。 |
 | POST | `/api/instances/{i}/app-root` | `{"enabled":true}` 或 `{"enabled":false}` | 202 `Job` （`app-root`），仅限新引擎 Google Play 实例，结果为 `AppRootStatus`。|
@@ -309,6 +309,10 @@ GET `/api/keymap/vendor-sources?vendor=ldplayer` 列出安装，带 `sourceInsta
 | POST | `/api/update/handoff/take` | `{id}` | 200 本次交接的 `HandoffResult`，全管理器只领取一次；已领走或 ID 不匹配是 `null` |
 | POST | `/api/update/handoff/receive` | `{id}` | 200 `{received}`，供重开启动把本次交接结果转交给已运行的管理器 |
 | POST | `/api/update/apply` | `{confirmed?, package_id?}` | 202 `Job`（`kind` 是 `update`，根任务，`index` 为 `-1`）：更新这个根目录，见下「更新」；结果是 `{handoff, version, stopped, message}` |
+
+`CloneResult.shared` 仅在共享复制时返回。`copied_bytes` 统计副本的文件分配量，未扣除宿主文件系统复用的区间。`object` 是共享盘的稳定标识。快速复制已知来源时无需先读全盘。按需建立索引后，`content_id` 给出逻辑块索引的 SHA-256，`index_created` 表示本次建立索引。`virtual_bytes` 为虚拟容量，`before_bytes`、`overlay_bytes` 为源实例转换前后写入层的分配字节数。`image_bytes` 和 `index_bytes` 是只读盘和索引（含元数据）的分配字节数，同一标识只计一次。可选的 `new_object` 表示本次新建了共享盘，`matched_bytes` 为命中的同位置非零块字节数，`verified` 仅在执行完整校验时为真。`copied_bytes` 不含共享盘的创建成本。
+
+`InstanceInfo.data_space` 中的 `host_bytes` 仅计本实例自己的数据盘文件。共享时还返回 `shared_object` 和 `shared_bytes`（含索引），合计多台占用时相同 `shared_object` 只加一次。
 
 本机 `modavd` 浏览或导入结果可能带 `skipped_dirs`：源端 ADB 无权读取的资源目录，路径相对于 `/sdcard/Android`。浏览时这是普通权限读不了的目录，不计入 `resource_bytes`；导入时会改用游戏自己的身份再读一次，仍读不了的才不复制。导入结果里的 `skipped_dirs` 才是实际跳过的目录；其余内容搬完时显示部分导入，并列出这些目录，不算导入失败。
 

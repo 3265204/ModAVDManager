@@ -16,6 +16,7 @@ import (
 	"modavd/internal/emu/hostlaunch"
 	"modavd/internal/emu/instancearchive"
 	"modavd/internal/emu/provision"
+	"modavd/internal/emu/sharedisk"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
@@ -98,7 +99,14 @@ func (m *Manager) deleteInstance(ctx context.Context, i int, check deleteChecks)
 		stopLock.Unlock()
 		return nil, err
 	}
+	var finish func() error
 	unlock := func() {
+		if finish != nil {
+			if err := finish(); err != nil {
+				m.Log.Warnf("共享盘已保留，未能确认剩余引用（%v）", err)
+			}
+			finish = nil
+		}
 		createLock.Unlock()
 		bridgeLock.Unlock()
 		stopLock.Unlock()
@@ -152,6 +160,11 @@ func (m *Manager) deleteInstance(ctx context.Context, i int, check deleteChecks)
 		unlock()
 		return nil, err
 	}
+	finish, err = sharedisk.GuardRemoval(m.Root.AvdHome(), in.Dir)
+	if err != nil {
+		unlock()
+		return nil, err
+	}
 	if err := avd.Delete(m.Root, i, removeStorage); err != nil {
 		unlock()
 		return nil, err
@@ -171,6 +184,7 @@ func (m *Manager) deleteInstance(ctx context.Context, i int, check deleteChecks)
 	if err := pagestate.Forget(m.Root.Dir, i); err != nil {
 		m.Log.Warnf("删掉实例 %d 的卡片大小和顺序失败: %v", i, err)
 	}
+
 	// Clear the task state while its lock still excludes another start.
 	m.clearBridgeBoot(i)
 	// The lock files can only go once nobody holds them (an open file cannot be deleted).

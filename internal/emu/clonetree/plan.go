@@ -11,21 +11,23 @@ import (
 	"time"
 
 	"modavd/internal/emu/disk"
+	"modavd/internal/emu/sharedisk"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
-	"modavd/internal/host"
 	"modavd/internal/root"
 )
 
 // Copier plans and copies instance files. Index allocation, metadata publication
 // and rollback of a partially created instance belong to the caller.
 type Copier struct {
-	RunImage   func(context.Context, time.Duration, ...string) ([]byte, []byte, int, error)
-	DiskFree   func(string) (uint64, error)
-	SparseCopy func(context.Context, string, string, int64, []byte, func(int64)) (bool, error)
-	KeepsHoles bool
-	LockConfig func(int) (*root.InstanceLock, error)
-	BackupDirs []string
+	// SharedImage is an already validated overlay for sibling copies.
+	SharedImage string
+	RunImage    func(context.Context, time.Duration, ...string) ([]byte, []byte, int, error)
+	DiskFree    func(string) (uint64, error)
+	SparseCopy  func(context.Context, string, string, int64, []byte, func(int64)) (bool, error)
+	KeepsHoles  bool
+	LockConfig  func(int) (*root.InstanceLock, error)
+	BackupDirs  []string
 }
 
 // cloneQemuImgTimeout bounds one qemu-img info / rebase; a convert (flattening) gets cloneConvertTimeout.
@@ -44,9 +46,12 @@ var (
 // (what it really occupies on the host: a sparse disk counts only its allocated ranges), and how a qcow2 disk is
 // carried over.
 type File struct {
-	rel   string
-	size  int64
-	alloc int64
+	reflink     bool // optional private extent copy for shared clones only
+	alternate   string
+	privateBase string
+	rel         string
+	size        int64
+	alloc       int64
 	// rebase: the backing is the absolute path of a file inside the source directory; the copy gets this relative
 	// name instead (qemu-img rebase -u). flatten: the backing is outside; the copy is a standalone image.
 	rebase     string
@@ -59,7 +64,7 @@ type File struct {
 // Occupied is what path really occupies on the host (sparse holes excluded), size when the platform cannot say
 // or when it occupies the whole length anyway (a plain file's cluster rounding must not count as more).
 func Occupied(path string, size int64) int64 {
-	if n, err := host.AllocatedFileBytes(path); err == nil && n < uint64(size) {
+	if n, err := occupied(path); err == nil && n < uint64(size) {
 		return int64(n)
 	}
 	return size
@@ -78,7 +83,7 @@ func (m Copier) Skips(rel string, dir bool) bool {
 		}
 		return false
 	}
-	if strings.EqualFold(filepath.Ext(base), ".lock") {
+	if strings.EqualFold(rel, sharedisk.Marker) || strings.EqualFold(filepath.Ext(base), ".lock") {
 		return true
 	}
 	if strings.HasPrefix(strings.ToLower(base), disk.KeyBackupPrefix) && strings.EqualFold(filepath.Ext(base), ".bak") {
@@ -125,6 +130,19 @@ func (m Copier) Plan(ctx context.Context, src string, spec engine.Spec, imageDir
 			files = append(files, File{rel: rel, isDir: true})
 			return nil
 		}
+		if m.SharedImage != "" && rel == spec.DataDiskOverlay() {
+			fi, err := os.Stat(m.SharedImage)
+			if err != nil {
+				return err
+			}
+			charge := fi.Size()
+			if m.KeepsHoles {
+				charge = Occupied(m.SharedImage, charge)
+			}
+			files = append(files, File{rel: rel, size: fi.Size(), alloc: charge, alternate: m.SharedImage, reflink: true})
+			need += charge
+			return nil
+		}
 		// a link to a file is copied as the file it points to (a standalone copy); anything else that is not a plain
 		// file (a link to a directory, a device) is not something an instance has
 		fi, err := os.Stat(path)
@@ -135,6 +153,8 @@ func (m Copier) Plan(ctx context.Context, src string, spec engine.Spec, imageDir
 			return errs.New(errs.Unsupported, "实例文件夹里有不支持复制的文件").WithOutput(path)
 		}
 		f := File{rel: rel, size: fi.Size()}
+		ext := strings.ToLower(filepath.Ext(rel))
+		f.reflink = m.SharedImage != "" && (ext == ".img" || ext == ".qcow2" || rel == "initrd")
 		f.alloc = Occupied(path, f.size)
 		if strings.EqualFold(filepath.Ext(rel), ".qcow2") {
 			if shared, ok := spec.Shared(rel); ok {
@@ -143,8 +163,19 @@ func (m Copier) Plan(ctx context.Context, src string, spec engine.Spec, imageDir
 						return err
 					}
 				}
-			} else if err := m.cloneBacking(ctx, src, &f); err != nil {
-				return err
+			} else {
+				if err := m.cloneBacking(ctx, src, &f); err != nil {
+					return err
+				}
+				if rel == spec.DataDiskOverlay() && f.flatten {
+					id, err := sharedisk.Current(path)
+					if err != nil {
+						return err
+					}
+					if id != "" {
+						f.privateBase = spec.DataDiskBacking()
+					}
+				}
 			}
 		}
 		files = append(files, f)

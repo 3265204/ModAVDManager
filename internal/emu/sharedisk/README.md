@@ -1,0 +1,26 @@
+# 共享数据盘
+
+`sharedisk` 管理默认 `avd` 目录内的只读磁盘对象、私有写入层和按需构建的 SHA-256 索引。只处理数据盘。密钥、缓存、系统覆盖层、设备配置和日志仍由各自的实例管理。
+
+## 入口与事务
+
+- [clone.go](../clone.go) 持有实例的磁盘、启停、执行桥和创建锁，检查运行状态、引擎与存放位置。`Volume.Prepare` 再取得根目录的共享盘锁。所有调用都要 `defer plan.Close()`。
+- [volume.go](volume.go) 准备 `clone`、`share`、`shared`、`verify-shared`、`detach`。复制时由 [clonetree](../clonetree/) 将 `Plan.Image()` 复制到新目录。`RegisterCopy` 核对引用后写入缺盘保护标记。源盘在新实例登记成功后才由 `Commit` 一次原子替换。
+- [snapshot.go](snapshot.go) 在来源已知且原始后备文件使用标准相对名称时，复制原始种子盘，保留稀疏区间。Linux 和 Windows 在最终切换时为关机的源文件建立临时第二个名字，随即替换源路径。macOS 在 APFS 上使用 `clonefile`，以满足本机原子替换对独立文件的要求。检查只读底盘为独立文件后才释放锁。任意两个运行实例均不得共用可写文件。
+- [pool.go](pool.go) 在 `avd/.modavd-shared/<对象标识>/` 发布对象。`data.qcow2` 和可选的本地种子只读。`object.json` 记录版本相关的检查信息。快速复制使用随机对象标识，绝不把该标识当作内容相等的证明。已展平的对象以内容摘要命名。
+- [files.go](files.go) 只接受固定格式的相对后备路径。`Current` 以文件头、元数据、文件长度、写权限和时间戳检查引用。`Measure` 只读文件元数据。两个入口都不执行外部程序或遍历数据块。
+- 删除共享实例前先由 `GuardRemoval` 锁定共享盘目录。其他实例正在合并时，保留实例并提示稍后重试。删除或解除共享后，只尝试清理刚失去引用的那个对象。扫描所有同级 `.avd` 目录中的数据盘头和 `.modavd-shared.ref` 标记，包括未登记实例。无法确定引用时保留对象。不要手工移除隐藏文件，备份时保留权限和时间戳。
+
+## 索引与查找
+
+[image.go](image.go) 校验结构并读取 `qemu-img map`。只接受可确认完整映射的常规 qcow2 数据盘及其本地 raw 或 qcow2 种子。跳过全零区间，拒绝快照、压缩且无法定位的数据、额外后备链和异常范围。转换已有盘使用安全的 rebase 保留差异和显式零，替换前运行 `qemu-img check` 与 `qemu-img compare`。
+
+[index.go](index.go) 最多用六个工作协程并发读取互不重叠的 4 MiB 区间。`blocks.idx` 由 `MAVDIDX1`、大端 64 位虚拟长度和按逻辑位置递增的记录组成。每条记录占 36 字节，保存大端 32 位 64 KiB 块号和该块的 32 字节 SHA-256。整个文件的 SHA-256 是 `content_id`。
+
+每 64 个虚拟块使用一个 64 位占用位图。查找时用块号直接定位组和位，用 `OnesCount64` 计算块在已排序摘要中的位置，再比较完整摘要。单次查找为 O(1)，不分配内存。只有同一逻辑位置的相同内容可由 qcow2 后备盘提供。不同对象的候选索引逐份流式读入并复核摘要，扫描成本与候选索引总长度成正比。运行中的读写直接交给模拟器。
+
+[lazy.go](lazy.go) 在用户主动执行 `disk share`、首次 `verify-shared` 或比对独立盘时才给快速副本建立索引。先落盘索引，再更新元数据。第一次建立基准时只返回 `index_created`。已有基准时 `verify-shared` 复算摘要后才返回 `verified`。
+
+## 验证
+
+`go test ./internal/emu/sharedisk` 覆盖格式、位图和查表。将与产品配套的 `qemu-img` 放入测试进程的 PATH 可运行临时 raw、qcow2 和故障回滚用例。`go test -run '^$' -bench BenchmarkLookup -benchmem ./internal/emu/sharedisk` 只测混合命中查找，建表与读取磁盘的成本另计。

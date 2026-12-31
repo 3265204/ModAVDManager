@@ -2072,6 +2072,11 @@ func TestCloneRejectsPendingDiskRecovery(t *testing.T) {
 	if _, err := m.Clone(t.Context(), i, CloneRequest{}); errs.DetailsOf(err)[errs.Reason] != emudisk.CompactImageChanged {
 		t.Fatalf("clone with pending disk recovery: %v", err)
 	}
+	for _, action := range []string{"share", "shared", "verify-shared", "detach"} {
+		if _, err := m.SharedDisk(t.Context(), i, action, nil); errs.DetailsOf(err)[errs.Reason] != emudisk.CompactImageChanged {
+			t.Fatalf("%s with pending disk recovery: %v", action, err)
+		}
+	}
 }
 
 func TestCompactProtectsSourceUntilReplace(t *testing.T) {

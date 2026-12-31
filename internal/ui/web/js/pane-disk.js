@@ -86,7 +86,7 @@ export const disk = {
         const cfg = inst.config || {};
         const { host_bytes: bytes = -1, host_free_bytes: free = -1 } = inst.data_space || {};
         top.hidden = !(bytes >= 0);
-        setText(used, shortBytes(bytes));
+        setText(used, inst.data_space?.shared_bytes > 0 ? T.card.sharedDisk(shortBytes(bytes), shortBytes(inst.data_space.shared_bytes)) : shortBytes(bytes));
         left.hidden = bar.hidden = !(free >= 0);
         const drive = driveOf(inst.path || S.list?.root);
         setText(left, drive ? T.disk.left(drive, shortBytes(free)) : T.disk.leftAny(shortBytes(free)));

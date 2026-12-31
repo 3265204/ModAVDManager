@@ -103,6 +103,7 @@ type fake struct {
 	startGate    chan struct{} // Start waits here (after its first progress) when set
 	stopGate     chan struct{}
 	stopErr      error // Stop fails with it (after its gate)
+	cloneShared  bool
 	cloneErr     error // Clone fails with it when set
 
 	// boss keys: BossKeyTargets answers bossTargets / bossErr; ToggleBossKey and ShowHiddenWindows are recorded
@@ -483,6 +484,7 @@ func (b fakeBackend) ForgetStorage(ctx context.Context, i int) error {
 // Clone copies a fake instance to the next free index (FreeIndex); the copy has the request's title.
 func (b fakeBackend) Clone(ctx context.Context, i int, req emu.CloneRequest) (*emu.CloneResult, error) {
 	b.f.mu.Lock()
+	b.f.cloneShared = req.Shared
 	cloneErr := b.f.cloneErr
 	b.f.mu.Unlock()
 	if cloneErr != nil {

@@ -387,7 +387,7 @@ func (s *server) handleArrangeWindows(w http.ResponseWriter, r *http.Request) {
 	}{count})
 }
 
-// handleClone is POST /api/instances/{i}/clone {"title"}: copies the stopped instance into a new one (emu clone.go).
+// handleClone is POST /api/instances/{i}/clone {"title","shared"}: copies the stopped instance into a new one (emu clone.go).
 // The job is the source's (its card shows the copy's progress); the new instance shows up when it is done. emu
 // refuses a running source and a volume without room; canceling the job removes the half-made copy.
 func (s *server) handleClone(w http.ResponseWriter, r *http.Request) {
@@ -396,6 +396,7 @@ func (s *server) handleClone(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
+		Shared     bool   `json:"shared"`
 		Title      string `json:"title"`
 		StorageDir string `json:"storage_dir"`
 	}
@@ -403,7 +404,7 @@ func (s *server) handleClone(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.respondJob(w)(s.startJob(kindClone, i, func(ctx context.Context, j *job, b backend) (any, error) {
-		res, err := b.Clone(ctx, i, emu.CloneRequest{StorageDir: body.StorageDir, Title: body.Title, Progress: s.progressFn(j)})
+		res, err := b.Clone(ctx, i, emu.CloneRequest{Shared: body.Shared, StorageDir: body.StorageDir, Title: body.Title, Progress: s.progressFn(j)})
 		s.hub.dropCached()
 		s.hub.requestRefresh()
 		return res, err

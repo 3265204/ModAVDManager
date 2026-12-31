@@ -13,6 +13,7 @@ import (
 
 	"modavd/internal/emu/contract"
 	"modavd/internal/errs"
+	"modavd/internal/host"
 	"modavd/internal/win"
 )
 
@@ -116,3 +117,5 @@ func CopySparse(ctx context.Context, from, to string, logical int64, buf []byte,
 	}
 	return true, nil
 }
+
+func occupied(path string) (uint64, error) { return host.AllocatedFileBytes(path) }

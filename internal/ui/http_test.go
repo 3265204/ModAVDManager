@@ -360,6 +360,27 @@ func TestForgetStorage(t *testing.T) {
 	}
 }
 
+func TestCloneStorageMode(t *testing.T) {
+	for _, tc := range []struct {
+		body string
+		want bool
+	}{{"{}", false}, {`{"shared":false}`, false}, {`{"shared":true}`, true}} {
+		h := newHarness(t, nil)
+		h.f.put(3, emu.StatusOffline)
+		var job jobView
+		expect(t, h.do("POST", "/api/instances/3/clone", tc.body), http.StatusAccepted, &job)
+		h.waitJob(job.ID, stateIs(stateDone))
+		h.f.mu.Lock()
+		got := h.f.cloneShared
+		h.f.mu.Unlock()
+		if got != tc.want {
+			t.Fatalf("body=%s shared=%t", tc.body, got)
+		}
+	}
+	h := newHarness(t, nil)
+	expectError(t, h.do("POST", "/api/instances/3/clone", `{"shared":"true"}`), 400, errs.InvalidArgument)
+}
+
 // TestCloneUnsupported: a clone the engine refuses (the new engine's first
 // version) is a job that fails with the reason; nothing is copied.
 func TestCloneUnsupported(t *testing.T) {

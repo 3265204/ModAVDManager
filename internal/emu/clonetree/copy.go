@@ -10,9 +10,28 @@ import (
 
 	"modavd/internal/emu/contract"
 	"modavd/internal/emu/disk"
+	"modavd/internal/emu/sharedisk"
 	"modavd/internal/errs"
 	"modavd/internal/keymap"
 )
+
+// CopyBase preserves sparse ranges when sealing an instance's local seed.
+func (m Copier) CopyBase(ctx context.Context, from, to string) error {
+	info, err := os.Stat(from)
+	if err != nil {
+		return err
+	}
+	f := File{rel: filepath.Base(from), reflink: true, size: info.Size(), alloc: Occupied(from, info.Size())}
+	return m.copyCloneFile(ctx, 0, f, from, to, make([]byte, 4<<20), func(int64) {})
+}
+
+// Amount keeps small per-instance changes visible in shared clone progress.
+func (m Copier) Amount(n, total int64) string {
+	if m.SharedImage != "" && total < 1<<30 {
+		return fmt.Sprintf("%.1f MiB", float64(n)/(1<<20))
+	}
+	return disk.GiB(n)
+}
 
 // Copy copies files from srcDir to dstDir (which exists), reporting progress by bytes.
 func (m Copier) Copy(ctx context.Context, src int, srcDir, dstDir string, files []File, need int64,
@@ -28,7 +47,7 @@ func (m Copier) Copy(ctx context.Context, src int, srcDir, dstDir string, files 
 		if need > 0 {
 			permille = int(done * 1000 / need)
 		}
-		progress(contract.Progress{Step: "copy", Message: fmt.Sprintf("正在复制实例 %d（%s / %s）", src, disk.GiB(done), disk.GiB(need)),
+		progress(contract.Progress{Step: "copy", Message: fmt.Sprintf("正在复制实例 %d（%s / %s）", src, m.Amount(done, need), m.Amount(need, need)),
 			Done: min(permille, 1000), Total: 1000})
 	}
 	report(true)
@@ -42,6 +61,18 @@ func (m Copier) Copy(ctx context.Context, src int, srcDir, dstDir string, files 
 			if err := os.Mkdir(to, 0o755); err != nil {
 				return done, errs.Wrap(errs.Internal, err, fmt.Sprintf("实例 %d 复制失败，无法创建副本文件夹", src)).WithOutput(fmt.Sprintf("%s: %v", to, err)).WithAdvice("请确认可以在实例所在的文件夹中新建文件夹")
 			}
+			continue
+		}
+		if f.alternate != "" {
+			from = f.alternate
+		}
+		if f.privateBase != "" {
+			v := sharedisk.Volume{Overlay: from, Local: filepath.Join(srcDir, f.privateBase), Run: m.RunImage, Free: m.DiskFree}
+			if err := v.PrivateCopy(ctx, to); err != nil {
+				return done, err
+			}
+			done += f.alloc
+			report(false)
 			continue
 		}
 		if f.flatten {
@@ -98,6 +129,18 @@ func (m Copier) copyCloneFile(ctx context.Context, index int, f File, from, to s
 		lock.Unlock()
 		added(copied)
 		return err
+	}
+	if f.reflink {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if handled, err := cloneExtents(from, to, f.size); handled || err != nil {
+			if err == nil {
+				added(f.alloc)
+				err = ctx.Err()
+			}
+			return err
+		}
 	}
 	// A sparse disk (the new engine's raw data disk) keeps its holes: only the allocated ranges are written, into a
 	// target marked sparse. Non-sparse files, and platforms without the support, go through the ordinary copy.

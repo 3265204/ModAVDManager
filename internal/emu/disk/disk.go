@@ -854,6 +854,11 @@ func (s *Service) Compact(ctx context.Context, i int, progress func(contract.Pro
 	return s.rewriteDataDisk(ctx, in, spec, st, 0, false, progress)
 }
 
+// DetachFirst is used by operations that rewrite or export a local chain.
+func DetachFirst(i int) error {
+	return errs.New(errs.Unsupported, "此操作需要独立数据盘").WithAdvice(fmt.Sprintf("关机后运行 modavd disk %d detach，再重试", i))
+}
+
 func (s *Service) rewriteDataDisk(ctx context.Context, in *avd.Instance, spec engine.Spec, st os.FileInfo, growTo int64, checkOnly bool, progress func(contract.Progress)) (*CompactOutcome, error) {
 	i := in.Index
 	overlay := filepath.Join(in.Dir, spec.DataDiskOverlay())
@@ -910,6 +915,9 @@ func (s *Service) rewriteDataDisk(ctx context.Context, in *avd.Instance, spec en
 			return nil, errs.New(errs.Unsupported, "无法确认原数据盘所依赖的基础磁盘，原盘未动")
 		}
 		return nil, errs.New(errs.Unsupported, "无法确定基础磁盘的格式，本次不整理")
+	}
+	if strings.Contains(strings.ToLower(info.BackingFilename), contract.SharedDiskPool) {
+		return nil, DetachFirst(i)
 	}
 	backingName := filepath.Base(info.BackingFilename)
 	next := spec.Kind == engine.Next

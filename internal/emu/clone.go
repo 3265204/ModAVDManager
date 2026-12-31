@@ -6,7 +6,10 @@ package emu
 // (language, time zone, bridge, data disk mode ...), less what belongs to one instance only (creation state,
 // diagnostics, boss key: the copy gets the default of its index).
 //
-// The disks are copied whole, so the two never share a file. Inside an instance the data disk is a qcow2 overlay over
+// By default the disks are copied whole. Shared copies reference an immutable
+// snapshot with one writable overlay per instance. Existing independent
+// disks can be compared by content with disk share.
+// Inside an instance the data disk is a qcow2 overlay over
 // a base image next to it, named relatively (userdata-qemu.img.qcow2 -> userdata-qemu.img): copying the directory
 // keeps that chain inside the copy. A backing named by an absolute path inside the source directory is renamed to the
 // relative name in the copy (qemu-img rebase -u: same bytes, only the header changes). The overlays that sit on the
@@ -28,7 +31,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	emubridge "modavd/internal/emu/bridge"
 	"os"
 	"path/filepath"
 	"time"
@@ -36,9 +38,12 @@ import (
 	"modavd/internal/appicons"
 	"modavd/internal/avd"
 	"modavd/internal/bosskey"
+	emuboot "modavd/internal/emu/boot"
+	emubridge "modavd/internal/emu/bridge"
 	"modavd/internal/emu/clonetree"
 	"modavd/internal/emu/disk"
 	"modavd/internal/emu/provision"
+	"modavd/internal/emu/sharedisk"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
@@ -48,6 +53,7 @@ import (
 
 // CloneRequest is `modavd clone <i>`'s options.
 type CloneRequest struct {
+	Shared     bool // keep private writes over one immutable data disk
 	StorageDir string
 	Title      string // "" = the new AVD name, like create
 	Progress   func(Progress)
@@ -55,9 +61,10 @@ type CloneRequest struct {
 
 // CloneResult is the new instance and where it came from.
 type CloneResult struct {
-	Source      int          `json:"source"`
-	Instance    InstanceInfo `json:"instance"`
-	CopiedBytes int64        `json:"copied_bytes"`
+	Shared      *SharedDiskResult `json:"shared,omitempty"`
+	Source      int               `json:"source"`
+	Instance    InstanceInfo      `json:"instance"`
+	CopiedBytes int64             `json:"copied_bytes"`
 }
 
 // cloneHeadroom is kept free on the volume beyond the copy itself: a volume filled to the last byte would stall the
@@ -144,9 +151,6 @@ func (m *Manager) Clone(ctx context.Context, src int, req CloneRequest) (*CloneR
 		// checks again before it registers the copy).
 		return nil, err
 	}
-	// The engine's clone capability, before any copy starts: the new engine's
-	// first version does not support it (a cloned instance does not boot,
-	// ENGINE-DESIGN §7.13), and an unknown engine has no capabilities at all.
 	if err := requireEngineFeature(spec, spec.Features.Clone, "复制实例"); err != nil {
 		return nil, err
 	}
@@ -164,21 +168,56 @@ func (m *Manager) Clone(ctx context.Context, src int, req CloneRequest) (*CloneR
 		return nil, err
 	}
 	defer unlockSrc()
-	if err := m.overlayPendingError(src); err != nil {
+	// Revalidate the engine and path after acquiring the lifecycle locks.
+	current, err := m.instance(src)
+	if err != nil {
 		return nil, err
 	}
-	if err := disk.CheckCompactRecovery(disk.CompactTempPath(in, spec)); err != nil {
+	lockedKind, err := cloneSourceEngine(m, src)
+	if err != nil {
 		return nil, err
 	}
-	if _, running, err := m.qemuOf(src); err != nil {
+	if current.Dir != in.Dir || kind != lockedKind {
+		return nil, errs.New(errs.Busy, "实例配置已变更，请重新复制")
+	}
+	in = current
+	if err := m.cloneStopped(ctx, in, spec); err != nil {
 		return nil, err
-	} else if running {
-		return nil, errs.WithDetails(errs.Newf(errs.Busy, "ModAVD 实例 %d 未关闭，无法复制", src).
-			WithAdvice("请先正常关闭原实例，再复制"), map[string]string{errs.Reason: "running"})
+	}
+	insts, err := avd.List(m.Root)
+	if err != nil {
+		return nil, err
+	}
+	existing := map[int]bool{}
+	for _, x := range insts {
+		existing[x.Index] = true
+	}
+	dst, err := m.allocator().NextIndexAt(existing, req.StorageDir)
+	if err != nil {
+		return nil, err
+	}
+	copier := m.cloneFiles()
+	var shared *SharedDiskResult
+	var plan *sharedisk.Plan
+	progress := req.Progress
+	if req.Shared {
+		if filepath.Dir(in.Dir) != m.Root.AvdHome() || req.StorageDir != "" {
+			return nil, errs.New(errs.Unsupported, "共享数据盘仅支持默认实例目录")
+		}
+		plan, err = m.sharedVolume(in, spec, progress).Prepare(ctx, "clone")
+		if err != nil {
+			return nil, err
+		}
+		defer plan.Close()
+		shared = &plan.Result
+		copier.SharedImage = plan.Image()
+		if progress != nil {
+			progress = func(p Progress) { p.Done = 900 + p.Percent(); p.Total = 1000; req.Progress(p) }
+		}
 	}
 
 	imageDir := filepath.Join(m.Root.RuntimeSDK(), filepath.Clean(in.Config.Value("image.sysdir.1")))
-	files, need, err := m.cloneFiles().Plan(ctx, in.Dir, spec, imageDir)
+	files, need, err := copier.Plan(ctx, in.Dir, spec, imageDir)
 	if err != nil {
 		return nil, err
 	}
@@ -202,18 +241,6 @@ func (m *Manager) Clone(ctx context.Context, src int, req CloneRequest) (*CloneR
 			WithAdvice(fmt.Sprintf("先腾出约 %s 再复制", gib(int64(want-free)))), map[string]string{errs.Reason: "disk_space"})
 	}
 
-	insts, err := avd.List(m.Root)
-	if err != nil {
-		return nil, err
-	}
-	existing := map[int]bool{}
-	for _, x := range insts {
-		existing[x.Index] = true
-	}
-	dst, err := m.allocator().NextIndexAt(existing, req.StorageDir)
-	if err != nil {
-		return nil, err
-	}
 	lock, err := m.creationAttempt().Begin(ctx, dst)
 	if err != nil {
 		return nil, err
@@ -224,7 +251,7 @@ func (m *Manager) Clone(ctx context.Context, src int, req CloneRequest) (*CloneR
 		return nil, errs.Newf(errs.AlreadyExists, "实例 %s 已存在", root.AvdName(dst))
 	}
 	// Mkdir: a create racing for the same index loses here (or we do) instead of sharing the directory.
-	if err := os.Mkdir(dstDir, 0o755); err != nil {
+	if err := os.Mkdir(dstDir, 0o700); err != nil {
 		lock.Unlock()
 		if errors.Is(err, fs.ErrExist) {
 			return nil, errs.Newf(errs.AlreadyExists, "实例 %s 已存在", root.AvdName(dst))
@@ -264,8 +291,8 @@ func (m *Manager) Clone(ctx context.Context, src int, req CloneRequest) (*CloneR
 		}
 		return errs.Wrap(errs.Canceled, ctx.Err(), "已取消复制，没复制完的实例已删掉")
 	}
-	m.Log.Infof("正在把 ModAVD 实例 %d 复制成实例 %d（约 %s）", src, dst, gib(need))
-	copied, err := m.cloneFiles().Copy(ctx, src, in.Dir, dstDir, files, need, req.Progress)
+	m.Log.Infof("正在把 ModAVD 实例 %d 复制成实例 %d（约 %s）", src, dst, copier.Amount(need, need))
+	copied, err := copier.Copy(ctx, src, in.Dir, dstDir, files, need, progress)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, canceled()
@@ -279,6 +306,12 @@ func (m *Manager) Clone(ctx context.Context, src int, req CloneRequest) (*CloneR
 		return nil, canceled()
 	}
 
+	if plan != nil {
+		if err = plan.RegisterCopy(ctx, dstDir); err != nil {
+			rollback()
+			return nil, err
+		}
+	}
 	meta := m.Root.InstanceMeta(src)
 	if meta == nil {
 		meta = jsonord.NewObject().Obj()
@@ -291,6 +324,12 @@ func (m *Manager) Clone(ctx context.Context, src int, req CloneRequest) (*CloneR
 		rollback()
 		return nil, err
 	}
+	if plan != nil {
+		if err = plan.Commit(ctx); err != nil {
+			rollback()
+			return nil, err
+		}
+	}
 	if err := appicons.Copy(m.Root, src, dst); err != nil {
 		// A cache: the copy gets its own list the next time it runs.
 		m.Log.Infof("应用图标缓存没有带到实例 %d: %v", dst, err)
@@ -301,7 +340,7 @@ func (m *Manager) Clone(ctx context.Context, src int, req CloneRequest) (*CloneR
 	if err != nil {
 		return nil, err
 	}
-	return &CloneResult{Source: src, Instance: m.instanceInfo(ctx, newIn, nil, nil), CopiedBytes: copied}, nil
+	return &CloneResult{Source: src, Instance: m.instanceInfo(ctx, newIn, nil, nil), CopiedBytes: copied, Shared: shared}, nil
 }
 
 // cloneFiles binds the file copier to this root's qemu-img and config lock.
@@ -312,4 +351,122 @@ func (m *Manager) cloneFiles() clonetree.Copier {
 		},
 		DiskFree: cloneDiskFree, SparseCopy: cloneSparseCopyFile, KeepsHoles: cloneSparseCopy, LockConfig: m.Root.LockInstanceConfig, BackupDirs: []string{installerXBackupDir, emubridge.BackupDir},
 	}
+}
+
+// SharedDiskResult describes one instance's private overlay and the
+// immutable disk object it uses, if any.
+type SharedDiskResult = sharedisk.Result
+
+func (m *Manager) cloneStopped(ctx context.Context, in *avd.Instance, spec engine.Spec) error {
+	if err := m.overlayPendingError(in.Index); err != nil {
+		return err
+	}
+	if err := disk.CheckCompactRecovery(disk.CompactTempPath(in, spec)); err != nil {
+		return err
+	}
+	// Some Linux launchers release their run lock just after stop returns.
+	// Never remove a lock on the user's behalf. Recheck both the process
+	// and the lock, with a bounded, cancelable grace period.
+	waitForLock := in.Engine.Runtime().Process == engine.LinuxNextProcess
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		if err := ctxErr(ctx); err != nil {
+			return err
+		}
+		if _, running, err := m.qemuOf(in.Index); err != nil {
+			return err
+		} else if running {
+			return errs.WithDetails(errs.Newf(errs.Busy, "ModAVD 实例 %d 未关闭，无法复制", in.Index).
+				WithAdvice("请先正常关闭原实例，再复制"), map[string]string{errs.Reason: "running"})
+		}
+
+		if !waitForLock {
+			break
+		}
+		_, err := os.Lstat(filepath.Join(in.Dir, "hardware-qemu.ini.lock"))
+		if os.IsNotExist(err) {
+			break
+		}
+		if err != nil || !time.Now().Before(deadline) {
+			return errs.WithDetail(errs.Newf(errs.Busy, "无法确认实例 %d 已完全关闭，暂不能操作数据盘", in.Index), errs.Reason, "run_lock")
+		}
+		if !sleepOrDone(ctx, 50*time.Millisecond) {
+			return ctxErr(ctx)
+		}
+	}
+	if engine.Next.Runtime().Process == engine.DarwinNextProcess {
+		return emuboot.NextVacantUnderStop(m.Root, in.Index)
+	}
+	return nil
+}
+
+func (m *Manager) sharedVolume(in *avd.Instance, spec engine.Spec, progress func(Progress)) sharedisk.Volume {
+	v := sharedisk.Volume{
+		Overlay: filepath.Join(in.Dir, spec.DataDiskOverlay()), Local: filepath.Join(in.Dir, spec.DataDiskBacking()),
+		Run: m.cloneFiles().RunImage, Free: cloneDiskFree, CopyBase: m.cloneFiles().CopyBase,
+	}
+	if progress != nil {
+		v.Progress = func(step string, n, total int) {
+			p := Progress{Step: step, Total: 1000}
+			switch step {
+			case "hash":
+				p.Done = 350 * n / total
+				p.Message = fmt.Sprintf("正在计算数据块哈希（%d%%）", 100*n/total)
+			case "store":
+				p.Done, p.Message = 400, "正在创建只读共享盘"
+			case "layer":
+				p.Done, p.Message = 600, "正在生成独立写入层"
+			case "compare":
+				p.Done, p.Message = 750, "正在逐字节核对数据盘"
+			}
+			progress(p)
+		}
+	}
+	return v
+}
+
+// SharedDisk handles existing disks under the same ownership checks as
+// Clone. A reference always stays in the same avd home as its object.
+func (m *Manager) SharedDisk(ctx context.Context, i int, action string, progress func(Progress)) (*SharedDiskResult, error) {
+	if err := requireLifecycle(); err != nil {
+		return nil, err
+	}
+	unlock, err := m.lockInstanceForClone(i)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	in, err := m.instance(i)
+	if err != nil {
+		return nil, err
+	}
+	kind, err := cloneSourceEngine(m, i)
+	if err != nil {
+		return nil, err
+	}
+	spec, err := avd.EngineSpec(kind)
+	if err != nil {
+		return nil, err
+	}
+	if err = requireEngineFeature(spec, spec.Kind == engine.Next && spec.Features.Clone, "共享数据盘"); err != nil {
+		return nil, err
+	}
+	if err = m.creationAttempt().RequireReady(i, "不能复制"); err != nil {
+		return nil, err
+	}
+	if err = m.cloneStopped(ctx, in, spec); err != nil {
+		return nil, err
+	}
+	if filepath.Dir(in.Dir) != m.Root.AvdHome() {
+		return nil, errs.New(errs.Unsupported, "共享数据盘仅支持默认实例目录")
+	}
+	plan, err := m.sharedVolume(in, spec, progress).Prepare(ctx, action)
+	if err != nil {
+		return nil, err
+	}
+	defer plan.Close()
+	if err = plan.Commit(ctx); err != nil {
+		return nil, err
+	}
+	return &plan.Result, nil
 }

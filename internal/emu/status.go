@@ -20,6 +20,7 @@ import (
 	"modavd/internal/emu/guesttune"
 	emuinstallerx "modavd/internal/emu/installerx"
 	"modavd/internal/emu/ksu"
+	"modavd/internal/emu/sharedisk"
 	"modavd/internal/engine"
 	"modavd/internal/guestctl"
 	"modavd/internal/host"
@@ -423,6 +424,13 @@ func (m *Manager) instanceInfoSnapshot(ctx context.Context, in *avd.Instance, p 
 	}
 	info.DataSpace = dataSpaceInfo(i, meta, currentDiskGB, hostFree)
 	info.DataSpace.HostBytes = hostDataBytes(in.Dir, in.Engine)
+	if spec, ok := engine.For(in.Engine); ok {
+		if usage, shared := sharedisk.Measure(in.Dir, spec.DataDiskBacking(), spec.DataDiskOverlay()); shared {
+			info.DataSpace.HostBytes = usage.HostBytes
+			info.DataSpace.SharedBytes = usage.SharedBytes
+			info.DataSpace.SharedObject = usage.Object
+		}
+	}
 	if in.Engine == engine.Next {
 		info.Bridge = bridgeStateOff
 		if nextBridgeSupported(in) && in.NextBridge != "" {

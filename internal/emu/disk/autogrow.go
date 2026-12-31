@@ -206,6 +206,8 @@ type DataSpace struct {
 	CheckedAt     string `json:"checked_at"`
 	Low           bool   `json:"low"`
 	HostBytes     int64  `json:"host_bytes"`
+	SharedObject  string `json:"shared_object,omitempty"`
+	SharedBytes   int64  `json:"shared_bytes,omitempty"`
 	HostFreeBytes int64  `json:"host_free_bytes"`
 	State         string `json:"state"`
 	Message       string `json:"message"`

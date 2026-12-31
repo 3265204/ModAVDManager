@@ -425,11 +425,44 @@ test('a copy: the instance has to be off, then its name and 复制', async () =>
   assert.deepEqual(posts().at(-1), ['/api/instances/2/start', {}]);
 });
 
+test('a shared copy is opt-in and does not need room for a second full disk', async () => {
+  await show(next(0, { data_space: { host_bytes: 23 * GB, host_free_bytes: 3 * GB } }));
+  await open('clone');
+  const mode = one('[role="switch"]', copyForm());
+  assert.equal(mode.getAttribute('aria-checked'), 'false');
+  assert.equal(isOff(button('复制')), true);
+  await click(mode);
+  assert.equal(mode.getAttribute('aria-checked'), 'true');
+  assert.equal(isOff(button('复制')), false);
+  assert.equal(text('.tip'), T.clone.warning);
+  await type(one('input'), '共享副本');
+  p.fire(copyForm(), 'submit');
+  await settle();
+  assert.deepEqual(posts(), [['/api/instances/0/clone', { title: '共享副本', shared: true }]]);
+});
+
+test('a custom destination clears the shared setting before submission', async () => {
+  await show(next(0, { engine_caps: { ...p.NEXT, storage_dir: true } }));
+  await open('clone');
+  const mode = one('[role="switch"]', copyForm());
+  const [name, storage] = all('input', copyForm());
+  await click(mode);
+  await type(name, '完整副本');
+  await type(storage, 'Y:\\Games');
+  assert.equal(mode.getAttribute('aria-checked'), 'false');
+  assert.equal(mode.getAttribute('aria-disabled'), 'true');
+  await click(mode);
+  p.fire(copyForm(), 'submit');
+  await settle();
+  assert.deepEqual(posts(), [['/api/instances/0/clone', { title: '完整副本', storage_dir: 'Y:\\Games' }]]);
+});
+
 test('a copy: space on the source drive does not block a copy to another drive', async () => {
   await show(next(0, { engine_caps: { ...p.NEXT, storage_dir: true }, path: 'D:\\Games\\mas_0.avd',
     data_space: { host_bytes: 23 * GB, host_free_bytes: 3 * GB } }));
   await open('clone');
   assert.match(copyForm().textContent, /Windows.*无法使用或编辑按键映射/);
+  assert.equal(one('[role="switch"]', copyForm()).getAttribute('aria-disabled'), 'true', 'the source uses a custom folder');
   assert.equal(isOff(button('复制')), false, 'an empty destination uses the installation drive');
   const [name, storage] = all('input', copyForm());
   await type(name, '小号');

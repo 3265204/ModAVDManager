@@ -75,6 +75,18 @@ CheckResult.system_image? object
 CheckResult.version string
 CloneResult.copied_bytes number
 CloneResult.instance InstanceInfo
+CloneResult.shared.before_bytes number
+CloneResult.shared.content_id? string
+CloneResult.shared.image_bytes number
+CloneResult.shared.index_bytes number
+CloneResult.shared.index_created? bool
+CloneResult.shared.matched_bytes? number
+CloneResult.shared.new_object? bool
+CloneResult.shared.object? string
+CloneResult.shared.overlay_bytes number
+CloneResult.shared.verified? bool
+CloneResult.shared.virtual_bytes number
+CloneResult.shared? object
 CloneResult.source number
 CollectResult.entries [string]
 CollectResult.errors? [string]
@@ -375,6 +387,8 @@ InstanceInfo.data_space.host_bytes number
 InstanceInfo.data_space.host_free_bytes number
 InstanceInfo.data_space.low bool
 InstanceInfo.data_space.message string
+InstanceInfo.data_space.shared_bytes? number
+InstanceInfo.data_space.shared_object? string
 InstanceInfo.data_space.state string
 InstanceInfo.data_space.total_bytes number
 InstanceInfo.diagnostics bool

@@ -1670,5 +1670,10 @@
   "已保存的显卡当前不可用，本次启动将使用「自动」选择；可切回「自动」或重新选择": "The saved graphics card is unavailable. This start will use Auto; switch back to Auto or choose another card.",
   "未找到可用的物理显卡，本次启动将使用「自动」选择": "No usable physical graphics card was found. This start will use Auto.",
   "未能读取显卡列表，本次启动将使用「自动」选择": "Could not read the graphics card list. This start will use Auto.",
-  "{error}。本次启动将使用「自动」选择。": "{error}. This start will use Auto."
+  "{error}。本次启动将使用「自动」选择。": "{error}. This start will use Auto.",
+  "使用默认存放位置才能共享": "Choose the default storage location to share a data disk.",
+  "共享只读存储": "Share a read-only data disk",
+  "副本保留登录状态，请勿同时登录同一账号。备份时请保留整个 avd 文件夹，包括隐藏文件。": "The copy retains signed-in accounts. Avoid using the same account at the same time. Back up the entire avd folder, including hidden files.",
+  "原实例和副本各自保存改动，首次转换需要临时空间": "The original and the copy keep changes separately. The first conversion needs temporary space.",
+  "独占 {own} · 共享 {shared}": "Private {own} · Shared {shared}"
 }
