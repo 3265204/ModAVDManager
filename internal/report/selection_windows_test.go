@@ -23,12 +23,14 @@ func TestCollectSelectedInstances(t *testing.T) {
 			f := newFixture(t, "full", testTempDir(t), "")
 			guardDials(t, f.adbPort)
 			const secret = "excluded-instance-marker"
+			putDiagnosticFile(t, filepath.Join(f.root, "logs", "mas_1-window.log"), "selected window output")
 			for i, proc := range f.host.sc.Processes {
 				if strings.EqualFold(proc.Name, "adb.exe") {
 					f.host.sc.Processes[i].CommandLine = "adb -s emulator-20030 shell " + secret
 				}
 			}
 			for _, name := range []string{
+				"mas_3-window.log",
 				"mas_3-20260114-090000.log", "modavd-bridge-3-20260114-090000.log",
 				"mas_3-20260114-090000-clocksource.txt", "mas_3-20260114-090000-kernel.txt",
 				"startup-mas_3-20260114-090000-hang-threads.txt", "mas_3-20260114-090000-bootfail/focus.txt", "mas_3-crashdumps/probe.dmp",
@@ -79,6 +81,9 @@ func TestCollectSelectedInstances(t *testing.T) {
 				t.Fatal(err)
 			}
 			_, files := readZip(t, res.ZipPath)
+			if data, ok := files["logs/mas_1-window.log"]; ok != tc.wantOne || ok && string(data) != "selected window output" {
+				t.Errorf("window log in archive = %q, present = %t", data, ok)
+			}
 			for name, data := range files {
 				if strings.Contains(name, "mas_3") || strings.Contains(name, "mas_10") || strings.Contains(name, "bridge-3-") || strings.Contains(string(data), secret) {
 					t.Errorf("archive contains unselected data in %s", name)
