@@ -201,7 +201,9 @@ func InfoBox(message string) error { return win.InfoBox(message) }
 // (Windows: GetTickCount64, which counts the time the computer slept).
 func MonotonicMS() int64 { return win.TickCount64() }
 
-// CCDTopology and WHPXThreads are specific to Windows Next.
+// WHPXThread exposes a pinned handle to one Windows Next vCPU.
+type WHPXThread = win.WHPXThread
+
 func CCDTopology() ([]L3Group, []uint64) { return win.CCDTopology() }
 func WHPXThreads(p Process, count int, write bool) ([]win.WHPXThread, bool) {
 	return win.WHPXThreads(p, count, write)

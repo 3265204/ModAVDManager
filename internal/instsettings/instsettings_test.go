@@ -1693,7 +1693,7 @@ func TestTemplatePerEngine(t *testing.T) {
 // nextTemplateHas: whether the new engine's template lists the switch on this computer (TestNextTemplateKeys).
 func nextTemplateHas(key string) bool {
 	keys, limited := map[engine.ProcessModel][]string{
-		engine.LinuxNextProcess: {KeyNextHostComposer, KeyNextSystemGPUMem, KeyNextGPUCheck, KeyNextKernelSU, KeyNextLinkerAlias,
+		engine.LinuxNextProcess: {KeyCCDAffinity, KeyNextHostComposer, KeyNextSystemGPUMem, KeyNextGPUCheck, KeyNextKernelSU, KeyNextLinkerAlias,
 			KeyNextTranslator, KeyCaptivePortalHTTPSURL, KeyNextRenderMode, KeyNextGraphics,
 			KeyNextSoCMaker, KeyNextSoCModel, KeyNextGLVendor, KeyNextGLRenderer, KeyResolution},
 		engine.DarwinNextProcess: {KeyCaptivePortalHTTPSURL, KeyResolution},

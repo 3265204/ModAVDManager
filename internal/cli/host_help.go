@@ -15,6 +15,7 @@ import (
 // what is listed here is not refused later. The host's name plays no part in it.
 type hostCaps struct {
 	windows        bool
+	ccdAffinity    bool
 	info           emu.RootInfo // emu.PlatformInfo
 	next, classic  emu.EngineCaps
 	plainData      bool // a new instance can have an unencrypted /data
@@ -26,7 +27,7 @@ type hostCaps struct {
 
 func hostCapsOf(p root.Platform, games func() bool) hostCaps {
 	next, _ := engine.ForPlatform(p, engine.Next)
-	return hostCaps{windows: p.Windows(), info: emu.PlatformInfo(p), next: emu.EngineCapsOn(p, engine.Next), classic: emu.EngineCapsOn(p, engine.Classic),
+	return hostCaps{windows: p.Windows(), ccdAffinity: engine.SupportsCCDAffinity(next.Process), info: emu.PlatformInfo(p), next: emu.EngineCapsOn(p, engine.Next), classic: emu.EngineCapsOn(p, engine.Classic),
 		plainData: avd.DataEncryptionConfigurable(p, engine.Next), hideWindow: emu.WindowHideSupported(p),
 		packageByGUI:   update.ManagerInstallsPackage(p),
 		displaySession: next.UsesDisplaySession(), games: games}

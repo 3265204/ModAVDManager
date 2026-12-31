@@ -86,7 +86,7 @@ Each instance folder contains `<root>\avd\mas_<i>.avd\modavd.toml` for advanced 
 | `[emulator] next_dns` | New | `"auto"` | — | Windows only. The DNS servers Android looks names up with. See below. |
 | `[emulator] resolution` | Both | The size in `config.ini`, `1920x1080` for a new instance | — | Width and height of the Android display, such as `"1600x900"`. See [Resolution and DPI](instances.md#resolution-and-dpi) for the limits and portrait. A custom size chosen in the manager or the CLI is written here, and choosing 1080p or 720p sets `"auto"` again. Takes effect at the next cold boot. |
 | `[emulator] sync_io` | Classic | `true` | `MODAVD_SYNC_IO` | Windows only. See [sync I/O](#host-scheduling-and-game-optimizations). |
-| `[host] ccd_affinity` | Windows x64 Next | `"auto"` | — | [Single CCD affinity](instances.md#single-ccd-affinity). Use `"balanced"` to follow load, `"off"` to disable or a quoted group ID such as `"0"`. |
+| `[host] ccd_affinity` | Windows and Linux x64 Next | `"auto"` | — | [Single CCD affinity](instances.md#single-ccd-affinity). Use `"balanced"` to follow load, `"off"` to disable or a quoted group ID such as `"0"`. |
 | `[host] qos_boost` | Both | `true` | `MODAVD_QOS_BOOST` | Windows only. Prevents Windows EcoQoS throttling of qemu. |
 | `[host] data_prefetch` | Both | `true` | `MODAVD_DATA_PREFETCH` | Reads the first 2 GB of the data disk into the Windows file cache at startup. If creating an instance needs a restart, that restart skips this by default. Set true to keep it. Skipped below 4 GB of available memory. |
 | `[guest] download_disk` | Both | `true` | `MODAVD_DL_DISK` | Windows only. See [download disk](#host-scheduling-and-game-optimizations). |

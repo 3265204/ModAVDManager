@@ -29,7 +29,7 @@ func TestCCDTOML(t *testing.T) {
 	if strings.Contains(string(Template(engine.Classic)), "ccd_affinity") {
 		t.Fatal("classic template")
 	}
-	if got := strings.Contains(string(Template(engine.Next)), "ccd_affinity"); got != (engine.Next.Runtime().Process == engine.WindowsNextProcess) {
+	if got := strings.Contains(string(Template(engine.Next)), "ccd_affinity"); got != engine.SupportsCCDAffinity(engine.Next.Runtime().Process) {
 		t.Fatal("template capability")
 	}
 }

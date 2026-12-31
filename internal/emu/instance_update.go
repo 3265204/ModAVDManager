@@ -62,8 +62,8 @@ func (m *Manager) Update(ctx context.Context, i int, req UpdateRequest) (*Update
 		}
 		entryEngine = spec.Kind
 		if req.CCDAffinity != nil {
-			if spec.Kind != in.Engine || spec.Process != engine.WindowsNextProcess {
-				return nil, errs.New(errs.Unsupported, "单 CCD 绑核仅适用于 Windows 新引擎")
+			if spec.Kind != in.Engine || !engine.SupportsCCDAffinity(spec.Process) {
+				return nil, errs.New(errs.Unsupported, "单 CCD 绑核仅适用于 Windows 和 Linux 新引擎")
 			}
 			if !hostsched.CCDSupported(*req.CCDAffinity, hostsched.CCDOptions()) {
 				return nil, errs.New(errs.InvalidArgument, "单 CCD 选项不可用，请选择默认调度或本机可用的组")
@@ -445,12 +445,14 @@ func instanceConfig(in *avd.Instance, meta *jsonord.Obj, settings instsettings.S
 	}
 	cfg.Sound = avd.SoundModeMeta(meta)
 	cfg.ShowWindowFPS = in.Engine == engine.Next && windowfps.Enabled(meta)
-	if in.Engine.Runtime().Process == engine.WindowsNextProcess {
+	if engine.SupportsCCDAffinity(in.Engine.Runtime().Process) {
 		groups := hostsched.CCDOptions()
 		if len(groups) > 1 || settings.CCDAffinity != "" && settings.CCDAffinity != instsettings.AutoValue {
 			cfg.CCDAffinity = settings.CCDAffinity
 			cfg.CCDGroups = &groups
 		}
+	}
+	if in.Engine.Runtime().Process == engine.WindowsNextProcess {
 		s := framegen.FromMeta(meta)
 		cfg.FrameGeneration, cfg.FrameMultiplier, cfg.SuperResolution = s.Backend, s.Multiplier, s.Upscale
 	}
@@ -485,7 +487,7 @@ func (m *Manager) setCCDAffinity(in *avd.Instance, value string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if spec.Kind != in.Engine || spec.Process != engine.WindowsNextProcess {
+	if spec.Kind != in.Engine || !engine.SupportsCCDAffinity(spec.Process) {
 		return false, errs.New(errs.NotReady, "实例引擎已变更，请重试")
 	}
 	s, _ := instsettings.Load(in.Dir, nil)

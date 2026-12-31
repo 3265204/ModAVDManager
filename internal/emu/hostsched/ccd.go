@@ -1,13 +1,11 @@
 package hostsched
 
 import (
-	"math/bits"
 	"slices"
 	"strconv"
-	"strings"
 	"time"
 
-	"modavd/internal/host"
+	"modavd/internal/hostcpu"
 	"modavd/internal/instsettings"
 )
 
@@ -21,35 +19,39 @@ type CCDGroup struct {
 	CacheMiB int    `json:"cache_mib"`
 }
 
+type cpuSet = hostcpu.Set
+
 type ccd struct {
 	CCDGroup
-	mask     uint64
-	siblings []uint64
+	mask     cpuSet
+	siblings []cpuSet
 }
 
-func topology(l3 []host.L3Group, cores []uint64) []ccd {
-	if len(l3) < 2 {
+func topology(l3 []hostcpu.Cache, cores []cpuSet) []ccd {
+	// Config and API v1 accept group IDs 0–63, independent of CPU IDs.
+	if len(l3) < 2 || len(l3) > 64 {
 		return nil
 	}
-	slices.SortFunc(l3, func(a, b host.L3Group) int { return bits.TrailingZeros64(a.Mask) - bits.TrailingZeros64(b.Mask) })
+	slices.SortFunc(l3, func(a, b hostcpu.Cache) int { return a.Mask.First() - b.Mask.First() })
 	var groups []ccd
-	var covered uint64
+	var covered cpuSet
 	for id, g := range l3 {
-		if g.Mask == 0 || covered&g.Mask != 0 {
+		if g.Mask.Empty() || !covered.Intersect(g.Mask).Empty() {
 			return nil
 		}
-		covered |= g.Mask
-		node := ccd{CCDGroup: CCDGroup{ID: id, CPUs: strings.ReplaceAll(FormatMask(g.Mask), "–", "-"),
-			Logical: bits.OnesCount64(g.Mask), CacheMiB: int(g.Size >> 20)}, mask: g.Mask}
-		var found uint64
+		covered = covered.Union(g.Mask)
+		node := ccd{CCDGroup: CCDGroup{ID: id, CPUs: g.Mask.String(),
+			Logical: g.Mask.Count(), CacheMiB: int(g.Size >> 20)}, mask: g.Mask}
+		var found cpuSet
 		for _, pair := range cores {
-			if pair&g.Mask == 0 {
+			inside := pair.Intersect(g.Mask)
+			if inside.Empty() {
 				continue
 			}
-			if pair&g.Mask != pair || pair&found != 0 {
+			if inside != pair || !pair.Intersect(found).Empty() {
 				return nil
 			}
-			found |= pair
+			found = found.Union(pair)
 			node.siblings = append(node.siblings, pair)
 		}
 		if found != g.Mask {
@@ -109,17 +111,17 @@ func smp(args []string) int {
 
 // eligible never widens the common mask or uses SMT to replace an unavailable
 // physical core unless the vCPU count exceeds the whole group's physical size.
-func eligible(groups []ccd, allowed uint64, count int) []ccd {
+func eligible(groups []ccd, allowed cpuSet, count int) []ccd {
 	var out []ccd
 	for _, g := range groups {
-		g.mask &= allowed
+		g.mask = g.mask.Intersect(allowed)
 		available := 0
 		for _, pair := range g.siblings {
-			if pair&g.mask != 0 {
+			if !pair.Intersect(g.mask).Empty() {
 				available++
 			}
 		}
-		if count > 0 && bits.OnesCount64(g.mask) >= count && available >= min(count, g.Cores) {
+		if count > 0 && g.mask.Count() >= count && available >= min(count, g.Cores) {
 			out = append(out, g)
 		}
 	}
@@ -127,15 +129,15 @@ func eligible(groups []ccd, allowed uint64, count int) []ccd {
 }
 
 type worker interface {
-	Mask() uint64
-	Swap(uint64) uint64
+	Mask() cpuSet
+	Swap(from, to cpuSet) cpuSet
 	CPUTime() (uint64, bool)
 	Close()
 }
 
 type binding struct {
 	workers           []worker
-	original, applied []uint64
+	original, applied []cpuSet
 	groups            []ccd
 	active            int
 }
@@ -145,10 +147,14 @@ func newBinding(workers []worker, groups []ccd) *binding {
 		return nil
 	}
 	b := &binding{workers: workers, active: -1}
-	common := ^uint64(0)
-	for _, w := range workers {
+	var common cpuSet
+	for i, w := range workers {
 		mask := w.Mask()
-		common &= mask
+		if i == 0 {
+			common = mask
+		} else {
+			common = common.Intersect(mask)
+		}
 		b.original = append(b.original, mask)
 	}
 	b.applied = slices.Clone(b.original)
@@ -168,9 +174,9 @@ func (b *binding) intact() bool {
 	return true
 }
 
-// Swap returns the actual previous mask. If another tool intervenes between
-// the read and the write, put its choice back, never our stale snapshot.
-func (b *binding) changeMask(i int, to uint64) bool {
+// Windows returns the previous mask atomically. Linux checks it immediately
+// before setting affinity. Always read back and respect a competing writer.
+func (b *binding) changeMask(i int, to cpuSet) bool {
 	w, from := b.workers[i], b.applied[i]
 	if w.Mask() != from {
 		return false
@@ -178,13 +184,13 @@ func (b *binding) changeMask(i int, to uint64) bool {
 	if from == to {
 		return true
 	}
-	prev := w.Swap(to)
-	if prev == 0 {
+	prev := w.Swap(from, to)
+	if prev.Empty() {
 		return false
 	}
 	if prev != from {
 		if w.Mask() == to {
-			w.Swap(prev)
+			w.Swap(to, prev)
 		}
 		return false
 	}
@@ -231,7 +237,7 @@ type sample struct {
 	workers uint64
 }
 
-// CPU times and thread times both count 100 ns ticks. Exclude this instance's
+// CPU and thread times share units on each host. Exclude this instance's
 // vCPUs from the occupied group to avoid moving away from its own load.
 func loads(groups []ccd, prev, now sample, active int) map[int]float64 {
 	if len(prev.cpu) != len(now.cpu) || now.workers < prev.workers {
@@ -240,8 +246,7 @@ func loads(groups []ccd, prev, now sample, active int) map[int]float64 {
 	out := make(map[int]float64, len(groups))
 	for _, g := range groups {
 		var total, idle uint64
-		for mask := g.mask; mask != 0; mask &= mask - 1 {
-			i := bits.TrailingZeros64(mask)
+		for i := range g.mask.CPUs {
 			if i >= len(now.cpu) {
 				return nil
 			}

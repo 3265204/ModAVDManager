@@ -1878,7 +1878,7 @@ func Update(r *root.Root, i int, opt UpdateOptions) (map[string]any, error) {
 	var changes, settings [][2]string // of config.ini and of modavd.toml
 	var moved []string                // the config.ini keys that settings replaces
 	if opt.CCDAffinity != nil {
-		if in.Engine != engine.Next || in.Engine.Runtime().Process != engine.WindowsNextProcess {
+		if in.Engine != engine.Next || !engine.SupportsCCDAffinity(in.Engine.Runtime().Process) {
 			return nil, errs.New(errs.NotReady, "实例引擎已变更，请重试")
 		}
 		settings = append(settings, [2]string{instsettings.KeyCCDAffinity, *opt.CCDAffinity})

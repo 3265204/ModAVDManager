@@ -809,6 +809,6 @@
   "<i> <apk> [--new-package 包名]": "<i> <apk> [--new-package package]",
   "仅当 APK 包名完全匹配且实例中尚未安装该应用时才安装": "Install only if the APK package name matches exactly and the app is absent",
   "在已开机的实例上安装 APK，默认允许覆盖更新": "Install an APK on a running instance, allowing updates by default",
-  "单 CCD 绑核（Windows 新引擎）：auto 沿用默认调度，off 关闭，balanced 按负载切换，也可指定组号": "Single CCD affinity (Windows Next). Use auto for the default policy, off to disable pinning, balanced to follow load, or a group ID",
+  "单 CCD 绑核（Windows 和 Linux 新引擎）：auto 沿用默认调度，off 关闭，balanced 按负载切换，也可指定组号": "Single CCD affinity (Windows and Linux Next). Use auto for the default policy, off to disable pinning, balanced to follow load, or a group ID",
   "单 CCD 选项只能是 auto、off、balanced 或组号": "Use auto, off, balanced or a group ID for single CCD affinity"
 }

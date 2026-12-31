@@ -45,8 +45,11 @@ func closeAll(ws []worker) {
 // ReadCCD is only for an explicit instance detail request. A stored choice
 // alone, or a process mask covering several groups, is never proof of binding.
 func ReadCCD(p host.Process, mode string) *CCDStatus {
+	if !wantsBinding(mode) {
+		return nil
+	}
 	groups := hostCCDs()
-	if !wantsBinding(mode) || len(groups) < 2 {
+	if len(groups) < 2 {
 		return nil
 	}
 	status := &CCDStatus{Mode: mode}
@@ -81,9 +84,9 @@ func ReadCCD(p host.Process, mode string) *CCDStatus {
 	return status
 }
 
-func within(ws []worker, mask uint64) bool {
+func within(ws []worker, mask cpuSet) bool {
 	for _, w := range ws {
-		if actual := w.Mask(); actual == 0 || actual&^mask != 0 {
+		if actual := w.Mask(); actual.Empty() || actual.Intersect(mask) != actual {
 			return false
 		}
 	}
@@ -105,8 +108,7 @@ func measure(ws []worker) sample {
 // WatchCCD shares the existing per-instance Next watch lock and its QEMU exit
 // signal. It only holds handles while an explicit vCPU policy is enabled.
 func WatchCCD(ctx context.Context, r *root.Root, i int, p host.Process, log *logx.Logger) {
-	groups := hostCCDs()
-	if len(groups) < 2 || p.Created == 0 {
+	if p.Created == 0 {
 		return
 	}
 	dir, err := r.ResolveInstanceDir(i)
@@ -121,7 +123,7 @@ func WatchCCD(ctx context.Context, r *root.Root, i int, p host.Process, log *log
 			stamp = nil
 			return ""
 		}
-		if stamp == nil || !stamp.ModTime().Equal(current.ModTime()) || stamp.Size() != current.Size() {
+		if stamp == nil || !os.SameFile(stamp, current) || !stamp.ModTime().Equal(current.ModTime()) || stamp.Size() != current.Size() {
 			s, _ := instsettings.Load(dir, nil)
 			if s.Unreadable() || s.Invalid(instsettings.KeyCCDAffinity) {
 				stamp = nil
@@ -136,6 +138,10 @@ func WatchCCD(ctx context.Context, r *root.Root, i int, p host.Process, log *log
 	if initial := mode(); initial == "" || initial == instsettings.AutoValue {
 		return
 	}
+	groups := hostCCDs()
+	if len(groups) < 2 {
+		return
+	}
 	owns := func() bool { return adb.QemuBelongsToNext(r, p, i) }
 	if !owns() {
 		return
@@ -148,7 +154,7 @@ func WatchCCD(ctx context.Context, r *root.Root, i int, p host.Process, log *log
 	tick := time.NewTicker(2 * time.Second)
 	defer tick.Stop()
 	// The boot watch can start as soon as QEMU publishes its runtime file,
-	// before the last vCPU has set its name. Retry only before the first
+	// before all vCPUs are identifiable. Retry only before the first
 	// write. Never reacquire workers after losing a live binding.
 	startup := time.Now().Add(10 * time.Second)
 	for ctx.Err() == nil {
@@ -172,7 +178,7 @@ func WatchCCD(ctx context.Context, r *root.Root, i int, p host.Process, log *log
 			b := newBinding(ws, groups)
 			if b == nil {
 				closeAll(ws)
-				log.Warnf("实例 %d 无法确认 WHPX 线程或可用的单 CCD 范围，跳过绑核", i)
+				log.Warnf("实例 %d 无法确认虚拟核线程或可用的单 CCD 范围，跳过绑核", i)
 				return
 			}
 			startup = time.Time{}

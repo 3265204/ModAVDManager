@@ -31,13 +31,13 @@ Available ranges depend on the engine (see [CLI: Engine resource limits](cli.md#
 
 ### Single CCD affinity
 
-On Windows x64 Next, open the instance performance settings on an AMD host with at least two complete shared L3 groups and a single Windows processor group. Group IDs follow the first logical processor of each cache. Check them again after moving hosts. They may differ from firmware IDs.
+On Windows and Linux x64 Next, open the instance performance settings on an AMD host with at least two complete shared L3 groups. Windows requires a single processor group. Linux supports online CPU IDs 0–1023. Up to 64 groups are supported. Group IDs follow the first logical processor of each cache and may differ from firmware or kernel cache IDs. Check them again after moving hosts.
 
-- **Default policy** (`auto`) keeps boot scheduling. On hosts with unequal L3 sizes the manager may place the entire QEMU process on one group. Shut down the instance and start it again when switching to or from this policy.
-- **Balanced** (`balanced`) places only this instance’s WHPX vCPU threads. The manager subtracts their usage from the current group. It moves after another group is at least 15 percentage points less busy for three consecutive samples and the current placement has lasted at least 30 seconds. A larger cache wins initial ties.
-- **Group ID** (e.g. `0`) confines only vCPUs to that L3 group, leaving rendering and audio threads alone. **Off** (`off`) lets Windows schedule them. Switching between these three explicit modes usually takes a few seconds. Only thread masks still under manager control are restored. External limits are respected.
+- **Default policy** (`auto`) keeps boot scheduling. Linux uses the OS scheduler. On Windows hosts with unequal L3 sizes the manager may place the entire QEMU process on one group. Shut down the instance and start it again when switching to or from this policy.
+- **Balanced** (`balanced`) places only this instance’s vCPU threads (WHPX on Windows, KVM on Linux). The manager subtracts their usage from the current group. It moves after another group is at least 15 percentage points less busy for three consecutive samples and the current placement has lasted at least 30 seconds. A larger cache wins initial ties.
+- **Group ID** (e.g. `0`) confines only vCPUs to that L3 group, leaving rendering and audio threads alone. **Off** (`off`) lets the OS schedule them. Switching between these three explicit modes usually takes a few seconds. Only thread masks still under manager control are restored. External limits are respected.
 
-If no candidate has room for the running vCPU count, the preference stays saved without forcing a binding. Fetch instance details or run `modavd info 4 --json` (replace 4 with the instance index). Check `ccd.active` and `ccd.workers` to verify placement. A saved choice alone does not confirm it. If worker names or permissions are missing or external tools take over, check host restrictions and restart the instance if necessary. Restore the original policy with `modavd set 4 --ccd-affinity auto` followed by a cold boot.
+If no candidate has room for the running vCPU count, the preference stays saved without forcing a binding. Fetch instance details or run `modavd info 4 --json` (replace 4 with the instance index). Check `ccd.active` and `ccd.workers` to verify placement. A saved choice alone does not confirm it. If the manager cannot verify every vCPU thread, lacks permission or detects an external change, check host restrictions and restart the instance if necessary. Restore the original policy with `modavd set 4 --ccd-affinity auto` followed by a cold boot.
 
 ## Instance storage location
 

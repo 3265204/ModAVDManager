@@ -6,9 +6,31 @@ import (
 	"sync"
 
 	"modavd/internal/host"
+	"modavd/internal/hostcpu"
 )
 
-var hostCCDs = sync.OnceValue(func() []ccd { return topology(host.CCDTopology()) })
+var hostCCDs = sync.OnceValue(func() []ccd {
+	caches, cores := host.CCDTopology()
+	var l3 []hostcpu.Cache
+	var siblings []cpuSet
+	for _, g := range caches {
+		l3 = append(l3, hostcpu.Cache{Size: g.Size, Mask: cpuSet{g.Mask}})
+	}
+	for _, core := range cores {
+		siblings = append(siblings, cpuSet{core})
+	}
+	return topology(l3, siblings)
+})
+
+type whpxWorker struct{ host.WHPXThread }
+
+func (t whpxWorker) Mask() cpuSet { return cpuSet{t.WHPXThread.Mask()} }
+func (t whpxWorker) Swap(_, to cpuSet) cpuSet {
+	if to != (cpuSet{to[0]}) || to[0] == 0 {
+		return cpuSet{}
+	}
+	return cpuSet{t.WHPXThread.Swap(to[0])}
+}
 
 func openWorkers(p host.Process, count int, write bool) []worker {
 	threads, ok := host.WHPXThreads(p, count, write)
@@ -17,7 +39,7 @@ func openWorkers(p host.Process, count int, write bool) []worker {
 	}
 	out := make([]worker, len(threads))
 	for i, t := range threads {
-		out[i] = t
+		out[i] = whpxWorker{t}
 	}
 	return out
 }

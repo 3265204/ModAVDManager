@@ -351,8 +351,8 @@ var options = []option{
 	{
 		key: KeyCCDAffinity, values: []string{AutoValue, "off", "balanced"}, auto: AutoValue,
 		autoZh: "沿用开机时的进程调度", autoEn: "keep the default process scheduling at boot",
-		zh:    "Windows 新引擎、多组三级缓存的 AMD 主机。off 交给系统，balanced 按负载调度虚拟核，指定组号写成字符串（如 \"0\"）。切换默认策略后请冷启动。",
-		en:    "Windows Next on AMD with multiple L3 groups. Use off for Windows scheduling, balanced for load-based vCPU placement or a quoted group ID such as \"0\". Cold boot when switching to or from the default.",
+		zh:    "Windows 和 Linux 新引擎、多组三级缓存的 AMD 主机。off 交给系统，balanced 按负载调度虚拟核，指定组号写成字符串（如 \"0\"）。切换默认策略后请冷启动。",
+		en:    "Windows and Linux Next on AMD with multiple L3 groups. Use off for OS scheduling, balanced for load-based vCPU placement or a quoted group ID such as \"0\". Cold boot when switching to or from the default.",
 		field: func(s *Settings) any { return &s.CCDAffinity },
 	},
 	{
@@ -1405,7 +1405,9 @@ func inTemplate(o option, k engine.Kind) bool {
 	switch o.key {
 	case KeyNextLinkerAlias:
 		return k == engine.Next && k.Runtime().Process == engine.LinuxNextProcess
-	case KeyCCDAffinity, KeyNextCPUXSave, KeyNextCPUInvTSC, KeyNextGPULowLat, KeyNextWindowGPU, KeyNextTexCompress, KeyNextDNS, KeyNextControl:
+	case KeyCCDAffinity:
+		return k == engine.Next && engine.SupportsCCDAffinity(k.Runtime().Process)
+	case KeyNextCPUXSave, KeyNextCPUInvTSC, KeyNextGPULowLat, KeyNextWindowGPU, KeyNextTexCompress, KeyNextDNS, KeyNextControl:
 		return k == engine.Next && k.Runtime().Process == engine.WindowsNextProcess
 	case KeyNextGraphics:
 		return k == engine.Next && engine.GraphicsBackends(k.Runtime().Process) != nil

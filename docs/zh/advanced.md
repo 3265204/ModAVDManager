@@ -86,7 +86,7 @@
 | `[emulator] next_dns` | 新 | `"auto"` | — | 仅 Windows。安卓解析域名用的 DNS，详见下文。 |
 | `[emulator] resolution` | 两种 | 沿用 `config.ini` 里的宽高，新建实例为 `1920x1080` | — | 安卓画面的宽和高，写成 `"1600x900"`。范围和竖屏的设置方法见[分辨率和 DPI](instances.md#分辨率和-dpi)。在管理器或命令行里选自定义尺寸时写到这里，选回 1080p、720p 时恢复 `"auto"`。下次冷启动生效。 |
 | `[emulator] sync_io` | 经典 | `true` | `MODAVD_SYNC_IO` | 仅 Windows。见上方[同步小块写加速](#宿主调度和游戏优化)。 |
-| `[host] ccd_affinity` | Windows x64 新引擎 | `"auto"` | — | [单 CCD 绑核](instances.md#单-ccd-绑核)。`"balanced"` 按负载选组，`"off"` 关闭，组号须加英文双引号，如 `"0"`。 |
+| `[host] ccd_affinity` | Windows 和 Linux x64 新引擎 | `"auto"` | — | [单 CCD 绑核](instances.md#单-ccd-绑核)。`"balanced"` 按负载选组，`"off"` 关闭，组号须加英文双引号，如 `"0"`。 |
 | `[host] qos_boost` | 两种 | `true` | `MODAVD_QOS_BOOST` | 仅 Windows。阻止 Windows 对 qemu 应用 EcoQoS 降频或调度到能效核。 |
 | `[host] data_prefetch` | 两种 | `true` | `MODAVD_DATA_PREFETCH` | 开机时在后台把数据盘文件的前 2 GB 读进 Windows 的文件缓存。新建过程中如果要重启一次，那次默认跳过，设为 true 可保留。可用内存不到 4 GB 时不读。 |
 | `[guest] download_disk` | 两种 | `true` | `MODAVD_DL_DISK` | 仅 Windows。见上方[下载盘](#宿主调度和游戏优化)。 |

@@ -322,13 +322,13 @@ GET `/api/keymap/vendor-sources?vendor=ldplayer` 列出安装，带 `sourceInsta
 - 诊断设置成功但宿主 logcat 由外部程序采集时，`UpdateResult.warnings` 说明未接管；不结束外部进程，也不等待它切换后才返回。前端显示该提示。
 - 电脑检查查的是这台电脑和这个根目录，所有实例共用一份结果，不查内存（模拟器分不到内存时开机报 `insufficient_memory`）。结果会缓存，`refresh=1` 重新执行硬件加速和图形检查。`ready` 是根目录的开机概况，不保证某一台实例可启动；CLI 的 `modavd check --json` 同样使用这份结果。各平台新建的都是 Android 17，`components` 列新引擎的行（`platform-tools`、`emulator`、`system-image`，这个 `system-image` 是 Android 17 的镜像），Windows 的根目录里有经典实例时多一行 Android 14 镜像 `classic-system-image`（缺了写「安卓 14 镜像缺失，已不再提供下载」，不给下载建议）。`system_image` 是 `{choice: false, satisfied_by: [...], images: [{kind, name, installed}, …]}`，`images` 逐一列出这些镜像行，`satisfied_by` 是装着的那些（`next` = Android 17，`classic` = Android 14）。哪些行必需由实例决定：有新引擎实例，或还没有实例（要能新建）时，Android 17 的行必需，缺了 `ready` 为 `false`；只有经典实例时，必需的是经典组件（Android 14 镜像等），齐全就 `ready` 为 `true`，缺 Android 17 的部分只作为一个 `new-instance` 检查项（`ok: false`、`blocking: false`），页面照常显示可以开机，把提示列在下面，不红闪，`modavd check` 的退出码也不变；经典和新引擎实例都有时，两边的组件仍分开检查；任一引擎能开机，`ready` 就为 `true`，另一边的问题仍显示为提示，不挡根目录。两个引擎都不能开机时才为 `false`；共用的阻断项失败会挡住两边。结果里还有 `engine_checks`，这台电脑能用的每种引擎一条 `{kind, ready, missing}`，`missing` 是缺的必需组件 id（`system-image`、`emulator`、`platform-tools` …），页面和脚本要判断某台能否开机，应读该实例引擎对应的 `engine_checks[].ready`：经典实例要经典组件，新引擎实例要 Android 17。「新引擎可用」就是新引擎开机检查里它自己那一项能过：程序齐全、是自编版（标记和文件对得上）、版本够新。检查只看盘上装着什么，不管镜像是从哪个入口装上的。页面里必需组件按上面的行显示，「下载组件」下载 Android 17 镜像，只在 `capabilities.components_fetch` 为 `true` 的平台上有。 macOS 无法确认的阻断项也视为未通过。页面不在主页上弹横幅，而是让顶栏的「组件」入口变红、一明一暗地闪，点开就是检查结果、必需组件和「下载组件」（还有可选组件）。检查项的 `cause` 可省略，`no_virtualization` 表示硬件虚拟化检查跑过、确实不可用（不是检查程序缺失或启动不了），页面据此列出开启虚拟化的步骤；地址带 `?open=components` 时直接打开它，旧的 `?open=check` 也一样。
 
-### 单 CCD 绑核（Windows x64 新引擎）
+### 单 CCD 绑核（Windows 和 Linux x64 新引擎）
 
 有 `config.ccd_affinity` 时才显示设置。可用的 `config.ccd_groups` 按共享三级缓存分组，每项有本机组号 `id`、逻辑处理器列表 `cpus`、物理核数 `cores`、逻辑处理器数 `logical` 和缓存大小 `cache_mib`。主机变更后须重新读取。若仅有旧偏好而无可用组，允许重置为默认。
 
 `PATCH /api/instances/{i}` 的 `ccd_affinity` 是字符串。省略保留，`"auto"` 沿用默认进程调度，`"off"` 关闭管理器绑核，`"balanced"` 按负载选择，`"0"` 等为本机组号。切换到默认或离开默认时按 `applies_next_boot` 提示冷启动。其余选择由实例守护约每两秒读取一次。
 
-运行中选了均衡或组号后，单独请求 `GET /api/instances/{i}`，用 `ccd.mode` 核对保存的选择。仅当确认全部 WHPX 虚拟核线程都在同一目标组内时返回 `ccd.active`（组号，可为 0）和 `ccd.workers`（线程数）。`ccd.exceeds_capacity: true` 表示运行核数超过候选组容量。缺少读数表示未确认。列表不采集线程信息。
+运行中选了均衡或组号后，单独请求 `GET /api/instances/{i}`，用 `ccd.mode` 核对保存的选择。仅当确认全部虚拟核线程（Windows WHPX 或 Linux KVM）都在同一目标组内时返回 `ccd.active`（组号，可为 0）和 `ccd.workers`（线程数）。`ccd.exceeds_capacity: true` 表示运行核数超过候选组容量。缺少读数表示未确认。列表不采集线程信息。
 
 ### 存储用量 `/api/usage`
 

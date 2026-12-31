@@ -104,7 +104,7 @@ var (
 	optNextTranslator  = flagSpec{"next-translator", kindString, "auto|google|digitalis", "ARM64 转译层（冷启动后生效）"}
 	optGraphicsBackend = flagSpec{"graphics-backend", kindString, "vulkan|opengl", "图形后端（仅 Linux 新引擎），默认 vulkan；opengl 会加载 KernelSU，允许 adb shell 使用 root。冷启动后生效"}
 	optShowWindowFPS   = flagSpec{"show-window-fps", kindString, "on|off", "在窗口里显示 Android 帧率（仅新引擎），默认 off，重新打开窗口后生效"}
-	optCCD             = flagSpec{"ccd-affinity", kindString, "auto|off|balanced|ID", "单 CCD 绑核（Windows 新引擎）：auto 沿用默认调度，off 关闭，balanced 按负载切换，也可指定组号"}
+	optCCD             = flagSpec{"ccd-affinity", kindString, "auto|off|balanced|ID", "单 CCD 绑核（Windows 和 Linux 新引擎）：auto 沿用默认调度，off 关闭，balanced 按负载切换，也可指定组号"}
 	optSmartMemory     = flagSpec{"smart-memory-optimization", kindString, "on|off", "智能优化内存（仅 Windows 新引擎），默认 off，立即生效；减少内存占用，但游戏可能卡顿"}
 	optNextInstaller   = flagSpec{"next-installer", kindString, "auto|installerx|stock", "应用安装器：installerx 或安卓自带（stock，auto 也是它），冷启动后生效"}
 	optFrameGeneration = flagSpec{"frame-generation", kindString, "off|fsr|xess|dlss", "补帧（测试，仅 Windows 新引擎）：在窗口里补出中间帧，重新打开窗口后生效，默认 off"}
@@ -386,7 +386,7 @@ func init() {
 				"next-installer":            func(h hostCaps) bool { return h.next.AppRoot }, // the manager's own KernelSU setup, too
 				"graphics-backend":          func(h hostCaps) bool { return h.next.GraphicsBackends != nil },
 				"show-window-fps":           func(h hostCaps) bool { return h.next.WindowFPS },
-				"ccd-affinity":              func(h hostCaps) bool { return h.windows },
+				"ccd-affinity":              func(h hostCaps) bool { return h.ccdAffinity },
 				"smart-memory-optimization": func(h hostCaps) bool { return h.next.SmartMemoryOptimization },
 				"frame-generation":          hasFrameGeneration, "frame-multiplier": hasFrameGeneration, "super-resolution": hasFrameGeneration,
 				"boss-key":       func(h hostCaps) bool { return h.info.ArrangeWindowsSupported }, // needs the same window calls
