@@ -15,11 +15,13 @@ import (
 	"time"
 
 	"modavd/internal/avd"
+	"modavd/internal/emu/guesttune"
 	"modavd/internal/emu/ksu"
 	"modavd/internal/errs"
 	"modavd/internal/guestpatch"
 	"modavd/internal/host"
 	"modavd/internal/instsettings"
+	"modavd/internal/jsonord"
 	"modavd/internal/logx"
 )
 
@@ -169,6 +171,8 @@ type translatorFixture struct {
 	in    *avd.Instance
 	guest *translatorGuest
 	warns []string
+	// restarted: this start has already used its restart
+	restarted bool
 }
 
 func newTranslatorFixture(t *testing.T) *translatorFixture {
@@ -200,6 +204,7 @@ func (f *translatorFixture) boot(google bool) (*ksu.TranslatorPlan, afterBootRes
 	f.warns = nil
 	settings := f.m.bootSettings(f.in)
 	plan := f.m.ksuService().PlanTranslator(f.in, &settings, f.in.NextBridge != "", google)
+	plan.Restarted = f.restarted
 	f.guest.boot(plan.Digest(), plan.PreviousDigest())
 	f.m.ksuService().TranslatorLaunched(f.in, plan)
 	ctx := context.WithValue(f.t.Context(), translatorPlanKey{}, plan)
@@ -399,6 +404,186 @@ func TestTranslatorSharesSetupRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.expect("after the shared restart", "digitalis", "", false, 0)
+}
+
+// Creating stages the modules and does the first-boot setup in the same boot. The first start then has them active,
+// asks for no restart and has nothing to complain about.
+func TestCreateGoesOnWithoutRestart(t *testing.T) {
+	f := newTranslatorFixture(t)
+	packDigitalis(t, f.m, "2.0.0")
+	i := f.in.Index
+	writeNextLauncherAPK(t, f.m)
+	writeRegionalReceipts(t, f.m, i)
+	s, err := f.m.readRegional(i)
+	if err != nil || s.LocaleRequest == nil {
+		t.Fatal(s, err)
+	}
+	f.guest.regionalID = s.LocaleRequest.ID
+	f.in.Config.Set("modavd.deviceProfile", avd.DeviceProfiles()[0].ID)
+	if err := f.m.creationAttempt().Set(i, creationCreating, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	var warns []string
+	f.m.Log = logx.New(lockedSink(func(l logx.Level, msg string) {
+		if l == logx.Warn {
+			warns = append(warns, msg)
+		}
+	}))
+	f.guest.ksuRestart = true
+	_, ab, err := f.boot(false)
+	if err != nil || ab.nextRestart || !ab.modulesStaged || !ab.FirstBoot || !f.m.initialized(i) || f.guest.installs != 1 {
+		t.Fatal(err, ab, f.guest.installs, warns)
+	}
+	if s := LastTranslatorStatus(f.in.Dir); *s != (TranslatorStatus{Actual: "google", Reason: "next_boot"}) {
+		t.Fatalf("created: %+v", s)
+	}
+	if f.guest.countExact(nextKernelConsoleQuiet) != 1 || f.guest.count("cmd wifi add-network VirtWifi") != 1 ||
+		f.guest.count("org.modavd.net.DataAlerts") != 1 || f.guest.count("org.modavd.regional.Regional") != 1 {
+		t.Errorf("a step that only needs root is missing: %q", f.guest.cmds)
+	}
+	// These look for an active module.
+	for _, cmd := range []string{"/proc/$1/root/apex", "nsenter", "/sys/class/net/wlan0", "ro.product.model", "service-$1.ready"} {
+		if f.guest.count(cmd) != 0 {
+			t.Errorf("create ran %q: %q", cmd, f.guest.cmds)
+		}
+	}
+	for _, msg := range warns {
+		if strings.Contains(msg, "机型") || strings.Contains(msg, "linker64") || strings.Contains(msg, "转译") {
+			t.Errorf("false alarm: %s", msg)
+		}
+	}
+
+	if err := f.m.creationAttempt().Set(i, "", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	f.guest.ksuRestart = false
+	if _, ab, err := f.boot(false); err != nil || ab.nextRestart || ab.modulesStaged || ab.FirstBoot || f.guest.installs != 1 {
+		t.Fatal(err, ab, f.guest.installs)
+	}
+	f.expect("first start", "digitalis", "", false, 0)
+	if b, err := os.ReadFile(filepath.Join(f.in.Dir, "modavd-translator.json")); err != nil || strings.Contains(string(b), "stages") {
+		t.Fatalf("still counted as never active: %s, %v", b, err)
+	}
+}
+
+// The restart stays where create has to see a module work, where a module is not staged yet, without root, and for
+// every instance that creating in one boot does not cover.
+func TestCreateStillRestarts(t *testing.T) {
+	meta := func(f *translatorFixture, key string, value *jsonord.Value) {
+		f.t.Helper()
+		if err := f.m.Root.UpdateInstanceMeta(f.in.Index, map[string]*jsonord.Value{key: value}); err != nil {
+			f.t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		name    string
+		goesOn  bool
+		prepare func(f *translatorFixture)
+	}{
+		{name: "ordinary", goesOn: true},
+		{name: "app root waits for the first start", goesOn: true, prepare: func(f *translatorFixture) { f.set("next_app_root = true") }},
+		{name: "KernelSU's channel off", prepare: func(f *translatorFixture) { f.set(`next_control = "off"`) }},
+		{name: "Digitalis pinned", prepare: func(f *translatorFixture) { f.set(`next_translator = "digitalis"`) }},
+		{name: "module still not active after the restart", prepare: func(f *translatorFixture) { f.restarted = true }},
+		{name: "su does not work", prepare: func(f *translatorFixture) { f.guest.fail = []string{"su 0 true"} }},
+		{name: "translator not checked", prepare: func(f *translatorFixture) { f.guest.dead = true }},
+		{name: "Digitalis not installed", prepare: func(f *translatorFixture) {
+			f.m.ADB.Exec = func(ctx context.Context, args []string, out, errOut io.Writer) int {
+				if f.guest.pushed != nil && strings.Contains(strings.Join(args, " "), "ksud module install") {
+					return 1
+				}
+				return f.guest.exec(ctx, args, out, errOut)
+			}
+		}},
+		{name: "encrypted", prepare: func(f *translatorFixture) {
+			meta(f, avd.DataEncryptionKey, jsonord.NewString(avd.DataEncryptionEncrypted))
+		}},
+		{name: "app root to take back", prepare: func(f *translatorFixture) {
+			if err := markAppRoot(f.in, appRootPending); err != nil {
+				f.t.Fatal(err)
+			}
+		}},
+		{name: "an ordinary start", prepare: func(f *translatorFixture) {
+			if err := f.m.creationAttempt().Set(f.in.Index, "", "", ""); err != nil {
+				f.t.Fatal(err)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newTranslatorFixture(t)
+			packDigitalis(t, f.m, "2.0.0")
+			if err := f.m.creationAttempt().Set(f.in.Index, creationCreating, "", ""); err != nil {
+				t.Fatal(err)
+			}
+			if tc.prepare != nil {
+				tc.prepare(f)
+			}
+			f.guest.ksuRestart = true
+			_, ab, err := f.boot(false)
+			if err != nil || ab.nextRestart == tc.goesOn || ab.modulesStaged != tc.goesOn || (ab.bootTraceReason == "") != tc.goesOn {
+				t.Fatal(err, ab)
+			}
+		})
+	}
+	t.Run("app proxy", func(t *testing.T) {
+		f := newTranslatorFixture(t)
+		settings := f.m.bootSettings(f.in)
+		if !f.m.createSingleBoot(f.in, settings) {
+			t.Fatal("an ordinary new instance restarts")
+		}
+		proxy, err := jsonord.Parse([]byte(`{"enabled":true,"server":"http://10.0.2.2:8899","apps":["org.example.test"]}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		meta(f, "appProxy", proxy)
+		if f.m.createSingleBoot(f.in, settings) {
+			t.Fatal("create would not see the proxy work")
+		}
+	})
+}
+
+// The background network check turns the radios off and on. A create in one boot shuts down too soon for that and
+// leaves it to the first start; a URL the user wrote is still saved, and other creates run the check as before.
+func TestCreateLeavesNetworkCheckToFirstStart(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		created   bool
+		encrypted bool
+		url       string
+		checks    int
+	}{
+		{name: "create"},
+		{name: "create with a URL", url: "https://probe.example.com/204"},
+		{name: "encrypted create", encrypted: true, checks: 1},
+		{name: "first start", created: true, checks: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newTranslatorFixture(t)
+			if !tc.created {
+				if err := f.m.creationAttempt().Set(f.in.Index, creationCreating, "", ""); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.encrypted {
+				if err := f.m.Root.UpdateInstanceMeta(f.in.Index, map[string]*jsonord.Value{
+					avd.DataEncryptionKey: jsonord.NewString(avd.DataEncryptionEncrypted)}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.url != "" {
+				f.set(fmt.Sprintf("captive_portal_https_url = %q", tc.url))
+			}
+			if _, ab, err := f.boot(false); err != nil || ab.nextRestart {
+				t.Fatal(err, ab)
+			}
+			if n := f.guest.count("modavd-netprobe.sh daemon"); n != tc.checks {
+				t.Errorf("%d checks started, want %d", n, tc.checks)
+			}
+			if n := f.guest.count(guesttune.ReadCaptivePortalHTTPS); (n > 0) != (tc.url != "") {
+				t.Errorf("the guest's URL was read %d times", n)
+			}
+		})
+	}
 }
 
 func TestTranslatorQuietWithoutComponent(t *testing.T) {
