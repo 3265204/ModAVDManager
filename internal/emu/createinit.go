@@ -60,12 +60,16 @@ var (
 
 // setupNew binds the guest and current instance to one provisioning transaction.
 func (m *Manager) setupNew(ctx context.Context, i int, cfg *avd.Ini, req CreateRequest, lock *host.FileLock) (info *InstanceInfo, retErr error) {
+	var shutdownConfirmed bool
 	defer func() {
 		lock.Unlock()
 		// The setup's own stops never retire adb between boots. Only
 		// recheck after the final shutdown and release of the slot.
 		if retErr == nil {
 			m.cleanupIdleAdb(ctx, adbCleanupTimeout)
+		} else if shutdownConfirmed && errs.CodeOf(retErr) == errs.Canceled {
+			// Like the final stop, give cleanup its own bounded lifetime.
+			m.cleanupIdleAdb(context.WithoutCancel(ctx), adbCleanupTimeout)
 		}
 	}()
 	defer func() {
@@ -120,6 +124,7 @@ func (m *Manager) setupNew(ctx context.Context, i int, cfg *avd.Ini, req CreateR
 			if err := createStop(m, context.WithValue(ctx, stopOriginKey{}, "create-final"), i); err != nil {
 				return err
 			}
+			shutdownConfirmed = true
 			// The create lock still excludes other starts. If preparation fails,
 			// the original remains usable and a later move can repair it at boot.
 			if verified && engine.Next.Runtime().Setup == engine.SetupModules {

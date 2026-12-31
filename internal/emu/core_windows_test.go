@@ -12132,12 +12132,17 @@ func TestResumePublishedBeforeQemuProbe(t *testing.T) {
 	savedRunning := errorRunning
 	t.Cleanup(func() { errorRunning = savedRunning })
 	errorRunning = func(*Manager, int) string { return "false" }
-	// Nothing in this test may list the machine's real processes.
+	// Only the final idle check may request a snapshot, after the
+	// shutdown and the release of the create lock. Keep the scan fake.
+	idleScans := 0
 	savedList := listQemuProcesses
 	t.Cleanup(func() { listQemuProcesses = savedList })
 	listQemuProcesses = func() ([]host.Process, error) {
-		t.Error("the test listed real processes")
-		return nil, nil
+		if h.stopped != 1 || m.lockHeld(i, "create") {
+			t.Error("process scan before the canceled resume finished")
+		}
+		idleScans++
+		return nil, errors.New("process snapshot unavailable")
 	}
 	h.start = func(m *Manager, ctx context.Context, i int, opt StartOptions) (*StartResult, error) {
 		// No watcher scheduling is needed: the next boot must synchronously see the marker.
@@ -12163,6 +12168,9 @@ func TestResumePublishedBeforeQemuProbe(t *testing.T) {
 	}
 	if probed {
 		t.Fatal("the boot looked for a qemu before it saw the cancellation")
+	}
+	if idleScans != 1 {
+		t.Fatalf("idle checks after canceled resume: %d, want 1", idleScans)
 	}
 }
 

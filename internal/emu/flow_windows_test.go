@@ -4665,6 +4665,65 @@ func TestStartWaitsForPrivateADBCleanup(t *testing.T) {
 	}
 }
 
+func TestCanceledCreateRechecksPrivateADB(t *testing.T) {
+	for _, tc := range []struct {
+		name                       string
+		lateStop, stopFailed, busy bool
+		wantScans                  int
+	}{
+		{name: "caller canceled", wantScans: 1},
+		{name: "stop during final shutdown", lateStop: true, wantScans: 1},
+		{name: "shutdown unconfirmed", stopFailed: true},
+		{name: "another instance starting", busy: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, _ := opsTestManager(t)
+			i := 6
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			h := &createHooks{}
+			if tc.lateStop {
+				h.onStop = func(m *Manager, i int) {
+					res, err := New(m.Root, nil).Stop(t.Context(), i, StopOptions{CancelCreate: true})
+					if err != nil || !res.InterruptedCreate {
+						t.Fatalf("stop during create: %+v %v", res, err)
+					}
+				}
+			} else {
+				h.start = func(_ *Manager, ctx context.Context, _ int, _ StartOptions) (*StartResult, error) {
+					cancel()
+					return nil, ctxErr(ctx)
+				}
+			}
+			if tc.stopFailed {
+				h.stopErr = errs.New(errs.Timeout, "关机超时")
+			}
+			if tc.busy {
+				lock, err := m.tryInstanceLock(1, "start", "正在开机")
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer lock.Unlock()
+			}
+			h.install(t)
+			// Only the idle check runs after the creator releases its slot.
+			// Fail the scan there: cleanup must never mask the cancellation.
+			scans := 0
+			withVar(t, &listQemuProcesses, func() ([]host.Process, error) {
+				if h.stopped != 0 && !m.lockHeld(i, "create") {
+					scans++
+					return nil, errors.New("process snapshot unavailable")
+				}
+				return nil, nil
+			})
+			_, err := m.Create(ctx, CreateRequest{Index: &i, NoBridge: true})
+			if errs.CodeOf(err) != errs.Canceled || h.stopped != 1 || scans != tc.wantScans {
+				t.Fatalf("create: %v, shutdowns %d, idle scans %d, want %d", err, h.stopped, scans, tc.wantScans)
+			}
+		})
+	}
+}
+
 func TestStartInterruptedByStop(t *testing.T) {
 	t.Run("manager stop during boot probe", func(t *testing.T) {
 		s := newStartRun(t)
