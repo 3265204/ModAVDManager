@@ -89,7 +89,7 @@ CASES = [
      [('_ = os.RemoveAll(stage)', '// removal disabled')]),
     ("crash base dedup", "internal/report/collect.go", "report", "TestCollectMatchesScript",
      [('full = longPath(full)', 'full = full')]),
-    ("complete update part", "internal/update/source.go", "update", "TestFullUpdatePartIsDownloadedAgain",
+    ("complete update part", "internal/update/source.go", "update", "TestFullUpdatePartUsesPublishedDigest",
      [('st.Size() >= r.size', 'st.Size() > r.size')]),
     ("downloaded SHA-256 cleanup", "internal/update/source.go", "update", "TestUpdateStillRejectsBadSourceDigest",
      [('} else if !ok {\n\t\tos.Remove(part)', '} else if !ok {')]),
@@ -136,6 +136,8 @@ FAILURE_PATTERNS = {
     # Both local-part cases lose the warning. Only the first still fetches a replacement.
     "local part SHA-1 warning": r": <nil> \[\{path:/repo/pt\.zip [^}\n]*\}\] \[\]\n",
     "local part SHA-1 check": r": <nil> \[\] \[\]\n",
+    # A full part without a published digest must not be reused, even at the expected size.
+    "complete update part": r'hits=0 want=1 bytes="badbad" err=<nil>',
     "downloaded SHA-256 cleanup": r"bad part remains: <nil>",
     "downloaded SHA-256 check": r'path=".+test\.zip" hits=1 err=<nil>',
     "packing read cancellation": r"packing was not interrupted between chunks:",
