@@ -16,6 +16,7 @@ import (
 
 	"modavd/internal/adb"
 	"modavd/internal/emu/contract"
+	"modavd/internal/emu/hostsched"
 	emuoverlay "modavd/internal/emu/overlay"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
@@ -207,6 +208,11 @@ func RunBootWatch(args []string, w io.Writer, newSvc func(*root.Root, *logx.Logg
 	if overlayOnly {
 		watch.NoWindow = true
 		waitComputer := watch.watchComputer(ctx)
+		ccdDone := make(chan struct{})
+		go func() {
+			defer close(ccdDone)
+			hostsched.WatchCCD(ctx, r, i, q, log)
+		}()
 		smartDone := make(chan struct{})
 		go func() {
 			defer close(smartDone)
@@ -217,6 +223,7 @@ func RunBootWatch(args []string, w io.Writer, newSvc func(*root.Root, *logx.Logg
 		watch.WatchOverlayMarks(ctx, emuoverlay.WatchRecoverEvery)
 		cancel()
 		<-smartDone
+		<-ccdDone
 		waitComputer()
 		return 0
 	}
