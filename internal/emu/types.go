@@ -122,6 +122,11 @@ type InstanceInfo struct {
 	Status          Status      `json:"status"`
 	Running         bool        `json:"running"` // qemu process exists (MuMuManager is_process_started)
 	Booted          bool        `json:"booted"`  // Android finished booting (MuMuManager is_android_started)
+	// AdbUnavailable: Android has booted and runs, but adb does not reach it (refused, offline or not registered), so
+	// Booted comes from the guest's control channel. The picture is there, but touches and whatever else needs adb
+	// do not work: the window and the page read the screen's rotation through adb. Omitted when false, and always false
+	// for an instance without that channel.
+	AdbUnavailable bool `json:"adb_unavailable,omitempty"`
 	// Window: it runs with a window (started with --window or attached later); false when headless or not running.
 	// For the new engine the window belongs to the manager's window program (WindowPID), not to qemu. The way it
 	// runs cannot change until it is shut down (StartOptions.Window).
@@ -183,7 +188,8 @@ type InstanceInfo struct {
 	SetupStep     string `json:"setup_step"`
 	SetupProgress int    `json:"setup_progress"`
 	// SetupUnfinished: status is online only because the 60 s passed while a start was still setting the boot up; it
-	// names the step that is still running (as SetupStep). "" otherwise.
+	// names the step that is still running (as SetupStep). "" otherwise. With AdbUnavailable it can also be the step that
+	// confirms the per-app proxy, which has to wait for adb.
 	SetupUnfinished string `json:"setup_unfinished"`
 	// BootProgress: while a start boots or sets up the instance (or its execution bridge task goes on) and status is not
 	// online, the bar of that start, per mille (0–999, never going back): the very Done of its Progress, from the launch
@@ -230,6 +236,9 @@ type InstanceInfo struct {
 	// classic and after confirmed growth.
 	DataGrowth *DataGrowth `json:"data_growth,omitempty"`
 }
+
+// AdbReady: Android has booted and adb reaches it.
+func (in InstanceInfo) AdbReady() bool { return in.Booted && !in.AdbUnavailable }
 
 // Shared pure DTOs live in internal/emu/contract and are aliased here so
 // subpackages can reuse them without importing internal/emu.

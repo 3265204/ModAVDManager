@@ -2,6 +2,7 @@ package emu
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 	emudiag "modavd/internal/emu/diag"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
+	"modavd/internal/guestctl"
 	"modavd/internal/host"
 	"modavd/internal/root"
 )
@@ -59,6 +61,9 @@ func (m *Manager) waitBoot(ctx context.Context, i int, timeout time.Duration, em
 	input := emuboot.Request{Index: i, Timeout: timeout, Tick: tick, Report: bootReportInterval, Poll: bootPollInterval, ReportPoll: bootReportPoll,
 		RegisterEvery: bootRegisterEvery, AdbAfterBoot: adbAfterBootWait, Emulator: emulator, Adopted: adopted,
 		LogPath: logPath, LogsDir: m.Root.LogsDir(), PackagedLauncher: ok && k.Runtime().Launch == engine.LaunchPackage}
+	if input.PackagedLauncher {
+		input.AdbAfterBoot = nextADBAfterBootWait
+	}
 	processes := emuboot.Processes{
 		Find:     func() (host.Process, bool, error) { return waitBootFindQemu(m, i) },
 		Stopped:  func(p host.Process) bool { return m.bootStopped(i, p) },
@@ -66,14 +71,29 @@ func (m *Manager) waitBoot(ctx context.Context, i int, timeout time.Duration, em
 		StopHeld: func() bool { return m.lockHeld(i, "stop") },
 	}
 	unauthorized := unauthorizedWatch{launched: emulator != nil && adopted == nil}
+	in, err := m.instance(i)
+	counts := err == nil && answersWithoutADB(in, m.Root.InstanceMeta(i))
+	// withoutADB: what Android says without adb counts for this instance (guestState). Its socket comes with qemu.
+	withoutADB := func() bool { return counts && guestctl.Find(m.Root.Dir, i) != "" }
 	device := emuboot.Device{
 		Probe: func(ctx context.Context, reregister bool) (bool, bool) {
 			return waitBootProbe(m, ctx, i, statusAdbTimeout, reregister)
 		},
 		Register:   func(ctx context.Context) bool { return registerBooted(ctx, m, i) },
 		Authorized: func() { unauthorized.since = time.Time{} },
-		Recover:    func(ctx context.Context) (bool, error) { return m.recoverUnauthorized(ctx, i, &unauthorized) },
-		Unusable:   func(booted time.Time) error { return m.adbUnusableAfterBoot(i, booted) },
+		Recover: func(ctx context.Context) (bool, error) {
+			again, err := m.recoverUnauthorized(ctx, i, &unauthorized)
+			if withoutADB() && errors.Is(err, contract.ErrADBRefused) {
+				err = errs.WithDetail(err, errs.Reason, errs.AdbUnavailable)
+			}
+			return again, err
+		},
+		Unusable: func(booted time.Time) error {
+			if input.PackagedLauncher {
+				return m.adbMissingAfterBoot(i, booted)
+			}
+			return m.adbUnusableAfterBoot(i, booted)
+		},
 	}
 	var transportSummary func() string
 	recordTransport := func() {
@@ -109,6 +129,20 @@ func (m *Manager) waitBoot(ctx context.Context, i int, timeout time.Duration, em
 	}
 	if report != nil && input.UseRegistrationHint() {
 		updates.PackagedReported = report.Reported
+	}
+	if counts {
+		launched := emulator != nil
+		updates.AndroidUp = func(q host.Process) bool {
+			if !unauthorized.since.IsZero() {
+				return false // recoverUnauthorized has its own steps and says why
+			}
+			if launched && !report.Reported() {
+				return false
+			}
+			s := m.guestState(ctx, in, q)
+			// The log of a boot this start launched is proof enough when the guest does not answer.
+			return s.Up() || launched && !s.Known && withoutADB()
+		}
 	}
 	if ok && k.Runtime().Process == engine.LinuxNextProcess {
 		// KVM gives the guest IBT where the processor has it. A module that trips over it panics every boot
@@ -157,6 +191,9 @@ var (
 	// does not answer. adb normally answers before the boot completes; the rest of the timeout would only be waited
 	// out (a user's create waited 300 s for an Android that had booted after 72 s).
 	adbAfterBootWait = 60 * time.Second
+	// nextADBAfterBootWait is the same for the new engine, once AndroidUp says so. Its adb normally answers seconds before
+	// Android has booted, so this only has to outlast a few registrations.
+	nextADBAfterBootWait = 30 * time.Second
 	// bootRegisterEvery: how often the boot wait tries RegisterBooted meanwhile.
 	bootRegisterEvery = 10 * time.Second
 )
@@ -350,6 +387,13 @@ func adbRefusedAdvice() string {
 func (m *Manager) adbUnusableAfterBoot(i int, booted time.Time) error {
 	return errs.Newf(errs.Timeout, "实例 %d 的安卓已开机，但管理器等待 %.0f 秒仍未能连接", i, time.Since(booted).Seconds()).
 		WithAdvice("请正常关闭该实例，再重新开机").WithOutput(fmt.Sprintf("adb: port %d\n%s\n%s", m.Root.AdbServerPort(), m.Root.LogsDir(), adb.ServerLogLast(m.Root)))
+}
+
+// adbMissingAfterBoot is adbUnusableAfterBoot for an instance that can be used and shut down without adb.
+func (m *Manager) adbMissingAfterBoot(i int, booted time.Time) error {
+	return errs.WithDetail(errs.Newf(errs.Timeout, "实例 %d 的安卓已开机并在运行，但管理器等待 %.0f 秒仍无法通过 adb 连接", i, time.Since(booted).Seconds()).
+		WithAdvice("画面照常显示，但暂时不能触摸，也无法打开或安装应用。要恢复连接，请正常关机后再开机").
+		WithOutput(fmt.Sprintf("adb: port %d\n%s\n%s", m.Root.AdbServerPort(), m.Root.LogsDir(), adb.ServerLogLast(m.Root))), errs.Reason, errs.AdbUnavailable)
 }
 
 var errBootClosing = emuboot.ErrClosing

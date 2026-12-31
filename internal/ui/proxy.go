@@ -136,10 +136,10 @@ func orText(s, alt string) string {
 	return s
 }
 
-// watched: the instance's guest is asked for its mark (see markOf's online).
+// watched: the instance's guest is asked for its mark (see markOf's online), which only adb can do.
 func watched(in emu.InstanceInfo) bool {
 	ap := in.AppProxy
-	return ap != nil && in.Status == emu.StatusOnline && in.Busy == "" &&
+	return ap != nil && in.Status == emu.StatusOnline && in.Busy == "" && !in.AdbUnavailable &&
 		((ap.Enabled && ap.Apps > 0) || (in.EngineCaps != nil && in.EngineCaps.ProxyNextBoot))
 }
 
@@ -308,7 +308,7 @@ func (s *server) checkProxies() {
 // online is markOf's online for a request: from the polled list when it is recent, else what the answer shows.
 func (s *server) online(i int, res *emu.AppProxyResult) bool {
 	if in, ok := s.hub.cachedInstance(i, statusMaxAge); ok {
-		return in.Status == emu.StatusOnline && in.Busy == ""
+		return in.Status == emu.StatusOnline && in.Busy == "" && !in.AdbUnavailable
 	}
 	return res.Guest != nil
 }
@@ -512,13 +512,15 @@ func (s *server) handleProxyPackages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// A recent list that says it is not booted saves an adb call (pm needs Android up anyway).
-	if in, ok := s.hub.cachedInstance(i, statusMaxAge); ok && !in.Booted {
+	if in, ok := s.hub.cachedInstance(i, statusMaxAge); ok && !in.AdbReady() {
 		if pkgs, found := s.savedProxyPackages(i); found {
 			writeJSON(w, http.StatusOK, packageList{Packages: pkgs, Cached: true})
 			return
 		}
-		writeError(w, notRunning(i))
-		return
+		if !in.Booted {
+			writeError(w, notRunning(i))
+			return
+		}
 	}
 	res, err := s.mgr.Shell(r.Context(), i, packagesCmd, packagesWait)
 	if err != nil {

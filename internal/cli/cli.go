@@ -10,7 +10,7 @@
 //	list                                                  emu.ListResult
 //	info <i>                                              emu.InstanceInfo
 //	layer-fps <i>                                         emu.LayerFPSResult (one foreground layer, about 3 seconds)
-//	status <i>                                            StatusResult {index,name,status,running,booted,window,busy,pid,creation,creation_error,creation_log,creation_progress,setup_step,setup_progress,setup_unfinished,serial,adb_address,ports,data_space}
+//	status <i>                                            StatusResult {index,name,status,running,booted,adb_unavailable?,window,busy,pid,creation,creation_error,creation_log,creation_progress,setup_step,setup_progress,setup_unfinished,serial,adb_address,ports,data_space}
 //	create [--index N] [--title T] [--memory M] [--cpu N] [--data-gb auto|N] [--fps F]   emu.InstanceInfo
 //	set <i> [--title T] [--memory M] [--cpu N] [--fps F]  emu.UpdateResult (at least one option)
 //	proxy <i> [on|off] [--server URL|auto | --clear] [--add P] [--remove P] [--apps P]   emu.AppProxyResult
@@ -96,8 +96,9 @@
 // Other busy errors may omit reason. A start's launch_failed or timeout has reason hypervisor_access_denied when the
 // emulator log says Windows refused to create the virtual machine (WHPX hr=80070005; kernel anti-cheat of a running
 // game), and launch_failed has graphics_driver_too_old, with graphics_card, driver_current and driver_required, when
-// the engine refused the graphics driver, or graphics_card_too_old when no driver of the card would do. Clients must
-// tolerate missing/unknown keys and values.
+// the engine refused the graphics driver, or graphics_card_too_old when no driver of the card would do. A timeout has
+// adb_unavailable when Android has booted and runs, only adb does not reach it. Clients must tolerate missing/unknown
+// keys and values.
 // A failed boot wait or after-boot setup adds instance_status and qemu_running. qemu_running is "true", "false" or
 // "unknown"; instance_status is a known lifecycle status, "not_found" or "unknown". The failed boot wait knows
 // "starting"; later setup may restart Android, so its boot state can be unknown. The process observation is shared
@@ -135,6 +136,8 @@
 // goes on, and setup_unfinished names the step still running ("" otherwise). A qemu that no start sets up (started
 // by another tool, or by a start that was cancelled or killed) is online once Android has booted. A script waits for
 // status "online" before it works on the instance, or calls start, which returns when the instance is ready.
+// adb_unavailable (left out otherwise) says that Android runs while adb does not reach it: online all the same, but only
+// what does not need adb works.
 //
 // Hidden subcommands, routed before any flag parsing or root lookup: __spawn (host.SpawnHelperMain, the helper of
 // host.StartOrphan), __vkprobe (emu.RunVulkanProbe, the Vulkan probe child process) and __bootwatch

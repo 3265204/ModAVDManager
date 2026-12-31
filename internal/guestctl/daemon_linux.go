@@ -187,7 +187,17 @@ func (s *server) handle(line string) {
 	}
 	switch verb {
 	case Status:
-		s.send("OK " + id + " boot=" + orZero(getprop("sys.boot_completed")) + " ss=" + strconv.Itoa(systemServer()))
+		// One process for all of them: a stop gives the guest little time for this answer, and it may have to wait for
+		// another one first.
+		props, err := properties()
+		line := "OK " + id + " boot=" + orZero(props["sys.boot_completed"]) + " ss=" + strconv.Itoa(systemServer())
+		if down, ok := s.goingDown(func(name string) (string, error) { return props[name], err }); ok {
+			line += " down=" + down
+		}
+		if b, err := os.ReadFile("/proc/sys/kernel/random/boot_id"); err == nil {
+			line += " bootid=" + strings.TrimSpace(string(b))
+		}
+		s.send(line)
 	case Sync:
 		unix.Sync()
 		s.send("OK " + id)
@@ -245,6 +255,30 @@ func (s *server) shutdown(id string) {
 	if booted {
 		s.send("EV " + id + " " + crashed) // the framework was gone
 	}
+}
+
+// goingDown says whether Android is shutting down or rebooting, whoever asked for it: "1" or "0", and not ok when the
+// properties cannot be read.
+func (s *server) goingDown(property func(string) (string, error)) (down string, ok bool) {
+	if s.shuttingDown.Load() {
+		return "1", true
+	}
+	// The framework sets the first one long before init gets the second.
+	for _, name := range []string{"sys.shutdown.requested", "sys.powerctl"} {
+		if v, err := property(name); err != nil {
+			return "", false
+		} else if v != "" {
+			return "1", true
+		}
+	}
+	zygote, err := property("init.svc.zygote")
+	if err != nil {
+		return "", false
+	}
+	if shutBy("", zygote) {
+		return "1", true
+	}
+	return "0", true
 }
 
 // askFramework runs the shutdown of Android's power menu and returns whether it began.
@@ -382,6 +416,15 @@ func getprop(name string) string {
 func property(name string) (string, error) {
 	out, err := run(2*time.Second, nil, "/system/bin/getprop", name)
 	return strings.TrimSpace(out), err
+}
+
+// properties reads all of Android's properties.
+func properties() (map[string]string, error) {
+	out, err := run(2*time.Second, nil, "/system/bin/getprop")
+	if err != nil {
+		return nil, err
+	}
+	return parseProperties(out)
 }
 
 func orZero(s string) string {
