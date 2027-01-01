@@ -52,9 +52,31 @@ type extent struct {
 	Offset                 *int64
 }
 
-func parseMap(data []byte, size int64, files []*os.File) ([]extent, error) {
+// Logical ranges are also useful for estimating rebase writes when the
+// underlying data is compressed and cannot be read by physical offset.
+func mapRanges(data []byte, size int64, layers int) ([]extent, error) {
 	var runs []extent
 	if err := json.Unmarshal(data, &runs); err != nil {
+		return nil, err
+	}
+	var end int64
+	for _, r := range runs {
+		if r.Start != end || r.Length <= 0 || r.Length > size-end || r.Depth < 0 || r.Depth >= layers || !r.Zero && !r.Data {
+			return nil, errors.New("invalid qemu-img map range")
+		}
+		end += r.Length
+	}
+	if end != size {
+		return nil, errors.New("incomplete qemu-img map")
+	}
+	return runs, nil
+}
+
+var errEncoded = errors.New("qcow2 data requires decoding")
+
+func parseMap(data []byte, size int64, files []*os.File) ([]extent, error) {
+	runs, err := mapRanges(data, size, len(files))
+	if err != nil {
 		return nil, err
 	}
 	ends := make([]int64, len(files))
@@ -65,20 +87,22 @@ func parseMap(data []byte, size int64, files []*os.File) ([]extent, error) {
 		}
 		ends[i] = stat.Size()
 	}
-	var end int64
 	for _, r := range runs {
-		if r.Start != end || r.Length <= 0 || r.Length > size-end || r.Depth < 0 || r.Depth >= len(files) {
-			return nil, errors.New("invalid qemu-img map range")
+		if r.Zero {
+			continue
 		}
-		end += r.Length
-		if !r.Zero && (!r.Data || r.Compressed || r.Offset == nil || *r.Offset < 0 || *r.Offset > ends[r.Depth]-r.Length) {
-			return nil, errors.New("unmapped, compressed or out-of-bounds data")
+		// qemu-img 2.12 omits the offset for compressed data. Newer
+		// versions can report compression explicitly.
+		if r.Offset != nil && (*r.Offset < 0 || *r.Offset >= ends[r.Depth]) {
+			return nil, errors.New("out-of-bounds data")
+		}
+		if r.Compressed || r.Offset == nil {
+			err = errEncoded
+		} else if *r.Offset > ends[r.Depth]-r.Length {
+			return nil, errors.New("out-of-bounds data")
 		}
 	}
-	if end != size {
-		return nil, errors.New("incomplete qemu-img map")
-	}
-	return runs, nil
+	return runs, err
 }
 
 func scan(ctx context.Context, size int64, runs []extent, files []*os.File, progress func(int, int)) (*index, error) {

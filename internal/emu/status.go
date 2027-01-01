@@ -235,6 +235,7 @@ func (m *Manager) instanceInfoSnapshot(ctx context.Context, in *avd.Instance, p 
 		info.StorageRootMoved = in.StorageRootMoved
 		info.StorageRemoving = in.StorageRemoving
 		info.LocalRemovalID = in.LocalRemovalID
+		info.DeletePendingID = in.DeletePendingID
 		info.Status = StatusOffline
 		if p != nil {
 			info.Running, info.PID, info.Status = true, int(p.PID), StatusStarting

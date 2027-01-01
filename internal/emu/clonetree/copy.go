@@ -82,7 +82,7 @@ func (m Copier) Copy(ctx context.Context, src int, srcDir, dstDir string, files 
 			from = f.alternate
 		}
 		if f.privateBase != "" {
-			v := sharedisk.Volume{Overlay: from, Local: filepath.Join(srcDir, f.privateBase), Run: m.RunImage, Free: m.DiskFree}
+			v := sharedisk.Volume{Overlay: from, Local: filepath.Join(srcDir, f.privateBase), Run: m.RunImage, Free: m.DiskFree, CopyBase: m.CopyBase}
 			if err := v.PrivateCopy(ctx, to); err != nil {
 				return done, err
 			}
@@ -124,6 +124,15 @@ func (m Copier) Copy(ctx context.Context, src int, srcDir, dstDir string, files 
 			}
 			if code != 0 {
 				return done, errs.Newf(errs.Internal, "实例 %d 复制失败，无法更新副本引用的磁盘位置，没能识别原因", src).WithOutput(fmt.Sprintf("qemu-img rebase (exit %d): %s", code, disk.QemuImgFail(so, se)))
+			}
+		}
+	}
+	// Skipped directories and missing files must not leave a registered
+	// copy with a broken local chain. Some backings sort after the layer.
+	for _, f := range files {
+		if f.localBase != "" {
+			if err := checkBacking(filepath.Join(dstDir, filepath.Dir(f.rel), f.localBase)); err != nil {
+				return done, err
 			}
 		}
 	}

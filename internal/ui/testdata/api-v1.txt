@@ -392,6 +392,7 @@ InstanceInfo.data_space.shared_bytes? number
 InstanceInfo.data_space.shared_object? string
 InstanceInfo.data_space.state string
 InstanceInfo.data_space.total_bytes number
+InstanceInfo.delete_pending_id? string
 InstanceInfo.diagnostics bool
 InstanceInfo.diagnostics_since? string
 InstanceInfo.engine? string

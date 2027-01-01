@@ -25,15 +25,20 @@ func poolLock(parent string) (*host.FileLock, error) {
 	return lock, nil
 }
 
+func (v Volume) ensurePool() (string, error) {
+	dir := filepath.Join(v.parent(), poolName)
+	if err := os.Mkdir(dir, 0700); err != nil && !os.IsExist(err) {
+		return "", err
+	}
+	return dir, directory(dir)
+}
+
 // An exact hit is a single directory lookup. For diverged instances choose
 // the base with the smallest conservative bound on changed clusters. Count
 // non-zero -> zero too: a hole must not expose a former user's bytes.
 func (v Volume) choose(ctx context.Context, x *index) (found object, hits int, err error) {
-	dir := filepath.Join(v.parent(), poolName)
-	if err = os.Mkdir(dir, 0700); err != nil && !os.IsExist(err) {
-		return found, 0, err
-	}
-	if err = directory(dir); err != nil {
+	dir, err := v.ensurePool()
+	if err != nil {
 		return found, 0, err
 	}
 	if _, e := os.Lstat(filepath.Join(dir, x.id)); e == nil {
@@ -156,21 +161,11 @@ func (v Volume) publishObject(ctx context.Context, x *index) (object, error) {
 	defer discard(tmp)
 	image := filepath.Join(tmp, objectImage)
 	v.report("store", 0, 1)
-	if _, err = v.command(ctx, "convert", "-f", "qcow2", "-O", "qcow2", "-o", "cluster_size=65536", v.Overlay, image); err != nil {
+	if err = v.convertStandalone(ctx, v.Overlay, image, x.size); err != nil {
 		return obj, err
 	}
 	if err = flush(image); err != nil {
 		return obj, err
-	}
-	if err = v.check(ctx, image); err != nil {
-		return obj, err
-	}
-	h, err := header(image)
-	if err != nil {
-		return obj, err
-	}
-	if h.base != "" || h.size != x.size {
-		return obj, errors.New("invalid standalone object")
 	}
 	if err = save(filepath.Join(tmp, objectIndex), func(w io.Writer) error { return x.write(ctx, w) }); err != nil {
 		return obj, err
@@ -217,9 +212,9 @@ func discard(dir string) {
 	_ = os.Remove(dir)
 }
 
-// A qcow2 header is the authoritative reference. Rebuild liveness from the
-// filesystem, including unregistered or partly deleted instance directories.
-// Unreadable or redirected entries make collection fail closed.
+// A qcow2 layer still resolves ../.modavd-shared after a sibling directory
+// is renamed. Check the known layer and record names in every sibling,
+// retaining the strict directory check for redirected or broken .avd entries.
 func references(parent string) (map[string]int, error) {
 	entries, err := os.ReadDir(parent)
 	if err != nil {
@@ -227,7 +222,7 @@ func references(parent string) (map[string]int, error) {
 	}
 	refs := make(map[string]int)
 	for _, e := range entries {
-		if !strings.HasSuffix(strings.ToLower(e.Name()), ".avd") {
+		if e.Name() == poolName || !e.IsDir() && !strings.EqualFold(filepath.Ext(e.Name()), ".avd") {
 			continue
 		}
 		dir := filepath.Join(parent, e.Name())

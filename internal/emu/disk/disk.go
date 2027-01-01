@@ -521,18 +521,33 @@ func (s *Service) Details(ctx context.Context, i int) (*DetailsResult, error) {
 
 // RequireCompactFS refuses volumes where atomic durable replace is unsupported.
 func RequireCompactFS(overlay string) error {
+	return requireReplaceFS(overlay, false)
+}
+
+// RequireSharedFS uses the same durable replacement rules as compact.
+func RequireSharedFS(overlay string) error {
+	return requireReplaceFS(overlay, true)
+}
+
+func requireReplaceFS(overlay string, sharing bool) error {
 	fs, err := VolumeFileSystem(overlay)
 	if err != nil {
 		return err
 	}
 	if root.CurrentPlatform().MirrorOS == "macos" {
 		if !strings.EqualFold(fs, "APFS") {
+			if sharing {
+				return errs.Newf(errs.Unsupported, "数据盘所在卷是 %s，macOS 只能在 APFS 卷上更改数据盘共享状态", fs)
+			}
 			return errs.Newf(errs.Unsupported, "数据盘所在卷是 %s，macOS 只能在 APFS 卷上整理磁盘", fs).
 				WithAdvice("请先备份数据，再将实例放到 APFS 卷上整理")
 		}
 		return nil
 	}
 	if !CompactFileSystems[strings.ToUpper(fs)] {
+		if sharing {
+			return errs.Newf(errs.Unsupported, "数据盘所在卷是 %s，只能在 NTFS 或 ReFS 卷上更改数据盘共享状态", fs)
+		}
 		return errs.Newf(errs.Unsupported, "数据盘所在卷是 %s，只能在 NTFS 或 ReFS 卷上整理磁盘", fs).
 			WithAdvice("在这种文件系统上换文件不是原子操作，中途断电可能丢数据；请把实例放到 NTFS 卷上再整理")
 	}
@@ -884,12 +899,31 @@ func DetachFirst(i int) error {
 	return errs.New(errs.Unsupported, "此操作需要独立数据盘").WithAdvice(fmt.Sprintf("关机后运行 modavd disk %d detach，再重试", i))
 }
 
+func (s *Service) requirePrivate(i int, overlay string) error {
+	if s.SharedBacking != nil {
+		if name, err := s.SharedBacking(overlay); err != nil {
+			return err
+		} else if name != "" {
+			return DetachFirst(i)
+		}
+	}
+	return nil
+}
+
 func (s *Service) rewriteDataDisk(ctx context.Context, in *avd.Instance, spec engine.Spec, st os.FileInfo, growTo int64, checkOnly bool, progress func(contract.Progress)) (*CompactOutcome, error) {
 	i := in.Index
 	overlay := filepath.Join(in.Dir, spec.DataDiskOverlay())
 	growing := growTo > 0
 	if err := contract.CtxErr(ctx); err != nil {
 		return nil, err
+	}
+	// A pending detach may already have installed a local layer. Check
+	// under the lifecycle locks before compact touches it. Growth checks
+	// earlier because a mode change can skip the rewrite entirely.
+	if !growing {
+		if err := s.requirePrivate(i, overlay); err != nil {
+			return nil, err
+		}
 	}
 
 	var original *os.File

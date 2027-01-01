@@ -295,6 +295,28 @@ func TestResumeStorageRemoval(t *testing.T) {
 	}
 }
 
+func TestResumePendingRemoval(t *testing.T) {
+	h := newHarness(t, nil)
+	const path = "/api/instances/3?confirm=1&resume_storage="
+	id := strings.Repeat("c", 64)
+	h.f.mu.Lock()
+	in := h.f.instances[3]
+	in.StorageUnavailable, in.StorageRemoving, in.DeletePendingID = true, true, id
+	h.f.instances[3] = in
+	h.f.mu.Unlock()
+	for _, mode := range []string{"pending.", "pending.abc", "pending." + id + "&resume_storage=1"} {
+		expectError(t, h.do("DELETE", path+mode, nil), 400, errs.InvalidArgument)
+	}
+	for _, mode := range []string{"1", "local." + id, "pending." + strings.Repeat("d", 64)} {
+		expectError(t, h.do("DELETE", path+mode, nil), 422, errs.NotReady)
+	}
+	var del emu.DeleteResult
+	expect(t, h.do("DELETE", path+"pending."+id, nil), http.StatusOK, &del)
+	if del.Index != 3 {
+		t.Fatalf("delete result %+v", del)
+	}
+}
+
 func TestResumeLocalRemoval(t *testing.T) {
 	h := newHarness(t, nil)
 	const path = "/api/instances/3?confirm=1&resume_storage="

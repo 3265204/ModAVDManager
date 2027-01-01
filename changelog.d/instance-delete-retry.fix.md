@@ -1,2 +1,2 @@
-Windows 上删除实例时若空目录被占用，解除占用后可在管理器里继续删除
-On Windows, you can retry instance deletion in the manager after closing the app holding the empty folder open
+Windows 上可继续删除未删完的实例，清理完旧设置后才会重用编号
+On Windows, you can resume a partial deletion. The manager clears old settings before reusing the instance index

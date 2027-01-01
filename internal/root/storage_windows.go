@@ -60,7 +60,11 @@ func storageIdentity(dir string) (string, error) {
 	if !st.IsDir() || storageLink(st) {
 		return "", fs.ErrInvalid
 	}
-	p, err := windows.UTF16PtrFromString(dir)
+	return storageEntryID(dir, true)
+}
+
+func storageEntryID(path string, directory bool) (string, error) {
+	p, err := windows.UTF16PtrFromString(path)
 	if err != nil {
 		return "", err
 	}
@@ -69,7 +73,7 @@ func storageIdentity(dir string) (string, error) {
 		return "", err
 	}
 	defer windows.CloseHandle(h)
-	return storageHandleID(h, true)
+	return storageHandleID(h, directory)
 }
 
 func storageHandleID(h windows.Handle, directory bool) (string, error) {
@@ -86,8 +90,67 @@ func storageHandleID(h windows.Handle, directory bool) (string, error) {
 // LocalRemovalID identifies an empty default directory with both registrations
 // still intact. A missing config alone is never permission to retry a delete.
 func (r *Root) LocalRemovalID(i int) string {
-	id, _ := r.localRemoval(i, "")
+	id, _ := r.localRemoval(i, "", false)
 	return id
+}
+
+// RemoveRegisteredLocal handles the first delete of a standard default
+// instance under the config lock. Only an old or incomplete registration
+// may use the legacy cleanup path. Never fall back after touching any data.
+func (r *Root) RemoveRegisteredLocal(i int) (bool, error) {
+	if !ValidIndex(i) {
+		return false, nil
+	}
+	dir := r.DefaultInstanceDir(i)
+	id, err := r.localRemoval(i, "", true)
+	if err != nil {
+		return true, err
+	}
+	if id == "" {
+		// A previously validated attempt must never fall back to RemoveAll
+		// if the INI or metadata disappeared before the retry.
+		if _, err := os.Lstat(filepath.Join(dir, deletePendingName)); !errors.Is(err, fs.ErrNotExist) {
+			return true, storageChanged(i)
+		}
+		return false, nil
+	}
+	tree, err := os.OpenRoot(dir)
+	if err != nil {
+		return true, err
+	}
+	defer tree.Close()
+	pinned, err := tree.Stat(".")
+	if err != nil {
+		return true, err
+	}
+	check := func() error {
+		if st, err := os.Lstat(dir); err != nil || !os.SameFile(st, pinned) {
+			return storageChanged(i)
+		}
+		if _, err := os.Lstat(filepath.Join(dir, StorageOwner)); !errors.Is(err, fs.ErrNotExist) {
+			return storageChanged(i)
+		}
+		if current, err := r.localRemoval(i, "", true); err != nil || current != id {
+			return storageChanged(i)
+		}
+		return nil
+	}
+	if err := check(); err != nil {
+		return true, err
+	}
+	remove := retryStorageRemoval(check)
+	if err := clearStorageContents(tree, remove); err != nil {
+		return true, err
+	}
+	if err := remove(func() error { return clearDeletePending(tree) }); err != nil {
+		return true, err
+	}
+	// OpenRoot pins the directory without sharing deletion. Release it
+	// before opening the original directory and INI for deletion by ID.
+	if err := tree.Close(); err != nil {
+		return true, err
+	}
+	return true, remove(func() error { return r.FinishLocalRemoval(i, id) })
 }
 
 // FinishLocalRemoval runs with the instance config lock held.
@@ -95,7 +158,7 @@ func (r *Root) FinishLocalRemoval(i int, id string) error {
 	if id == "" {
 		return fs.ErrInvalid
 	}
-	_, err := r.localRemoval(i, id)
+	_, err := r.localRemoval(i, id, false)
 	return err
 }
 
@@ -124,7 +187,9 @@ func openRemovalPath(path string, directory, deleting bool) (*os.File, string, e
 
 // Check and remove on the same handles. Acquire deletion rights on both
 // entries before changing either, so a busy INI leaves the card usable.
-func (r *Root) localRemoval(i int, expected string) (string, error) {
+// Only the initial probe (preparing) may inspect a populated directory.
+// Neither the status card nor its confirmation grants recursive deletion.
+func (r *Root) localRemoval(i int, expected string, preparing bool) (string, error) {
 	if !ValidIndex(i) {
 		return "", fs.ErrInvalid
 	}
@@ -139,10 +204,15 @@ func (r *Root) localRemoval(i int, expected string) (string, error) {
 		return "", err
 	}
 	defer dir.Close()
-	if _, err := dir.Readdirnames(1); err != io.EOF {
-		return "", storageChanged(i)
+	if !preparing || expected != "" {
+		if _, err := dir.Readdirnames(1); err != io.EOF {
+			return "", storageChanged(i)
+		}
 	}
 	ini, iniID, err := openRemovalPath(filepath.Join(r.AvdHome(), AvdName(i)+".ini"), false, expected != "")
+	if preparing && errors.Is(err, fs.ErrNotExist) {
+		return "", nil // creation stopped before publishing the INI
+	}
 	if err != nil {
 		return "", err
 	}
@@ -152,12 +222,18 @@ func (r *Root) localRemoval(i int, expected string) (string, error) {
 		return "", storageChanged(i)
 	}
 	_, values := ReadKeyValues(data, true)
-	if _, external := values[ExternalStorageKey]; external ||
-		!strings.EqualFold(filepath.Clean(values["path"]), dir.Name()) ||
-		!strings.EqualFold(filepath.Clean(values["path.rel"]), filepath.Join(AvdDir, AvdName(i)+".avd")) {
+	if _, external := values[ExternalStorageKey]; external {
 		return "", storageChanged(i)
 	}
-	if meta, err := r.ReadInstanceMeta(i); err != nil || meta == nil {
+	meta, err := r.ReadInstanceMeta(i)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return "", storageChanged(i)
+	}
+	if meta == nil || !strings.EqualFold(filepath.Clean(values["path"]), dir.Name()) ||
+		!strings.EqualFold(filepath.Clean(values["path.rel"]), filepath.Join(AvdDir, AvdName(i)+".avd")) {
+		if preparing {
+			return "", nil // legacy registration, not eligible for a recovery card
+		}
 		return "", storageChanged(i)
 	}
 	// Do not expose volume or file IDs through the status API.

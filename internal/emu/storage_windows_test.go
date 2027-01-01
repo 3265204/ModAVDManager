@@ -17,6 +17,7 @@ import (
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
+	"modavd/internal/jsonord"
 	"modavd/internal/logx"
 	"modavd/internal/pagestate"
 	"modavd/internal/root"
@@ -341,6 +342,8 @@ func TestExternalStorageClone(t *testing.T) {
 	}
 	const key = "encryptionkey.img.qcow2"
 	fake.backing[key] = rel
+	writeTestFile(t, filepath.Join(src, "userdata.img"), "seed")
+	writeTestFile(t, filepath.Join(src, "userdata.img.qcow2"), "overlay")
 	writeTestFile(t, filepath.Join(src, key), "key overlay")
 	writeTestFile(t, filepath.Join(src, root.StorageOwner), "do not copy")
 	res, err := m.Clone(context.Background(), i, CloneRequest{StorageDir: parent})
@@ -548,7 +551,7 @@ func TestExternalStorageDeleteRetry(t *testing.T) {
 		if _, err := m.ResumeStorageRemoval(t.Context(), i); errs.CodeOf(err) != errs.NotReady {
 			t.Fatalf("resumed against new instance: %v", err)
 		}
-		if err := avd.Delete(m.Root, i, resume); err == nil {
+		if err := avd.Delete(m.Root, i, &avd.StorageRemoval{External: resume}); err == nil {
 			t.Fatal("stale confirmation deleted a different instance")
 		}
 		if _, err := m.instance(i); err != nil {
@@ -560,8 +563,216 @@ func TestExternalStorageDeleteRetry(t *testing.T) {
 	}
 }
 
-// RemoveAll can remove config.ini and every disk before finding that an
-// open directory handle prevents deleting the directory itself.
+// The first sharing violation must leave a visible way to retry and keep
+// the slot reserved until the old settings can be removed as well.
+func TestLocalStorageFirstDeleteBusy(t *testing.T) {
+	for _, busy := range []string{"ini", "metadata", "disk", "config"} {
+		t.Run(busy, func(t *testing.T) {
+			m, _ := opsTestManager(t)
+			ctx := t.Context()
+			i := createFiles(t, m, nil)
+			dir, ini := m.Root.DefaultInstanceDir(i), avd.IniPath(m.Root, i)
+			disk, config := filepath.Join(dir, "userdata.img"), avd.ConfigPath(m.Root, i)
+			writeTestFile(t, disk, "data")
+			if err := m.Root.UpdateInstanceMeta(i, map[string]*jsonord.Value{
+				avd.StockInstallerKey: jsonord.NewBool(true), "oldSetting": jsonord.NewString("previous"),
+			}); err != nil {
+				t.Fatal(err)
+			}
+			path := map[string]string{"ini": ini, "metadata": m.Root.MetadataPath(), "disk": disk, "config": config}[busy]
+			held, err := os.Open(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = m.Delete(ctx, i)
+			held.Close()
+			if err == nil {
+				t.Fatalf("deleted instance while %s was busy", path)
+			}
+			card := storageCard(t, m, i)
+			if _, err := os.Stat(ini); err != nil || !m.Root.HasInstanceMeta(i) {
+				t.Fatalf("lost registration after failed deletion: %v", err)
+			}
+			if next, err := m.FreeIndex(); err != nil || next == i {
+				t.Fatalf("slot released on failure: %d %v", next, err)
+			}
+			if _, err := m.Create(ctx, CreateRequest{Index: &i, filesOnly: true}); errs.CodeOf(err) != errs.AlreadyExists {
+				t.Fatalf("explicit create did not reject occupied slot: %v", err)
+			}
+			if busy == "disk" || busy == "config" {
+				if card.LocalRemovalID != "" || !card.StorageRemoving || !card.StorageUnavailable || card.Path != "" || card.DeletePendingID == "" {
+					t.Fatalf("expected pending deletion while contents remain: %+v", card)
+				}
+				if _, err := m.ResumePendingRemoval(ctx, i, "stale"); errs.CodeOf(err) != errs.NotReady {
+					t.Fatalf("accepted an old confirmation: %v", err)
+				}
+				fresh := filepath.Join(dir, "logs", "added-after-confirmation")
+				writeTestFile(t, fresh, "new")
+				if _, err := m.ResumePendingRemoval(ctx, i, card.DeletePendingID); errs.CodeOf(err) != errs.NotReady || !fileOrDirExists(fresh) {
+					t.Fatalf("old confirmation removed a new file: %v", err)
+				}
+				card = storageCard(t, m, i)
+				reg, readErr := os.ReadFile(ini)
+				if readErr != nil {
+					t.Fatal(readErr)
+				}
+				if err := os.Rename(ini, ini+".old"); err != nil {
+					t.Fatal(err)
+				}
+				writeTestFile(t, ini, string(reg))
+				if _, err := m.ResumePendingRemoval(ctx, i, card.DeletePendingID); errs.CodeOf(err) != errs.NotReady || !fileOrDirExists(fresh) {
+					t.Fatalf("old confirmation accepted a replacement registration: %v", err)
+				}
+				card = storageCard(t, m, i)
+				if _, err := os.Stat(config); err != nil {
+					t.Fatal(err)
+				}
+				if busy == "disk" {
+					if b, err := os.ReadFile(disk); err != nil || string(b) != "data" {
+						t.Fatalf("changed busy disk: %v", err)
+					}
+				}
+				canceled, cancel := context.WithCancel(ctx)
+				cancel()
+				if _, err := m.ResumePendingRemoval(canceled, i, card.DeletePendingID); err == nil || !fileOrDirExists(config) {
+					t.Fatalf("canceled retry changed the instance: %v", err)
+				}
+				_, err = m.ResumePendingRemoval(ctx, i, card.DeletePendingID)
+			} else {
+				if card.LocalRemovalID == "" || !card.StorageRemoving || !card.StorageUnavailable {
+					t.Fatalf("expected empty-directory recovery card: %+v", card)
+				}
+				_, err = m.ResumeLocalRemoval(ctx, i, card.LocalRemovalID)
+			}
+			if err != nil || m.Root.HasInstanceMeta(i) {
+				t.Fatalf("retry failed or retained old settings: %v", err)
+			}
+			if next := createFiles(t, m, nil); next != i {
+				t.Fatalf("slot %d still unavailable, got %d", i, next)
+			}
+			if card.DeletePendingID != "" {
+				if _, err := m.ResumePendingRemoval(ctx, i, card.DeletePendingID); errs.CodeOf(err) != errs.NotReady || !fileOrDirExists(config) {
+					t.Fatalf("old confirmation touched the replacement: %v", err)
+				}
+			}
+			meta, err := m.Root.ReadInstanceMeta(i)
+			if err != nil || meta.Has("oldSetting") || meta.Has(avd.StockInstallerKey) {
+				t.Fatalf("replacement inherited old settings: %v", err)
+			}
+		})
+	}
+}
+
+// A failed metadata commit must never leave only the previous settings
+// behind. Reopen the bundle before retrying to exercise on-disk recovery.
+func TestStorageDeleteKeepsSlotThroughMetadataCommit(t *testing.T) {
+	for _, mode := range []string{"moved", "legacy", "external"} {
+		t.Run(mode, func(t *testing.T) {
+			var m *Manager
+			var i int
+			if mode == "external" {
+				m, _, i, _ = forgetFixture(t)
+			} else {
+				m, _ = opsTestManager(t)
+				i = createFiles(t, m, nil)
+			}
+			if err := m.Root.UpdateInstanceMeta(i, map[string]*jsonord.Value{
+				avd.StockInstallerKey: jsonord.NewBool(true), "oldSetting": jsonord.NewString("previous"),
+			}); err != nil {
+				t.Fatal(err)
+			}
+			open := func(dir string) *Manager {
+				r, err := root.New(dir)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return New(r, nil)
+			}
+			switch mode {
+			case "moved":
+				dest := filepath.Join(t.TempDir(), "moved")
+				if err := os.Rename(m.Root.Dir, dest); err != nil {
+					t.Fatal(err)
+				}
+				m = open(dest)
+			case "legacy":
+				writeTestFile(t, avd.IniPath(m.Root, i), "path="+m.Root.DefaultInstanceDir(i)+"\r\n")
+			}
+			f, err := os.Open(m.Root.MetadataPath())
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = m.Delete(t.Context(), i)
+			f.Close()
+			if err == nil {
+				t.Fatal("removed the instance despite a blocked metadata write")
+			}
+			m = open(m.Root.Dir)
+			card := storageCard(t, m, i)
+			if next, err := m.FreeIndex(); err != nil || next == i || !m.Root.HasInstanceMeta(i) || !card.StorageUnavailable {
+				t.Fatalf("lost recovery state: next=%d err=%v card=%+v", next, err, card)
+			}
+			if mode == "external" {
+				if !fileOrDirExists(m.Root.StorageRecord(i)) {
+					t.Fatal("external record released before settings")
+				}
+				err = m.ForgetStorage(t.Context(), i)
+			} else {
+				if card.LocalRemovalID == "" {
+					t.Fatal("missing empty-directory recovery card")
+				}
+				_, err = m.ResumeLocalRemoval(t.Context(), i, card.LocalRemovalID)
+			}
+			if err != nil || m.Root.HasInstanceMeta(i) {
+				t.Fatalf("retry left old settings: %v", err)
+			}
+			if got := createFiles(t, m, nil); got != i {
+				t.Fatalf("new slot = %d, want %d", got, i)
+			}
+			if meta := m.Root.InstanceMeta(i); meta.Has("oldSetting") || meta.Has(avd.StockInstallerKey) {
+				t.Fatal("replacement inherited old settings")
+			}
+		})
+	}
+}
+
+// Old instances may lack path.rel or an instances.<i> entry. A regular
+// delete remains available, but the empty-folder confirmation cannot be
+// used to remove any of their contents or an incomplete registration.
+func TestLocalStorageLegacyDelete(t *testing.T) {
+	for _, missing := range []string{"path.rel", "metadata"} {
+		t.Run(missing, func(t *testing.T) {
+			m, _ := opsTestManager(t)
+			i := createFiles(t, m, nil)
+			dir, ini := m.Root.DefaultInstanceDir(i), avd.IniPath(m.Root, i)
+			if missing == "path.rel" {
+				writeTestFile(t, ini, "path="+dir+"\r\n")
+			} else if err := m.Root.RemoveInstanceMeta(i); err != nil {
+				t.Fatal(err)
+			}
+			if card := storageCard(t, m, i); card.StorageRemoving || card.Path != dir {
+				t.Fatalf("old registration hidden: %+v", card)
+			}
+			if _, err := m.ResumeLocalRemoval(t.Context(), i, strings.Repeat("a", 64)); err == nil {
+				t.Fatal("accepted recovery for a regular instance")
+			}
+			if err := os.Remove(avd.ConfigPath(m.Root, i)); err != nil {
+				t.Fatal(err)
+			}
+			if id := m.Root.LocalRemovalID(i); id != "" {
+				t.Fatal("offered empty-directory recovery without both registrations")
+			}
+			if _, err := m.Delete(t.Context(), i); err != nil {
+				t.Fatal(err)
+			}
+			if fileOrDirExists(dir) || fileOrDirExists(ini) || m.Root.HasInstanceMeta(i) {
+				t.Fatal("failed to clean up old instance")
+			}
+		})
+	}
+}
+
+// An open directory handle can block removal even after every file is gone.
 func TestLocalStorageDeleteRetry(t *testing.T) {
 	m, _ := opsTestManager(t)
 	ctx := t.Context()

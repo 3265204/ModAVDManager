@@ -73,7 +73,8 @@ func sweep(parent string) error {
 	if err != nil {
 		return errors.Join(err, errors.Join(failed...))
 	}
-	// Foreign AVDs count as references, but we never stage files in them.
+	// Renamed and foreign siblings count as references. Only clean layers
+	// in directories where this manager stages them.
 	for _, e := range entries {
 		i, err := strconv.Atoi(strings.TrimSuffix(strings.TrimPrefix(e.Name(), root.AvdNamePrefix), ".avd"))
 		if err != nil || !root.ValidIndex(i) || e.Name() != root.AvdName(i)+".avd" {
@@ -158,12 +159,16 @@ func removeBuild(path string) error {
 	return removeStage(path)
 }
 
-// inspect has verified the mandatory files. Reject unexpected members
-// before moving the object or cleaning any of its interrupted indexes.
-func cleanIndexes(obj object) error {
+// inspect has verified the mandatory files. Validate every other entry
+// without deleting it. With no allowed stage files, only empty local
+// directories left after publishing both index files are acceptable.
+func (obj object) indexStages(allowed ...string) ([]string, error) {
+	if err := directory(obj.dir); err != nil {
+		return nil, err
+	}
 	entries, err := os.ReadDir(obj.dir)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var stages []string
 	for _, e := range entries {
@@ -173,16 +178,24 @@ func cleanIndexes(obj object) error {
 		case name == objectIndex:
 			// The index may have been published just before a crash.
 			if _, err := regular(obj.path(name)); err != nil {
-				return err
+				return nil, err
 			}
 		case tempName(name, ".index-", ""):
-			if err := checkMembers(obj.path(name), objectIndex, objectMeta); err != nil {
-				return err
+			if err := checkMembers(obj.path(name), allowed...); err != nil {
+				return nil, err
 			}
 			stages = append(stages, obj.path(name))
 		default:
-			return fmt.Errorf("unexpected object member %s", obj.path(name))
+			return nil, fmt.Errorf("unexpected object member %s", obj.path(name))
 		}
+	}
+	return stages, nil
+}
+
+func cleanIndexes(obj object) error {
+	stages, err := obj.indexStages(objectIndex, objectMeta)
+	if err != nil {
+		return err
 	}
 	for _, stage := range stages {
 		if err := removeStage(stage); err != nil {

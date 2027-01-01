@@ -20,6 +20,8 @@ import (
 // Copier plans and copies instance files. Index allocation, metadata publication
 // and rollback of a partially created instance belong to the caller.
 type Copier struct {
+	BeforeFirstBoot bool
+	RequireKeyDisk  bool
 	// SharedImage is an already validated overlay for sibling copies.
 	SharedImage string
 	RunImage    func(context.Context, time.Duration, ...string) ([]byte, []byte, int, error)
@@ -52,11 +54,12 @@ type File struct {
 	rel         string
 	size        int64
 	alloc       int64
-	// rebase: the backing is the absolute path of a file inside the source directory; the copy gets this relative
-	// name instead (qemu-img rebase -u). flatten: the backing is outside; the copy is a standalone image.
+	// rebase: replace an absolute or source-dependent reference in the copy
+	// (qemu-img rebase -u). flatten: make a standalone copy of this image.
 	rebase     string
 	rebaseFmt  string
 	sharedBase string // verified raw backing of a relative shared overlay
+	localBase  string // file inside the tree required by this layer after copying
 	flatten    bool
 	isDir      bool // a directory (created, not copied)
 }
@@ -116,7 +119,9 @@ func (m Copier) Plan(ctx context.Context, src string, spec engine.Spec, imageDir
 	// if the layer is missing or now names a local backing. A shared clone
 	// already validated its source and may be staging a different layer.
 	overlay := spec.DataDiskOverlay()
+	var sawLayer, sawBase, sawKey bool
 	var needPrivateCopy bool
+	var private File
 	if m.SharedImage == "" && overlay != "" {
 		id, err := sharedisk.Current(filepath.Join(src, overlay))
 		if err != nil {
@@ -142,6 +147,8 @@ func (m Copier) Plan(ctx context.Context, src string, spec engine.Spec, imageDir
 			files = append(files, File{rel: rel, isDir: true})
 			return nil
 		}
+		sawLayer = sawLayer || rel == overlay
+		sawBase = sawBase || rel == spec.DataDiskBacking()
 		if m.SharedImage != "" && rel == overlay {
 			fi, err := os.Stat(m.SharedImage)
 			if err != nil {
@@ -152,7 +159,6 @@ func (m Copier) Plan(ctx context.Context, src string, spec engine.Spec, imageDir
 				charge = Occupied(m.SharedImage, charge)
 			}
 			files = append(files, File{rel: rel, size: fi.Size(), alloc: charge, alternate: m.SharedImage, reflink: true})
-			need += charge
 			return nil
 		}
 		// a link to a file is copied as the file it points to (a standalone copy); anything else that is not a plain
@@ -171,6 +177,7 @@ func (m Copier) Plan(ctx context.Context, src string, spec engine.Spec, imageDir
 		if strings.EqualFold(filepath.Ext(rel), ".qcow2") {
 			if shared, ok := spec.Shared(rel); ok {
 				if shared.CheckBacking {
+					sawKey = true
 					if err := m.cloneSharedBacking(ctx, src, &f, imageDir); err != nil {
 						return err
 					}
@@ -185,26 +192,113 @@ func (m Copier) Plan(ctx context.Context, src string, spec engine.Spec, imageDir
 				}
 			}
 		}
-		files = append(files, f)
-		// What the copy will write: flattening always makes a fresh qcow2 (sized like the data), otherwise what
-		// the platform's copy writes: the allocated ranges where holes are kept, the whole length where not.
+		if f.privateBase != "" {
+			private = f
+		} else {
+			files = append(files, f)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, 0, err
+	}
+	if needPrivateCopy {
+		return nil, 0, errs.New(errs.PrecheckFailed, "实例配置已变更，请重新复制")
+	}
+	if overlay != "" && !sawLayer && (sawBase || sawKey || !m.BeforeFirstBoot || m.SharedImage != "") {
+		return nil, 0, missingDisk(filepath.Join(src, overlay))
+	}
+	if sawLayer {
+		// An initialized Play instance requires a key. Older images can
+		// have no key disk at all. A missing private layer on a system
+		// which provides a key disk would prevent the copy from booting.
+		for _, layer := range spec.SharedOverlays {
+			if !layer.CheckBacking {
+				continue
+			}
+			base := filepath.Join(imageDir, strings.TrimSuffix(layer.Name, ".qcow2"))
+			if _, err := os.Lstat(base); !m.RequireKeyDisk && os.IsNotExist(err) {
+				continue
+			}
+			if err := checkBacking(filepath.Join(src, layer.Name)); err != nil {
+				return nil, 0, err
+			}
+		}
+	}
+	if err := m.planLocalBases(ctx, src, files); err != nil {
+		return nil, 0, err
+	}
+	// Rebuild against the local seed last. The space check then sees
+	// what all other files actually used, including any dense fallbacks.
+	if private.privateBase != "" {
+		files = append(files, private)
+	}
+	for _, f := range files {
 		if f.flatten || m.KeepsHoles {
 			need += f.alloc
 		} else {
 			need += f.size
 		}
-		return nil
-	})
-	if err == nil && needPrivateCopy {
-		return nil, 0, errs.New(errs.PrecheckFailed, "实例配置已变更，请重新复制")
 	}
-	return files, need, err
+	return files, need, nil
+}
+
+func missingDisk(path string) error {
+	return errs.New(errs.PrecheckFailed, "原实例缺少磁盘文件，无法完整复制").WithOutput(path)
+}
+
+func checkBacking(path string) error {
+	if st, err := os.Stat(path); err != nil || !st.Mode().IsRegular() || st.Size() == 0 {
+		return missingDisk(path)
+	}
+	return nil
+}
+
+// A local .img may itself be a qcow2 layer. Copying its bytes could leave
+// the destination tied to a third file, even to a later occupant of src.
+// Flatten such a seed, preserving the overlay and its local reference.
+func (m Copier) planLocalBases(ctx context.Context, src string, files []File) error {
+	for _, f := range files {
+		if f.localBase == "" {
+			continue
+		}
+		rel := filepath.Join(filepath.Dir(f.rel), f.localBase)
+		idx := slices.IndexFunc(files, func(g File) bool {
+			p, err := filepath.Rel(g.rel, rel)
+			return err == nil && p == "."
+		})
+		if idx < 0 || files[idx].isDir {
+			return missingDisk(filepath.Join(src, rel))
+		}
+		if f.rebaseFmt == "raw" {
+			continue
+		}
+		path := filepath.Join(src, rel)
+		base, err := m.cloneQemuImgInfo(ctx, path)
+		if err != nil {
+			return err
+		}
+		if (f.rebaseFmt != "" && base.Format != f.rebaseFmt) || (base.Format != "raw" && base.Format != "qcow2") || base.VirtualSize <= 0 {
+			return errs.New(errs.PrecheckFailed, "数据盘文件不是支持的格式").WithOutput(path)
+		}
+		if len(base.Snapshots) != 0 {
+			return errs.Newf(errs.Unsupported, "实例磁盘内有 %d 个快照，不能复制", len(base.Snapshots)).WithOutput(path).
+				WithAdvice("先删掉快照再复制")
+		}
+		if base.BackingFilename != "" {
+			seed := &files[idx]
+			seed.flatten = true
+			seed.localBase = ""
+			seed.alloc = max(seed.alloc, base.VirtualSize+base.VirtualSize/100+1<<20)
+		}
+	}
+	return nil
 }
 
 // cloneBacking decides how the disk f (rel set) is carried over, from its backing file name.
 func (m Copier) cloneBacking(ctx context.Context, src string, f *File) error {
 	path := filepath.Join(src, f.rel)
-	info, err := m.cloneQemuImgInfo(ctx, path)
+	info, err := m.overlayInfo(ctx, path)
 	if err != nil {
 		return err
 	}
@@ -216,16 +310,23 @@ func (m Copier) cloneBacking(ctx context.Context, src string, f *File) error {
 	if b == "" {
 		return nil
 	}
+	resolved := filepath.Clean(b)
 	if !filepath.IsAbs(b) {
-		if insideDir(src, filepath.Join(filepath.Dir(path), b)) {
-			return nil // relative inside: the copy keeps the chain
+		resolved = filepath.Join(filepath.Dir(path), b)
+	}
+	if insideDir(src, resolved) {
+		// qemu-img info can succeed even if the named backing is gone.
+		if err := checkBacking(resolved); err != nil {
+			return err
 		}
-	} else if insideDir(src, filepath.Clean(b)) {
-		rel, err := filepath.Rel(filepath.Dir(path), filepath.Clean(b))
+		rel, err := filepath.Rel(filepath.Dir(path), resolved)
 		if err != nil {
 			return errs.Wrap(errs.Internal, err, "无法确定副本所需的磁盘文件位置").WithOutput(b + ": " + err.Error())
 		}
-		f.rebase, f.rebaseFmt = rel, info.BackingFilenameFmt
+		f.localBase, f.rebaseFmt = rel, info.BackingFilenameFmt
+		if filepath.FromSlash(b) != rel {
+			f.rebase = rel
+		}
 		return nil
 	}
 	// outside the instance: the copy is flattened, which may need up to the backing's size more
@@ -249,7 +350,7 @@ func (m Copier) cloneBacking(ctx context.Context, src string, f *File) error {
 // the copy instead of falling back to convert.
 func (m Copier) cloneSharedBacking(ctx context.Context, src string, f *File, imageDir string) error {
 	path := filepath.Join(src, f.rel)
-	info, err := m.cloneQemuImgInfo(ctx, path)
+	info, err := m.overlayInfo(ctx, path)
 	if err != nil {
 		return err
 	}
@@ -263,7 +364,7 @@ func (m Copier) cloneSharedBacking(ctx context.Context, src string, f *File, ima
 		b = filepath.Join(filepath.Dir(path), b)
 	}
 	b = filepath.Clean(b)
-	same := strings.EqualFold(b, filepath.Clean(want))
+	same := b == want
 	if !same {
 		// The root may be reached through a junction or another spelling: the
 		// same file by identity is still the standard image.
@@ -277,14 +378,32 @@ func (m Copier) cloneSharedBacking(ctx context.Context, src string, f *File, ima
 		return errs.New(errs.PrecheckFailed, "原实例磁盘引用的系统镜像与这台实例不符，不能复制").WithOutput(fmt.Sprintf("%s: %s; expected %s", path, b, want)).
 			WithAdvice("请恢复原实例配套的系统镜像再复制")
 	}
-	if !filepath.IsAbs(info.BackingFilename) {
-		f.sharedBase = want
+	// A spelling that traverses the source directory may stop resolving
+	// after deletion. Only preserve the direct route to the SDK.
+	name := filepath.FromSlash(info.BackingFilename)
+	if !filepath.IsAbs(name) {
+		rel, err := filepath.Rel(filepath.Dir(path), want)
+		if err == nil && name == rel {
+			f.sharedBase = want
+		} else {
+			f.rebase, f.rebaseFmt = want, "raw"
+		}
+	} else if name != want {
+		f.rebase, f.rebaseFmt = want, "raw"
 	}
-	if fi, err := os.Stat(want); err != nil || !fi.Mode().IsRegular() {
+	if fi, err := os.Stat(want); err != nil || !fi.Mode().IsRegular() || fi.Size() == 0 {
 		return errs.New(errs.PrecheckFailed, "缺少原实例磁盘依赖的系统镜像，不能复制").WithOutput(path + ": " + want).
 			WithAdvice("先补全系统镜像组件")
 	}
 	return nil
+}
+
+func (m Copier) overlayInfo(ctx context.Context, path string) (*disk.QemuImgInfoResult, error) {
+	info, err := m.cloneQemuImgInfo(ctx, path)
+	if err == nil && (info.Format != "qcow2" || info.VirtualSize <= 0) {
+		return nil, errs.New(errs.PrecheckFailed, "数据盘文件不是支持的格式").WithOutput(path)
+	}
+	return info, err
 }
 
 func (m Copier) cloneQemuImgInfo(ctx context.Context, image string) (*disk.QemuImgInfoResult, error) {

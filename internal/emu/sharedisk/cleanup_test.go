@@ -53,6 +53,77 @@ func TestPartialDeleteRetry(t *testing.T) {
 	}
 }
 
+func TestRenamedCopySurvivesDetachAndDelete(t *testing.T) {
+	parent := t.TempDir()
+	src := filepath.Join(parent, "mas_0.avd")
+	dst := filepath.Join(parent, "mas_1.avd")
+	a := testVolume(t, src, "raw")
+	b := testVolume(t, dst, "raw")
+	expected := seed(t, a, "raw", false)
+	a.CopyBase = copyTestSeed
+	p, err := a.Prepare(t.Context(), "clone")
+	mustSwap(t, err)
+	func() {
+		defer p.Close()
+		mustSwap(t, copyTestSeed(t.Context(), p.Image(), b.Overlay))
+		mustSwap(t, p.RegisterCopy(t.Context(), dst))
+		mustSwap(t, p.Commit(t.Context()))
+	}()
+	backup := dst + ".bak"
+	mustSwap(t, os.Rename(dst, backup))
+	perform(t, a, "detach")
+	if _, err := inspect(parent, p.Result.Object); err != nil {
+		t.Fatal("detach lost the renamed copy's base", err)
+	}
+
+	// The layer alone must protect the object during a later sweep.
+	mustSwap(t, os.Remove(filepath.Join(backup, Marker)))
+	finish, err := GuardRemoval(parent, src)
+	mustSwap(t, err)
+	if finish == nil {
+		t.Fatal("missing deletion guard")
+	}
+	err = os.RemoveAll(src)
+	mustSwap(t, finish())
+	mustSwap(t, err)
+	mustSwap(t, os.Rename(backup, dst))
+	if id, err := Current(b.Overlay); err != nil || id != p.Result.Object {
+		t.Fatalf("lost markerless copy: %q %v", id, err)
+	}
+	run(t, b, "compare", "-f", "raw", "-F", "qcow2", expected, b.Overlay)
+}
+
+func TestSweepRenamedRecordsAndRetry(t *testing.T) {
+	parent := t.TempDir()
+	lock, err := poolLock(parent)
+	mustSwap(t, err)
+	defer lock.Unlock()
+	id := digest(nil)
+	backup := filepath.Join(parent, "backup")
+	pending := stageFile(t, backup, swapName)
+	mustSwap(t, mark(backup, id))
+	unrelated := stageFile(t, filepath.Join(parent, "notes"), "readme")
+	stage := stageFile(t, filepath.Join(parent, poolName, ".build-1"), objectMeta)
+	if err := sweep(parent); err == nil {
+		t.Fatal("swept with a pending swap in a renamed directory")
+	}
+	if _, err := os.Stat(stage); err != nil {
+		t.Fatal(err)
+	}
+	mustSwap(t, os.Remove(pending))
+	refs, err := references(parent)
+	if err != nil || refs[id] != 1 {
+		t.Fatalf("lost marker without a layer: %v %v", refs, err)
+	}
+	mustSwap(t, sweep(parent))
+	if _, err := os.Stat(stage); !os.IsNotExist(err) {
+		t.Fatal("retained stale stage after retry", err)
+	}
+	if _, err := os.Stat(unrelated); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestStaleSharedStage(t *testing.T) {
 	root := t.TempDir()
 	dir := filepath.Join(root, "mas_1.avd")
@@ -67,9 +138,15 @@ func TestStaleSharedStage(t *testing.T) {
 	p.lock.Unlock() // No deferred cleanup in a killed writer.
 	perform(t, v, "clone")
 	perform(t, v, "share")
-	perform(t, v, "verify-shared")
+	stale := stageFile(t, filepath.Join(root, poolName, ".build-1"), objectMeta)
+	for _, action := range []string{"shared", "verify-shared"} {
+		perform(t, v, action)
+		if _, err := os.Stat(stale); err != nil {
+			t.Fatalf("%s swept an unrelated stage: %v", action, err)
+		}
+	}
 	perform(t, v, "detach")
-	for _, f := range []string{path, stage} {
+	for _, f := range []string{path, stage, stale} {
 		if _, err = os.Lstat(f); !os.IsNotExist(err) {
 			t.Errorf("retained %v after clone/share/verify/detach, err=%v", filepath.Base(f), err)
 		}

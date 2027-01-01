@@ -6,6 +6,8 @@ macOS 版还在开发，没有可下载的整包，要自己装配。只支持 A
 
 官方只发布后端：命令行、HTTP API、MCP 和在浏览器里打开的管理页面。桌面界面由社区提供，macOS 用 [ModAVD-Mac-UI](https://github.com/ModAVD/ModAVD-Mac-UI)。
 
+普通复制和共享复制均未在 macOS 真机的 APFS 卷上验证。操作前请先[备份完整的实例目录和登记文件](cli.md#共享数据盘)。
+
 ## 准备根目录
 
 按 ModAVD 仓库的 [Next 无头测试包](https://github.com/ModAVD/ModAVD/blob/main/docs/macos/NextHeadless.md)构建命令行并装配根目录。装好后的 `sdk` 里有：

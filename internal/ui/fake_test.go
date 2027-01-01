@@ -464,7 +464,17 @@ func (b fakeBackend) ResumeStorageRemoval(ctx context.Context, i int) (*emu.Dele
 	b.f.mu.Lock()
 	in := b.f.instances[i]
 	b.f.mu.Unlock()
-	if !in.StorageRemoving || in.LocalRemovalID != "" {
+	if !in.StorageRemoving || in.LocalRemovalID != "" || in.DeletePendingID != "" {
+		return nil, errs.New(errs.NotReady, "没有待继续的删除")
+	}
+	return b.Delete(ctx, i)
+}
+
+func (b fakeBackend) ResumePendingRemoval(ctx context.Context, i int, id string) (*emu.DeleteResult, error) {
+	b.f.mu.Lock()
+	in := b.f.instances[i]
+	b.f.mu.Unlock()
+	if !in.StorageRemoving || id == "" || id != in.DeletePendingID {
 		return nil, errs.New(errs.NotReady, "没有待继续的删除")
 	}
 	return b.Delete(ctx, i)

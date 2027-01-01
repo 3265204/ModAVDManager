@@ -1319,14 +1319,18 @@ test('finishing an external deletion requires its own confirmation and never fal
   () => checkDeletionRetry({}, '1', '文件被占用'));
 test('continuing a local deletion uses the confirmed folder ID, including on retry',
   () => checkDeletionRetry({ local_removal_id: 'a+b/c&d' }, 'local.a%2Bb%2Fc%26d', '文件夹不为空'));
+test('deleting the remaining files uses the confirmed deletion attempt, including on retry',
+  () => checkDeletionRetry({ delete_pending_id: 'first' }, 'pending.first', '文件被占用'));
 
 test('a storage confirmation cannot switch actions or outlive the original instance', async () => {
   const missing = next(0, { storage_unavailable: true, engine_caps: {} });
   const pending = { ...missing, storage_removing: true };
   const local = { ...pending, local_removal_id: 'first' };
+  const partial = { ...pending, delete_pending_id: 'first' };
   for (const [from, to] of [
     [missing, pending], [pending, missing], [pending, next(0)], [pending, { ...pending, busy: 'clone' }],
     [pending, local], [local, pending], [local, next(0)], [local, { ...local, local_removal_id: 'second' }],
+    [pending, partial], [partial, local], [local, partial], [partial, next(0)], [partial, { ...partial, delete_pending_id: 'second' }],
   ]) {
     await show(from);
     await click(button(from.storage_removing ? '继续删除' : '移除登记', grid));

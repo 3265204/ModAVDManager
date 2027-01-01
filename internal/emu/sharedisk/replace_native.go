@@ -7,6 +7,6 @@ import (
 	"modavd/internal/host"
 )
 
-func checkVolume(path string) error { return disk.RequireCompactFS(path) }
+func checkVolume(path string) error { return disk.RequireSharedFS(path) }
 
 func replace(from, to string) error { return host.ReplaceFileDurable(from, to) }

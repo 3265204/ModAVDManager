@@ -2096,6 +2096,23 @@ func TestCloneRejectsPendingDiskRecovery(t *testing.T) {
 	}
 }
 
+func TestCompactRejectsPendingSharedSwap(t *testing.T) {
+	m, request, overlay := compactFakeManager(t, compactFakeRequest{LogArgs: true, OutputSize: 1 << 20})
+	// A detach can stop after installing a private layer and removing
+	// the marker, before clearing its swap record.
+	pending := filepath.Join(filepath.Dir(overlay), ".modavd-share.pending")
+	writeTestFile(t, pending, "interrupted")
+	if _, err := m.DiskCompact(t.Context(), 2); errs.CodeOf(err) != errs.PrecheckFailed || !strings.Contains(err.Error(), "上次共享数据盘操作尚未完成") {
+		t.Fatalf("compact with unfinished swap: %v", err)
+	}
+	if _, err := os.Stat(request + ".calls"); !os.IsNotExist(err) {
+		t.Fatalf("ran qemu-img before checking the swap: %v", err)
+	}
+	if data, err := os.ReadFile(pending); err != nil || string(data) != "interrupted" {
+		t.Fatalf("swap record changed: %q %v", data, err)
+	}
+}
+
 func TestCompactProtectsSourceUntilReplace(t *testing.T) {
 	m, _, overlay := compactFakeManager(t, compactFakeRequest{OutputSize: 1 << 20})
 	checked := 0

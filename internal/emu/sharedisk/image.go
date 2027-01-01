@@ -2,6 +2,7 @@ package sharedisk
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -73,50 +74,84 @@ func (v Volume) info(ctx context.Context, path string, h imageHeader) (*disk.Qem
 	return i, nil
 }
 
+// Only an existing input may have leaked (unreferenced) clusters. Never
+// accept corruption, an incomplete report or an unhealthy staged output.
+func (v Volume) checkSource(ctx context.Context, path string) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	out, se, code, err := v.Run(ctx, 3*time.Hour, "check", "-f", "qcow2", "--output=json", path)
+	if err != nil || code == 0 {
+		return false, err
+	}
+	if code == 3 {
+		var report struct {
+			Format      string `json:"format"`
+			Leaks       int64  `json:"leaks"`
+			Corruptions int64  `json:"corruptions"`
+			CheckErrors *int64 `json:"check-errors"`
+		}
+		if json.Unmarshal(out, &report) == nil && report.Format == "qcow2" &&
+			report.Leaks > 0 && report.Corruptions == 0 && report.CheckErrors != nil && *report.CheckErrors == 0 {
+			return true, nil
+		}
+	}
+	return false, errs.Newf(errs.PrecheckFailed, "共享数据盘操作失败（qemu-img %s，退出码 %d）", "check", code).WithOutput(disk.QemuImgFail(out, se))
+}
+
+type sourceImage struct {
+	imageHeader
+	format                string
+	seedLeaks, layerLeaks bool
+}
+
 // Validate both ends before following a reference. A standard local image is
 // either raw (Next) or a self-contained qcow2 (SDK). No arbitrary chains.
-func (v Volume) validate(ctx context.Context, id string) (imageHeader, string, error) {
-	var h imageHeader
+func (v Volume) validate(ctx context.Context, id string) (sourceImage, error) {
+	var src sourceImage
 	if err := directory(filepath.Dir(v.Overlay)); err != nil {
-		return h, "", err
+		return src, err
 	}
 	if _, err := regular(v.Overlay); err != nil {
-		return h, "", err
+		return src, err
 	}
 	if _, err := regular(v.Local); err != nil {
-		return h, "", err
+		return src, err
 	}
 	if d, err := os.ReadDir(filepath.Join(filepath.Dir(v.Overlay), "snapshots")); len(d) > 0 || err != nil && !os.IsNotExist(err) {
-		return h, "", errors.New("instance has snapshots or an inaccessible snapshots directory")
+		return src, errors.New("instance has snapshots or an inaccessible snapshots directory")
 	}
 	h, err := header(v.Overlay)
+	src.imageHeader = h
 	if err != nil {
-		return h, "", err
+		return src, err
 	}
 	if h.size%cluster != 0 || (id == "" && h.base != filepath.Base(v.Local) && h.base != v.Local) || (id != "" && h.base != backing(id)) {
-		return h, "", errors.New("unexpected data disk backing or size")
+		return src, errors.New("unexpected data disk backing or size")
 	}
 	format, err := localFormat(v.Local)
 	if err != nil {
-		return h, "", err
+		return src, err
 	}
+	src.format = format
 	if format == "qcow2" {
-		if err = v.check(ctx, v.Local); err != nil {
-			return h, "", err
+		if src.seedLeaks, err = v.checkSource(ctx, v.Local); err != nil {
+			return src, err
 		}
 	}
 	meta, err := v.info(ctx, v.Overlay, h)
 	if err != nil {
-		return h, "", err
+		return src, err
 	}
 	want := format
 	if id != "" {
 		want = "qcow2"
 	}
 	if meta.BackingFilenameFmt != want {
-		return h, "", errors.New("unexpected backing format")
+		return src, errors.New("unexpected backing format")
 	}
-	return h, format, v.check(ctx, v.Overlay)
+	src.layerLeaks, err = v.checkSource(ctx, v.Overlay)
+	return src, err
 }
 
 func localFormat(path string) (string, error) {
@@ -142,8 +177,26 @@ func localFormat(path string) (string, error) {
 	return "qcow2", nil
 }
 
+func (v Volume) convertStandalone(ctx context.Context, from, to string, size int64) error {
+	if _, err := v.command(ctx, "convert", "-f", "qcow2", "-O", "qcow2", "-o", "cluster_size=65536", from, to); err != nil {
+		return err
+	}
+	h, err := header(to)
+	if err != nil {
+		return err
+	}
+	if h.base != "" || h.size != size {
+		return errors.New("invalid standalone object")
+	}
+	return v.check(ctx, to)
+}
+
 func (v Volume) buildIndex(ctx context.Context, size int64, paths ...string) (*index, error) {
 	v.report("hash", 0, 1)
+	return v.scanImage(ctx, size, paths, true)
+}
+
+func (v Volume) scanImage(ctx context.Context, size int64, paths []string, allowDecode bool) (*index, error) {
 	var files []*os.File
 	for _, path := range paths {
 		f, err := os.Open(path)
@@ -158,30 +211,95 @@ func (v Volume) buildIndex(ctx context.Context, size int64, paths ...string) (*i
 		return nil, err
 	}
 	runs, err := parseMap(out, size, files)
+	if err == errEncoded && allowDecode {
+		return v.indexEncoded(ctx, size, runs, paths)
+	}
 	if err != nil {
 		return nil, err
 	}
 	return scan(ctx, size, runs, files, func(n, total int) { v.report("hash", n, total) })
 }
 
+// A private layer may have to materialize data from the shared object
+// and mask non-zero clusters in the destination's old local seed.
+// Account for both even when copying to a different volume.
+func (v Volume) privateBacking(ctx context.Context, id, target, format string) (string, func() error, error) {
+	obj, err := inspect(v.parent(), id)
+	if err != nil {
+		return "", nil, err
+	}
+	need, err := v.rebaseBytes(ctx, obj, target, format)
+	if err != nil {
+		return "", nil, err
+	}
+	if err := v.spaceAt(filepath.Dir(target), need); err != nil {
+		// The two raw seeds cancel out only if their contents match.
+		// Avoid comparing them on the normal, sufficient-space path.
+		if format == "raw" && obj.Seed != "" && errs.DetailsOf(err)[errs.Reason] == "disk_space" &&
+			equalRaw(ctx, target, obj.path(obj.Seed), obj.SeedLength) {
+			runs, err := v.diskMap(ctx, v.Overlay, obj.Virtual, 3)
+			if err != nil {
+				return "", nil, err
+			}
+			var changed clusterCount
+			for _, r := range runs {
+				if r.Depth < 2 { // Includes explicit zeros masking raw data.
+					changed.add(r.Start, r.Length)
+				}
+			}
+			if err := v.spaceAt(filepath.Dir(target), changed.bytes); err != nil {
+				return "", nil, err
+			}
+			return obj.path(obj.Seed), nil, nil
+		}
+		return "", nil, err
+	}
+	if format == "raw" {
+		return v.rawBacking(ctx, obj, target, need)
+	}
+	return target, nil, nil
+}
+
 // makeLayer never writes to the input. With a different backing, safe rebase
 // materializes only the differences (including zeros over non-zero clusters).
 // qemu-img 2.12 resolves -b against cwd during rebase. Use an absolute path
 // for the data transfer, then change just its spelling in the staged header.
-func (v Volume) makeLayer(ctx context.Context, dest, rel, format string, size int64, identical bool) error {
+func (v Volume) makeLayer(ctx context.Context, dest, rel, format string, size int64, identical bool, previous string) (result error) {
 	target := filepath.Join(filepath.Dir(dest), filepath.FromSlash(rel))
 	if !filepath.IsAbs(target) || filepath.IsAbs(rel) || strings.ContainsRune(rel, 0) {
 		return errors.New("invalid layer paths")
 	}
-	initial := v.Overlay
+	initial, transfer := v.Overlay, target
+	private := !identical && previous != "" && rel == filepath.Base(v.Local)
+	if format == "raw" && !private {
+		return errors.New("invalid raw backing transition")
+	}
 	if identical {
 		initial = target
+	} else if private {
+		base, release, err := v.privateBacking(ctx, previous, target, format)
+		if err != nil {
+			return err
+		}
+		// Do not register a clone with a leftover temporary disk. Check
+		// actual headroom again in case compressed clusters expanded.
+		defer func() {
+			if release != nil {
+				if err := release(); err != nil {
+					result = errors.Join(result, err)
+				}
+			}
+			if result == nil {
+				result = v.spaceAt(filepath.Dir(dest), 0)
+			}
+		}()
+		transfer = base
 	}
 	if _, err := v.command(ctx, "create", "-q", "-f", "qcow2", "-F", "qcow2", "-b", initial, dest, strconv.FormatInt(size, 10)); err != nil {
 		return err
 	}
 	if !identical {
-		if _, err := v.command(ctx, "rebase", "-f", "qcow2", "-F", format, "-b", target, dest); err != nil {
+		if _, err := v.command(ctx, "rebase", "-f", "qcow2", "-F", format, "-b", transfer, dest); err != nil {
 			return err
 		}
 	}
@@ -226,11 +344,11 @@ func (v Volume) PrivateCopy(ctx context.Context, dest string) error {
 	if id == "" {
 		return broken(errors.New("shared reference disappeared"))
 	}
-	h, format, err := v.validate(ctx, id)
+	src, err := v.validate(ctx, id)
 	if err != nil {
 		return failed(ctx, err)
 	}
-	if err = v.makeLayer(ctx, dest, filepath.Base(v.Local), format, h.size, false); err != nil {
+	if err = v.makeLayer(ctx, dest, filepath.Base(v.Local), src.format, src.size, false, id); err != nil {
 		return failed(ctx, err)
 	}
 	return nil
@@ -250,7 +368,11 @@ func failed(ctx context.Context, err error) error {
 }
 
 func (v Volume) space(bytes int64) error {
-	free, err := v.Free(filepath.Dir(v.Overlay))
+	return v.spaceAt(filepath.Dir(v.Overlay), bytes)
+}
+
+func (v Volume) spaceAt(dir string, bytes int64) error {
+	free, err := v.Free(dir)
 	if err != nil {
 		return err
 	}

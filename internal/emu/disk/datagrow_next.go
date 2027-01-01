@@ -85,12 +85,8 @@ func (s *Service) UpdateNextGrowth(ctx context.Context, i int, spec engine.Spec,
 	// A clone could have switched the instance to a shared disk between
 	// the manager's preflight and acquiring the start lock. Even a mode-only
 	// change must be refused before writing the configuration.
-	if s.SharedBacking != nil {
-		if name, err := s.SharedBacking(path); err != nil {
-			return nil, err
-		} else if name != "" {
-			return nil, DetachFirst(i)
-		}
+	if err := s.requirePrivate(i, path); err != nil {
+		return nil, err
 	}
 	st, err := os.Lstat(path)
 	if os.IsNotExist(err) {

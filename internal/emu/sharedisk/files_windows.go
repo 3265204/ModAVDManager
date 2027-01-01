@@ -8,6 +8,8 @@ import (
 	"modavd/internal/root"
 )
 
+const syncBeforeRangeQuery = true
+
 func singleFile(path string, fi os.FileInfo) bool {
 	info, ok := fileInfo(path, fi)
 	return ok && info.NumberOfLinks == 1

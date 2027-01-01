@@ -6,6 +6,8 @@ The macOS version is in development. There is no full ModAVD package to download
 
 Only the back end is shipped here: the CLI, the HTTP API, MCP and the manager page, which opens in the browser. Desktop front ends come from the community. On macOS, use [ModAVD-Mac-UI](https://github.com/ModAVD/ModAVD-Mac-UI).
 
+Full and shared copies still need testing on APFS on a real Mac. [Back up the entire instance directory and registration file](cli.md#shared-data-disks) before trying either.
+
 ## Preparing the root folder
 
 Follow [Headless Next test package](https://github.com/ModAVD/ModAVD/blob/main/docs/macos/NextHeadless.en.md) in the ModAVD repository to build the CLI and assemble the root folder. The finished `sdk` contains:

@@ -293,12 +293,13 @@ export async function remove(i) {
   dropCard(i);
 }
 
-export async function resumeStorageDelete(i, localId) {
-  const target = localId === undefined ? '1' : 'local.' + encodeURIComponent(localId);
+export async function resumeStorageDelete(i, localId, pendingId) {
+  const target = pendingId !== undefined ? 'pending.' + encodeURIComponent(pendingId)
+    : localId !== undefined ? 'local.' + encodeURIComponent(localId) : '1';
   await api.del(`/api/instances/${i}?confirm=1&resume_storage=${target}`);
   // A list refresh can already show a replacement at this index.
   const now = instance(i);
-  if (now?.storage_removing && now.local_removal_id === localId) dropCard(i);
+  if (now?.storage_removing && now.local_removal_id === localId && now.delete_pending_id === pendingId) dropCard(i);
 }
 
 export async function forgetStorage(i) {

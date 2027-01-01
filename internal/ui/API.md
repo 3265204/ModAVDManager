@@ -59,7 +59,7 @@
 
 | 功能 | 接口 | 先看 |
 | --- | --- | --- |
-| 移除外部实例登记 | `POST /api/instances/{i}/forget-storage` | `EngineOption.storage_dir`，实例还要带 `InstanceInfo.storage_unavailable` |
+| 移除外部实例登记 | `POST /api/instances/{i}/forget-storage` | `EngineOption.storage_dir`，外部实例的 `storage_unavailable` 为 `true` 且未标记 `storage_removing` |
 | 机型预设、图形后端 | `GET /api/instances/{i}/device-options` | 机型看 `InstanceInfo.engine_caps.device_profile`，这台现在能不能选看 `DeviceOptions.profile_available`；图形后端看 `InstanceInfo.engine_caps.graphics_backends`，这台现在能不能选 OpenGL 看 `DeviceOptions.opengl_available` |
 | 按实例选择显卡 | `GET /api/host-gpus` | `Info.host_gpu_supported` |
 | 按应用走代理 | `GET /api/instances/{i}/proxy`、`PUT /api/instances/{i}/proxy`、`GET /api/proxy/suggest`、`POST /api/proxy/probe` | `InstanceInfo.engine_caps.app_proxy` |
@@ -236,7 +236,7 @@ GET `/api/keymap/vendor-sources?vendor=ldplayer` 列出安装，带 `sourceInsta
 | PATCH | `/api/instances/{i}` | `{title?, device_profile?, soc_manufacturer?, soc_model?, gl_vendor?, gl_renderer?, memory_mb?, cpu?, fps?, show_window_fps?, resolution?, width?, height?, dpi?, orientation?: string, data_partition_gb?, data_disk_auto?: bool, diagnostics?: bool, sound?: string, app_keepalive?: bool, boss_key?: string, language?: string, time_zone?: string, next_translator?: string, next_installer?: string, graphics_backend?: string, host_gpu?: string, frame_generation?: string, frame_multiplier?, super_resolution?: string}` | `UpdateResult`；诊断和老板键立即生效，普通配置（包括 `sound` 和 `app_keepalive`）下次开机生效。`sound` 是 `always`（一直开启）、`window`（只在带窗口时开启，无头开机不带声卡；新实例默认）或 `off`（不开启）；老调用方的 `true` / `false` 照旧认，分别等于 `always` / `off`。结果的 `config.sound` 和 `applied.sound` 是这三个字符串之一。`data_partition_gb` 把数据盘改成指定大小（只能改大），`data_disk_auto: true` 改成自动扩盘，两个不能同时给。给了 `boss_key` 时多一个 `boss_key_taken`（bool）：新键当场试注册过，被别的程序占着是 `true`（见下「老板键和托盘」）。`fps` 与新建时使用同一规则。经典实例只有 15 / 30 / 60 三档：给了别的值不报错，落到往下最近的一档（1–14 取 15，高于 60 取 60），并在 `warnings` 里说明。 `show_window_fps` 是 PATCH 与 `config` 中的布尔字段，仅限 Next，默认关闭，需要兼容引擎，下次打开窗口时生效；`engine_caps.window_fps` 为 `false` 时（macOS）回 422 `unsupported`。统计 Android 主屏提交的帧，不是屏幕刷新率。首次统计前不显示；有过统计后，满一秒未提交新帧则显示 0FPS。`frame_generation`（`off`、`fsr`、`xess`、`dlss`）、`frame_multiplier`（2–6）和 `super_resolution`（`off`、`1080p`、`1440p`、`2160p`）是测试功能，见下「补帧和超分辨率」。`next_translator` 是 `auto`、`google` 或 `digitalis`，仅限 Windows 和 Linux 新引擎的 Google Play 实例，下次冷启动生效。`config.next_translator` 是当前的选择。`next_installer` 是 `auto`、`installerx` 或 `stock`，仅限 Windows 新引擎的 Google Play 实例（其他实例回 422 `unsupported`），下次冷启动生效，`config.next_installer` 是当前的选择；`installer` 是上次冷启动实际用的应用安装器：`actual`（`installerx`、`stock` 或 `unknown`）、`version`、`reason`（没用上所选安装器的原因）、`detail`，`failed` 为 `true`（InstallerX 在这台实例上失败过）或 `reason` 为 `module_disabled`（模块在 KernelSU 里被停用）时，再次提交 `next_installer: "installerx"` 才会重试。`graphics_backend` 是 `vulkan`（默认）或 `opengl`：安卓应用的 OpenGL ES 画面交给电脑的哪种图形接口，下次冷启动生效，保存在实例 `modavd.toml` 的 `[emulator]` 表。只有 Linux 上用硬件渲染的 Google Play 实例能选，其他实例没有 `config.graphics_backend`，改它回 422 `unsupported`。`opengl` 会加载 KernelSU，允许客体 `adb shell` 使用 root；此时保留 `gl_vendor`、`gl_renderer`，但不应用。`host_gpu` 仅支持 Windows：`auto`（默认）沿用宿主环境，显式值是 `/api/host-gpus` 返回的稳定键，保存在实例 `modavd.toml` 的 `[emulator]` 表，下次冷启动生效；`config.host_gpu` 在非自动时返回该键。已保存的键不在当前列表时保留，启动时按自动选择并在 `warnings` 说明。仅 Windows 返回上次冷启动的 `translator`，包括`actual`（`google`、`digitalis`、`execution_bridge` 或 `unknown`）、`version`、`fallback`、`reason`、`detail`。 |
 | GET | `/api/instances/{i}/diagnostics/preview` | | `{"index","files","bytes"}`：关闭诊断时预计清理的份数、字节，不改配置、不删文件 |
 | GET | `/api/instances/{i}/layer-fps` | 无参数，无请求体 | 对单个前台 SurfaceView 采样一次，约 3 秒。返回 `display_hz`（当前虚拟屏）、`render_hz`（系统渲染调度）、`sf_period_hz`（SurfaceFlinger 报告的周期折算）、`presented`（新增呈现时间戳数）、`seconds`（完整采样时长）、`present_fps`（前两者之商）、`fps_low` 与 `fps_high`（计入两端查询耗时与时钟精度的范围）、`intervals` 和 `p95_ms`（新增呈现之间的间隔数及第 95 百分位毫秒数）。无法确认图层或读数不完整时返回 422。该读数无法确定游戏逻辑更新次数。 |
-| DELETE | `/api/instances/{i}?confirm=1` | 不带 `confirm=1` 回 400 `usage`。继续删除外部实例时加 `&resume_storage=1`，默认空目录加 `&resume_storage=local.<local_removal_id>` | `DeleteResult`。继续删除会重新核对登记，不会改为删除普通实例 |
+| DELETE | `/api/instances/{i}?confirm=1` | 不带 `confirm=1` 回 400 `usage`。Windows 继续删除时按[引擎](#引擎)一节加上 `resume_storage` | `DeleteResult`。继续删除会重新核对登记，不会改为删除普通实例 |
 | POST | `/api/instances/{i}/forget-storage` | `{"confirm_forget_storage":true}`，必须单独确认，`?confirm=1` 无效 | 200 `{"index":i}`。仅限 Windows 新引擎，只移除存放位置不可用的外部实例的本地登记，释放编号，保留外部文件。未确认回 400 `usage`，实例正在使用回 409 `busy`，存放位置已恢复或无法核对本地登记回 422 `not_ready` |
 | POST | `/api/instances/{i}/start` | `{launch?: string, game?: bool, headless?: bool}` | 202 `Job`：默认带窗口开机；`headless: true` 以无头方式开机，不显示窗口（同 `modavd start <i> --headless`，不能和 `game` 一起用，返回 422）。Linux 上没有显示服务时一律无头；macOS 上没有绑定独立窗口、或它没通过签名校验时也无头开机，不报错。实例要先装执行桥时，装桥这几次准备用的开机都无头，装好后正常关机，最后一次带窗口开机（同 `modavd start <i> --window`）；实例已经以无头方式在运行时，任务失败，code 是 `busy`（运行中不切换）。`launch`（`<包名>` 或 `<包名>/<Activity>`，同 `modavd start --launch`）让实例开好后再打开这个应用，并等它到前台（最多 30 秒）；名字格式不对（包括显式给空串）是 400 `invalid_argument`、不建任务，不给这个字段或给 `null` 就不打开应用；应用打不开不算任务失败：`StartResult` 里有 `app`（`{package, component, ok, state?, seconds, code?, message?, advice?, output?}`，`state` 只在 `ok` 时有：`launched` / `resumed` / `already-running`，含义同 `modavd start --launch`；`code` 是 `app_not_installed`、`app_launch_failed` 或 `timeout`），任务的警告里也会写。`ModAVD.exe --start` 在管理器已运行时就是把这个请求发给它。传 `game: true` 时需同时给出 `launch` 且 `/api/info` 声明支持 `game_sessions`。缺少目标返回 400，宿主不支持时返回 422。应用成功到达前台后，`result.game.window` 为 `drawn`、`timeout` 或 `unavailable`，启动或等待窗口期间中断时，`result.game.interrupted` 为 `true`，`result.game.end` 为 `stopped`、`rebooted` 或 `canceled`。在打开应用时中断，`app.code` 可能为 `launch_failed` 或 `canceled`。仅 Linux x86_64 的 X11 或 XWayland 会话可用，窗口失败时不启动应用。任务不等游戏退出。 |
 | POST | `/api/instances/{i}/stop` | `{force?: bool, cancel_create?: bool, grace?: bool}` | 202 `Job`；新建中默认 busy，显式 `cancel_create: true` 才取消；`force` 只管是否跳过 Android 正常关机。`grace: true` 先等 3 秒再关机，这时进度的 `step` 是 `grace`，取消这个任务就不关了。被取消的新建在结果里标记 `interrupted_create: true`。`system_crashed: true` 表示关机途中安卓的系统进程崩溃了，数据盘已正常关闭 |
@@ -549,14 +549,17 @@ macOS 上不带 cgo 的构建，前四项是 `false`，`engine_caps` 的 `window
 
 ### 引擎
 
-Windows 新引擎在 `engines` 和 `engine_caps` 中通过 `storage_dir: true` 表示新建和复制时支持指定存放位置。请求的 `storage_dir` 是本地 NTFS 或 ReFS 固定磁盘上、整包外已有文件夹的绝对路径。自动选编号会跳过目标位置已有的同名文件或文件夹。省略或传空字符串使用默认位置。`path` 是实际实例路径。若 `storage_unavailable: true`，存放位置不可用或无法核对归属，`path` 为空，编号仍保留。
+Windows 新引擎在 `engines` 和 `engine_caps` 中通过 `storage_dir: true` 表示新建和复制时支持指定存放位置。请求的 `storage_dir` 是本地 NTFS 或 ReFS 固定磁盘上、整包外已有文件夹的绝对路径。自动选编号会跳过目标位置已有的同名文件或文件夹。省略或传空字符串使用默认位置。`path` 是实际实例路径。若 `storage_unavailable: true`，存放位置不可用、无法核对归属或删除未完成。此时 `path` 为空，编号仍保留。
 
-Windows 列表中同时有 `storage_unavailable: true` 和 `storage_removing: true` 时，只提供单独确认的「继续删除」。关闭占用目录的程序后，按以下规则操作。
+Windows 实例列表中若同时有 `storage_unavailable: true` 和 `storage_removing: true`，实例无法启动或复制。只提供单独确认的「继续删除」。根据确认时的列表项，给 `DELETE /api/instances/{i}?confirm=1` 追加一个参数。
 
-- 有 `local_removal_id`（字符串）时，默认位置只剩空目录及登记。保留用户确认时的完整标识，发送 `DELETE /api/instances/{i}?confirm=1&resume_storage=local.<local_removal_id>`。目录或登记被替换、目录不再为空时拒绝重试。标识改变或消失时关闭旧确认框，不得回退到普通删除。
-- 无该字段时，外部实例原目录仍在且归属已核验。发送 `DELETE /api/instances/{i}?confirm=1&resume_storage=1`。外部实例仅剩本地登记、未标记 `storage_removing` 时，可单独确认 `forget-storage`。
+- 有 `local_removal_id` 时用 `&resume_storage=local.<local_removal_id>`，仅清理默认位置的空目录及其登记。
+- 有 `delete_pending_id` 时用 `&resume_storage=pending.<delete_pending_id>`。默认位置或外部存放位置的实例尚未删完，必须再次确认会删除文件夹内的所有剩余文件。
+- 两个字段都没有时才用 `&resume_storage=1`。外部实例的数据已删完，可能还需清理空目录或本地登记。
 
-若同时有 `storage_root_moved: true`，说明整包路径已改变，请先尝试从原路径打开 ModAVD。否则，先检查外部存放位置是否可用。只有在确定不再需要这条登记时才调用 `forget-storage`。移除后，即使存放位置恢复，实例也不会自动重新出现。
+两个标识都是字符串，须原样传回。确认期间若出现新文件，或实例、登记、删除标记发生变化，旧确认会失效。若标识改变或消失，关闭旧确认框。刷新列表后重新确认，不得回退到普通删除。管理器清除旧实例的设置后才释放编号。
+
+外部实例有 `storage_unavailable: true` 且未标记 `storage_removing` 时，先检查外部存放位置。若有 `storage_root_moved: true`，请从原路径打开 ModAVD。只有用户单独确认不再需要该登记时，才可调用 `forget-storage`。移除后，即使存放位置恢复，实例也不会自动重新出现。
 
 `/api/check` 的 `disk` 项和 `engine_checks` 以默认存放位置为准。仅因默认盘空间不足而未通过时，页面仍可提交另一盘上的新建或开机请求。后端检查目标目录，剩余空间不足 8 GiB 或无法读取时拒绝操作。
 

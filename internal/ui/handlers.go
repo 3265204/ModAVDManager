@@ -327,12 +327,17 @@ func (s *server) handleDelete(w http.ResponseWriter, r *http.Request) {
 		// Use the existing guarded parameter: older servers reject an
 		// unknown value instead of silently treating it as a normal delete.
 		id, local := strings.CutPrefix(query.Get("resume_storage"), "local.")
+		attempt, pending := strings.CutPrefix(query.Get("resume_storage"), "pending.")
 		switch {
 		case len(mode) == 1 && mode[0] == "1":
 			remove = s.mgr.ResumeStorageRemoval
 		case len(mode) == 1 && local && isSHA256Hex(id):
 			remove = func(ctx context.Context, i int) (*emu.DeleteResult, error) {
 				return s.mgr.ResumeLocalRemoval(ctx, i, id)
+			}
+		case len(mode) == 1 && pending && isSHA256Hex(attempt):
+			remove = func(ctx context.Context, i int) (*emu.DeleteResult, error) {
+				return s.mgr.ResumePendingRemoval(ctx, i, attempt)
 			}
 		default:
 			writeError(w, errs.New(errs.InvalidArgument, "继续删除的确认信息无效，请刷新实例列表后重试"))

@@ -149,17 +149,33 @@ type object struct {
 }
 
 func (o object) path(name string) string { return filepath.Join(o.dir, name) }
-func (o object) estimate() int64 {
-	if o.checksum() == "" {
-		return o.Length + o.SeedLength
+func (o object) imageBytes() (int64, error) {
+	n, err := allocated(o.path(objectImage))
+	if err != nil || o.Seed == "" {
+		return n, err
 	}
-	return int64(o.Blocks) * cluster
+	seed, err := allocated(o.path(o.Seed))
+	return n + seed, err
 }
+
+func (o object) estimate() (int64, error) {
+	if o.checksum() == "" {
+		// A snapshot's raw seed can have hundreds of GiB of holes.
+		return o.imageBytes()
+	}
+	return int64(o.Blocks) * cluster, nil
+}
+
 func (o object) indexSize() int64 { return headerBytes + int64(o.Blocks)*recordBytes }
 
 func inspect(parent, id string) (object, error) {
 	return inspectForSeal(parent, id, fileStamp{})
 }
+
+var (
+	errAttributes = errors.New("shared disk timestamp or read-only attribute changed")
+	errNoBaseline = errors.New("unindexed snapshot timestamp or read-only attribute changed")
+)
 
 // Only a matching interrupted transaction may have an unsealed snapshot.
 func inspectForSeal(parent, id string, pending fileStamp) (object, error) {
@@ -202,12 +218,13 @@ func inspectForSeal(parent, id string, pending fileStamp) (object, error) {
 		if stamp(dataPath, fi) != pending || obj.Seed == "" {
 			return obj, errors.New("unexpected snapshot identity")
 		}
-	} else if fi.Mode().Perm()&0222 != 0 {
+	}
+	if fi.Size() != obj.Length {
 		return obj, errors.New("shared image changed")
 	}
-	if fi.Size() != obj.Length || fi.ModTime().UnixNano() != obj.Modified {
-		return obj, errors.New("shared image changed")
-	}
+	// A restored archive can lose precision or permissions. Report this
+	// separately only after all structural and length checks have passed.
+	changed := pending.Number == 0 && fi.Mode().Perm()&0222 != 0 || fi.ModTime().UnixNano() != obj.Modified
 	h, err := header(dataPath)
 	if err != nil {
 		return obj, err
@@ -224,13 +241,17 @@ func inspectForSeal(parent, id string, pending fileStamp) (object, error) {
 		if err != nil {
 			return obj, err
 		}
-		if st.Mode().Perm()&0222 != 0 || st.Size() != obj.SeedLength || st.ModTime().UnixNano() != obj.SeedModified {
+		if st.Size() != obj.SeedLength {
 			return obj, errors.New("snapshot seed changed")
 		}
+		changed = changed || st.Mode().Perm()&0222 != 0 || st.ModTime().UnixNano() != obj.SeedModified
 		if _, err = localFormat(seed); err != nil {
 			return obj, err
 		}
 		if obj.Content == "" && obj.Blocks == 0 {
+			if changed {
+				return obj, errNoBaseline
+			}
 			return obj, nil
 		}
 		if !validID(obj.Content) {
@@ -244,12 +265,21 @@ func inspectForSeal(parent, id string, pending fileStamp) (object, error) {
 	if idx.Size() != obj.indexSize() {
 		return obj, errors.New("index size mismatch")
 	}
+	if changed {
+		return obj, errAttributes
+	}
 	return obj, nil
 }
 
 func broken(err error) error {
-	return errs.Wrap(errs.PrecheckFailed, err, fmt.Sprintf("无法确认共享数据盘完整，已停止操作（%v）", err)).
-		WithAdvice("请保留所有实例，从完整备份恢复 avd 下的 .modavd-shared 和对应实例目录")
+	e := errs.Wrap(errs.PrecheckFailed, err, fmt.Sprintf("无法确认共享数据盘完整，已停止操作（%v）", err))
+	switch err {
+	case errAttributes:
+		return e.WithAdvice("如果刚恢复了备份，请先关闭相关实例，再运行 modavd disk <i> verify-shared 校验共享盘")
+	case errNoBaseline:
+		return e.WithAdvice("共享盘尚无校验基准，请从原盘重新备份并完整恢复，保留纳秒级修改时间和只读属性")
+	}
+	return e.WithAdvice("请保留所有实例，从完整备份恢复 avd 下的 .modavd-shared 和对应实例目录")
 }
 
 func marker(dir string) (string, error) {
@@ -284,6 +314,10 @@ func mark(dir, id string) error {
 // Current is the launch fast path. No directory walks, external tools, or
 // digest scans. Ordinary instances do not depend on the pool being present.
 func Current(path string) (string, error) {
+	return current(path, false)
+}
+
+func current(path string, verify bool) (string, error) {
 	dir := filepath.Dir(path)
 	if _, err := os.Lstat(filepath.Join(dir, swapName)); !os.IsNotExist(err) {
 		return "", recoveryError(errors.New("unfinished data disk swap"))
@@ -326,7 +360,7 @@ func Current(path string) (string, error) {
 		return "", broken(err)
 	}
 	obj, err := inspect(filepath.Dir(dir), id)
-	if err != nil {
+	if err != nil && !(verify && err == errAttributes) {
 		return "", broken(err)
 	}
 	if obj.Virtual != h.size {

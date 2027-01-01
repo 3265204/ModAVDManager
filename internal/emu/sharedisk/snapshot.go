@@ -23,11 +23,8 @@ func (p *Plan) snapshot(ctx context.Context, h imageHeader, x *index) (bool, err
 	if p.CopyBase == nil || h.base != filepath.Base(p.Local) || !validSeed(h.base) {
 		return false, nil
 	}
-	parent := filepath.Join(p.parent(), poolName)
-	if err := os.Mkdir(parent, 0700); err != nil && !os.IsExist(err) {
-		return false, err
-	}
-	if err := directory(parent); err != nil {
+	parent, err := p.ensurePool()
+	if err != nil {
 		return false, err
 	}
 	tmp, err := os.MkdirTemp(parent, ".build-")

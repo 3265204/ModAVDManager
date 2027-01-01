@@ -197,6 +197,11 @@ func (m *Manager) Clone(ctx context.Context, src int, req CloneRequest) (*CloneR
 		return nil, err
 	}
 	copier := m.cloneFiles()
+	// Only an explicitly uninitialized instance may have no data disk yet.
+	// A missing field in a legacy registration is not evidence of first boot.
+	initialized, known := m.Root.InstanceMeta(src).Get("initialized").BoolVal()
+	copier.BeforeFirstBoot = known && !initialized
+	copier.RequireKeyDisk = initialized && in.NextPlay()
 	var shared *SharedDiskResult
 	var plan *sharedisk.Plan
 	progress := req.Progress

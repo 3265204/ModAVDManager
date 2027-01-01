@@ -47,11 +47,12 @@ The program, system image and instance registration stay in the bundle. Keep the
 
 If the drive failed or was reformatted and you no longer need the instance, select **Remove registration** on the unavailable instance and confirm, or run `modavd forget-storage <index> --yes`. This releases the index and leaves the external folder and its data untouched. **Reconnecting the drive later will not restore the registration.** The manager refuses the operation if the registration is damaged or the instance is in use.
 
-Deleting an instance removes its own data folder, so back it up first. An interrupted deletion cannot restore files already removed.
+Deleting an instance removes its own data folder, so back it up first. Files already deleted cannot be recovered even if deletion stops partway through.
 
-- If you see **Deletion incomplete**, close any program or terminal using the instance folder. Choose **Continue deletion** and confirm. To clean up from the command line, check the index, path and folder contents yourself before running `modavd delete <index> --yes`. Make sure you no longer need the data.
-- In the default Windows location, if deletion leaves an empty `avd/mas_<index>.avd` folder and the instance registration is intact, you can continue even after restarting the manager. The manager refuses the retry if the folder is replaced or new files appear while you are confirming.
-- For an external instance, if the empty folder or its parent is already gone, choose **Remove registration** after checking that you no longer need it.
+- On Windows, you cannot start or clone an instance marked **Deletion incomplete**, whether it uses the default location or external storage. The manager reserves the index until it clears the old instance’s settings.
+- Close any programs using the files or folder. **Continue deletion** removes all remaining files in the instance folder. Check them before confirming. You can continue even after restarting the manager.
+- If new files appear or the instance, registration or deletion marker changes while you are confirming, the old confirmation expires. Refresh the list and check again before confirming.
+- From the command line, check the index and path and make sure you can delete all remaining files before running `modavd delete <index> --yes`.
 - If a clone was interrupted and the destination drive is still available, check the target index and run `modavd delete <target-index> --yes` to clean up the partial copy. If the drive is lost and only the local registration remains, you can choose **Remove registration** instead.
 
 To move data to another drive, shut down the source and clone it to the new location. Check the copy before deciding whether to keep the original. The copy has a new index but shares device identifiers and login sessions with the source. Export omits the host storage path. Import creates a new instance in the bundle’s `avd` folder.

@@ -61,6 +61,8 @@ export function openStorageAction(i, act) {
   if (power.off || power.act !== act) return;
   const resume = act === 'resume-delete';
   const localId = inst.local_removal_id;
+  const pendingId = inst.delete_pending_id;
+  if (pendingId !== undefined && (!resume || localId !== undefined || typeof pendingId !== 'string' || !pendingId)) return;
   if (localId !== undefined && (!resume || typeof localId !== 'string' || !localId)) return;
   const name = label(inst);
   const ask = resume ? T.storage.resumeAsk(name) : T.storage.ask(name);
@@ -76,7 +78,7 @@ export function openStorageAction(i, act) {
       if (!eligible()) return ctl.close();
       if (performance.now() - since < ASK_MS) return;
       return submit(ctl, ok, resume ? T.multi.deleting : T.storage.forgetting, box, async () => {
-        if (resume) await A.resumeStorageDelete(i, localId);
+        if (resume) await A.resumeStorageDelete(i, localId, pendingId);
         else await A.forgetStorage(i);
         return { icon: power.icon, title: resume ? T.done.deleted(name) : T.storage.forgotten(name) };
       }, sync);
@@ -85,7 +87,7 @@ export function openStorageAction(i, act) {
   function eligible() {
     const now = instance(i);
     if (!now?.storage_unavailable || !!now.storage_root_moved !== !!inst.storage_root_moved || label(now) !== name) return false;
-    if (now.local_removal_id !== localId) return false;
+    if (now.local_removal_id !== localId || now.delete_pending_id !== pendingId) return false;
     const current = storageAction(now);
     return !current.off && current.act === act;
   }

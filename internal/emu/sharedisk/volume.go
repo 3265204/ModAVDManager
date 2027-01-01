@@ -127,7 +127,9 @@ func (p *Plan) Commit(ctx context.Context) error {
 	if err := p.stable(); err != nil {
 		return failed(ctx, err)
 	}
-	if p.stage == "" {
+	// When a shared clone needs a clean copy of a leaky layer, its
+	// staged copy is for the sibling only. Never rewrite the source.
+	if p.stage == "" || p.previous != "" && p.previous == p.Result.Object {
 		return nil
 	}
 	dir := filepath.Dir(p.Overlay)
@@ -174,7 +176,8 @@ func (v Volume) Prepare(ctx context.Context, action string) (*Plan, error) {
 		lock.Unlock()
 		return nil, recoveryError(err)
 	}
-	if action == "clone" || action == "share" || action == "detach" || action == "verify-shared" {
+	// Status and verification must not collect unrelated objects.
+	if action == "clone" || action == "share" || action == "detach" {
 		v.warn(sweep(v.parent()))
 	}
 	p := &Plan{Volume: v, lock: lock}
@@ -199,21 +202,22 @@ func (p *Plan) prepare(ctx context.Context, action string) (err error) {
 			return err
 		}
 	}
-	p.previous, err = Current(p.Overlay)
+	p.previous, err = current(p.Overlay, action == "verify-shared")
 	if err != nil {
 		return err
 	}
-	h, format, err := p.validate(ctx, p.previous)
+	src, err := p.validate(ctx, p.previous)
 	if err != nil {
 		return err
 	}
+	h := src.imageHeader
 	size, err := allocated(p.Overlay)
 	if err != nil {
 		return err
 	}
 	r := &p.Result
 	r.BeforeBytes, r.OverlayBytes, r.VirtualBytes = size, size, h.size
-	if p.previous != "" {
+	if p.previous != "" && action != "verify-shared" {
 		if err = p.describe(p.previous); err != nil {
 			return err
 		}
@@ -223,38 +227,51 @@ func (p *Plan) prepare(ctx context.Context, action string) (err error) {
 		return nil
 	case "clone":
 		if p.previous != "" {
-			return nil
+			if !src.layerLeaks {
+				return nil
+			}
+			// A clean replacement of a leaking layer can also expand
+			// compressed guest data. Only this layer differs from its base.
+			runs, err := p.diskMap(ctx, p.Overlay, h.size, 3)
+			if err != nil {
+				return err
+			}
+			if err := p.space(max(size, mappedBytes(runs, 0))); err != nil {
+				return err
+			}
+			return p.stageLayer(ctx, backing(p.previous), "qcow2", h.size, false)
 		}
-		if ok, err := p.snapshot(ctx, h, nil); ok || err != nil {
-			return err
+		// A snapshot promotes the old overlay directly into the pool.
+		// If either input leaks, fall through to a checked conversion.
+		if !src.layerLeaks && !src.seedLeaks {
+			if ok, err := p.snapshot(ctx, h, nil); ok || err != nil {
+				return err
+			}
 		}
 	case "verify-shared":
 		if p.previous == "" {
 			return errs.New(errs.InvalidArgument, "实例未使用共享数据盘")
 		}
 		obj, err := inspect(p.parent(), p.previous)
-		if err != nil {
-			return err
-		}
-		if obj.checksum() == "" {
+		switch {
+		case err == errAttributes:
+			err = p.verifyRestored(ctx, obj)
+		case err != nil:
+			return broken(err)
+		case obj.checksum() == "":
 			if _, err = p.ensureIndex(ctx, obj); err != nil {
 				return err
 			}
 			r.IndexCreated = true
 			return p.describe(p.previous)
+		default:
+			err = p.verifyContents(ctx, obj)
 		}
-		if err = p.check(ctx, obj.path(objectImage)); err != nil {
-			return err
-		}
-		if _, err = obj.match(ctx, nil); err != nil {
-			return err
-		}
-		content, err := p.scanObject(ctx, obj)
 		if err != nil {
 			return err
 		}
-		if content.id != obj.checksum() {
-			return broken(errors.New("shared data checksum mismatch"))
+		if err = p.describe(p.previous); err != nil {
+			return err
 		}
 		r.Verified = true
 		return p.stable()
@@ -262,21 +279,8 @@ func (p *Plan) prepare(ctx context.Context, action string) (err error) {
 		if p.previous == "" {
 			return errs.New(errs.InvalidArgument, "实例未使用共享数据盘")
 		}
-		// Bound the rebase by the nonzero data in both disks, including
-		// zeros needed to mask a former local backing.
-		obj, err := inspect(p.parent(), p.previous)
-		if err != nil {
-			return err
-		}
-		local, err := allocated(p.Local)
-		if err != nil {
-			return err
-		}
-		if err = p.space(min(h.size, obj.estimate()+p.before.Size()+local)); err != nil {
-			return err
-		}
 		r.Object, r.Content, r.ImageBytes, r.IndexBytes = "", "", 0, 0
-		return p.stageLayer(ctx, filepath.Base(p.Local), format, h.size, false)
+		return p.stageLayer(ctx, filepath.Base(p.Local), src.format, h.size, false)
 	case "share":
 		if p.previous != "" {
 			obj, err := inspect(p.parent(), p.previous)
@@ -305,7 +309,7 @@ func (p *Plan) prepare(ctx context.Context, action string) (err error) {
 		return err
 	}
 	if found.ID == "" {
-		if action == "share" {
+		if action == "share" && !src.layerLeaks && !src.seedLeaks {
 			if ok, e := p.snapshot(ctx, h, x); ok || e != nil {
 				return e
 			}
@@ -337,18 +341,11 @@ func (p *Plan) describe(id string) error {
 	}
 	r := &p.Result
 	r.Object = id
-	if r.ImageBytes, err = allocated(o.path(objectImage)); err != nil {
+	if r.ImageBytes, err = o.imageBytes(); err != nil {
 		return err
 	}
 	r.Content = o.checksum()
 	r.IndexBytes = 0
-	if o.Seed != "" {
-		n, err := allocated(o.path(o.Seed))
-		if err != nil {
-			return err
-		}
-		r.ImageBytes += n
-	}
 	for _, name := range []string{objectMeta, objectIndex} {
 		if name == objectIndex && r.Content == "" {
 			continue
@@ -375,7 +372,7 @@ func (p *Plan) stageLayer(ctx context.Context, rel, format string, size int64, e
 	if p.pending != nil {
 		err = p.emptyLayer(ctx, p.stage, rel, size)
 	} else {
-		err = p.makeLayer(ctx, p.stage, rel, format, size, exact)
+		err = p.makeLayer(ctx, p.stage, rel, format, size, exact, p.previous)
 	}
 	if err != nil {
 		return err
