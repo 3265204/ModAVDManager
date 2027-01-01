@@ -353,6 +353,7 @@ type Instance struct {
 	StorageUnavailable bool
 	StorageRootMoved   bool
 	StorageRemoving    bool
+	LocalRemovalID     string
 	Index              int
 	Name               string // mas_<i>
 	Title              string // avd.ini.displayname, or Name
@@ -611,12 +612,18 @@ func isRegularFile(path string) bool {
 // config.ini still lists the instance, with an empty config. An avd directory that exists but cannot be listed is
 // an error here (AUTO-MAS's glob would silently find nothing).
 func List(r *root.Root) ([]*Instance, error) {
-	return listInstances(r, nil)
+	return listInstances(r, nil, false)
+}
+
+// ListForStatus also includes recovery cards for registered, empty local
+// directories. Do not offer them to callers looking for usable instances.
+func ListForStatus(r *root.Root) ([]*Instance, error) {
+	return listInstances(r, nil, true)
 }
 
 // Get and List recognize the same registrations, including noncanonical INI
 // names. For a single slot, skip other storage roots and config files.
-func listInstances(r *root.Root, only *int) ([]*Instance, error) {
+func listInstances(r *root.Root, only *int, includeLocalRemoval bool) ([]*Instance, error) {
 	home := r.AvdHome()
 	if fi, err := os.Stat(home); err != nil || !fi.IsDir() {
 		return []*Instance{}, nil
@@ -659,6 +666,14 @@ func listInstances(r *root.Root, only *int) ([]*Instance, error) {
 		}
 		cfgPath := filepath.Join(dir, "config.ini")
 		if !isRegularFile(cfgPath) {
+			if includeLocalRemoval && dir == r.DefaultInstanceDir(i) && metaErr == nil {
+				if id := r.LocalRemovalID(i); id != "" {
+					name := root.AvdName(i)
+					kind, _ := engine.Of(instancesMeta.Get(strconv.Itoa(i)).Obj())
+					out = append(out, &Instance{Index: i, Name: name, Title: name, Dir: dir, Engine: kind, Config: NewIni(),
+						StorageUnavailable: true, StorageRemoving: true, LocalRemovalID: id})
+				}
+			}
 			continue
 		}
 		cfg, err := ReadIni(cfgPath)
@@ -776,7 +791,7 @@ func LegacyImageUsers(r *root.Root) ([]int, error) {
 // Get is one instance; errs.NotFound when it does not exist. It is List's entry for i, so it finds exactly what
 // AUTO-MAS's _instance finds.
 func Get(r *root.Root, i int) (*Instance, error) {
-	list, err := listInstances(r, &i)
+	list, err := listInstances(r, &i, false)
 	if err != nil {
 		return nil, err
 	}
@@ -2071,6 +2086,26 @@ func writeInstanceConfig(r *root.Root, i int, changes [][2]string, drop ...strin
 		return nil
 	}
 	return WriteIni(path, cfg)
+}
+
+// ResumeLocalRemoval never enters the recursive delete path. Windows
+// checks the registration and removes only the confirmed empty directory.
+func ResumeLocalRemoval(r *root.Root, i int, id string) error {
+	l, noDir, err := lockInstance(r, i)
+	if err != nil {
+		return err
+	}
+	if noDir {
+		return notFound(i)
+	}
+	err = r.FinishLocalRemoval(i, id)
+	l.Unlock()
+	if err == nil {
+		os.Remove(r.ConfigLockPath(i)) // Windows only, as in Delete
+	} else if errs.CodeOf(err) == errs.Internal {
+		return deleteFolderError(r.DefaultInstanceDir(i), err)
+	}
+	return err
 }
 
 // Delete removes mas_<i>.avd\ (with the data disk), mas_<i>.ini and instances.<i>. The caller checks it is stopped.

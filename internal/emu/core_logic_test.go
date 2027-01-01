@@ -327,6 +327,74 @@ func writeSharedNextDisk(t *testing.T, dir string, spec engine.Spec) string {
 	return name
 }
 
+func TestSharedDiskOperationErrors(t *testing.T) {
+	if err := requireLifecycle(); err != nil {
+		t.Skip(err)
+	}
+	m := bootTestManager(t)
+	const i = 0
+	// Register a stopped Next instance without requiring a local SDK or the
+	// host's regional settings. Every operation must stop before image I/O.
+	if err := os.Mkdir(m.Root.DefaultInstanceDir(i), 0700); err != nil {
+		t.Fatal(err)
+	}
+	spec, _ := engine.For(engine.Next)
+	cfg := avd.NewIni()
+	cfg.Set("target", spec.TargetAPI)
+	cfg.Set("image.sysdir.1", spec.ImageSysdir)
+	meta := jsonord.NewObject().Obj()
+	meta.Set(root.InstanceEngineKey, jsonord.NewString(string(engine.Next)))
+	if _, err := avd.RegisterCopy(m.Root, i, cfg, "", meta); err != nil {
+		t.Fatal(err)
+	}
+	setTestVar(t, &qemuScan, func([]int) map[int]host.Process { return nil })
+	for _, tc := range []struct{ action, want string }{
+		{"share", "无法合并数据盘"},
+		{"shared", "无法查看共享数据盘占用"},
+		{"verify-shared", "无法校验共享数据盘"},
+		{"detach", "无法解除数据盘共享"},
+		{"clone", "无法复制"},
+	} {
+		t.Run(tc.action, func(t *testing.T) {
+			run := func() error {
+				if tc.action == "clone" {
+					_, err := m.Clone(t.Context(), i, CloneRequest{})
+					return err
+				}
+				_, err := m.SharedDisk(t.Context(), i, tc.action, nil)
+				return err
+			}
+			for _, kind := range []string{"disk", "start", "stop", "bridge", "create"} {
+				lock, ok, err := host.TryLock(m.lockPath(i, kind))
+				if err != nil || !ok {
+					t.Fatalf("lock %s: %v, %v", kind, ok, err)
+				}
+				err = run()
+				lock.Unlock()
+				d := errs.DetailsOf(err)
+				if errs.CodeOf(err) != errs.Busy || d[errs.Reason] != "locked" || d[errs.Lock] != kind ||
+					!strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "整理磁盘") {
+					t.Fatalf("%s lock: %v, %v", kind, err, d)
+				}
+			}
+			setTestVar(t, &qemuScan, func([]int) map[int]host.Process { return map[int]host.Process{i: {PID: 4242}} })
+			err := run()
+			if errs.CodeOf(err) != errs.Busy || errs.DetailsOf(err)[errs.Reason] != "running" ||
+				!strings.Contains(err.Error(), tc.want) || !strings.Contains(errs.As(err).Advice, "正常关闭") ||
+				strings.Contains(errs.As(err).Advice, "复制") != (tc.action == "clone") {
+				t.Fatalf("running: %+v", errs.As(err))
+			}
+		})
+	}
+	if err := m.creationAttempt().Set(i, creationFailed, "interrupted", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.SharedDisk(t.Context(), i, "verify-shared", nil); errs.CodeOf(err) != errs.NotReady ||
+		!strings.Contains(err.Error(), "无法校验共享数据盘") {
+		t.Fatalf("incomplete instance: %v", err)
+	}
+}
+
 func TestSharedNextDiskReports(t *testing.T) {
 	m := bootTestManager(t)
 	spec, _ := engine.For(engine.Next)

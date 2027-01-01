@@ -324,14 +324,27 @@ func (s *server) handleDelete(w http.ResponseWriter, r *http.Request) {
 	defer release()
 	remove := s.mgr.Delete
 	if mode, ok := query["resume_storage"]; ok {
-		if len(mode) != 1 || mode[0] != "1" {
-			writeError(w, errs.New(errs.InvalidArgument, "继续删除需要指定 resume_storage=1"))
+		// Use the existing guarded parameter: older servers reject an
+		// unknown value instead of silently treating it as a normal delete.
+		id, local := strings.CutPrefix(query.Get("resume_storage"), "local.")
+		switch {
+		case len(mode) == 1 && mode[0] == "1":
+			remove = s.mgr.ResumeStorageRemoval
+		case len(mode) == 1 && local && isSHA256Hex(id):
+			remove = func(ctx context.Context, i int) (*emu.DeleteResult, error) {
+				return s.mgr.ResumeLocalRemoval(ctx, i, id)
+			}
+		default:
+			writeError(w, errs.New(errs.InvalidArgument, "继续删除的确认信息无效，请刷新实例列表后重试"))
 			return
 		}
-		remove = s.mgr.ResumeStorageRemoval
 	}
 	res, err := remove(detached(r), i)
 	if err != nil {
+		// A failed deletion may have removed config.ini and left only a
+		// recovery card. Refresh even though the request returned an error.
+		s.hub.dropCached()
+		s.hub.requestRefresh()
 		writeError(w, err)
 		return
 	}

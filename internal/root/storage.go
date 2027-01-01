@@ -48,6 +48,13 @@ func (r *Root) DefaultInstanceDir(i int) string {
 	return filepath.Join(r.AvdHome(), AvdName(i)+".avd")
 }
 
+func (r *Root) CheckLocalRemoval(i int, id string) error {
+	if id == "" || r.LocalRemovalID(i) != id {
+		return storageChanged(i)
+	}
+	return nil
+}
+
 // Another bundle would treat an external mas_N.avd under its avd folder as
 // local leftovers. An SDK alone is common outside ModAVD, so also require
 // the instance directory when identifying a bundle by its layout alone.

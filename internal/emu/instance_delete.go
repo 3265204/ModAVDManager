@@ -47,9 +47,22 @@ func (m *Manager) ResumeStorageRemoval(ctx context.Context, i int) (*DeleteResul
 	return m.deleteInstance(ctx, i, deleteChecks{pendingStorage: true})
 }
 
+// ResumeLocalRemoval is a separate, guarded action for an empty default
+// directory. An old confirmation must never delete a newly created slot.
+func (m *Manager) ResumeLocalRemoval(ctx context.Context, i int, id string) (*DeleteResult, error) {
+	if err := requireWindows(); err != nil {
+		return nil, err
+	}
+	if id == "" {
+		return nil, errs.New(errs.InvalidArgument, "缺少继续删除所需的目录标识")
+	}
+	return m.deleteInstance(ctx, i, deleteChecks{localID: id})
+}
+
 type deleteChecks struct {
 	runLock        bool
 	pendingStorage bool
+	localID        string
 }
 
 func (m *Manager) deleteInstance(ctx context.Context, i int, check deleteChecks) (*DeleteResult, error) {
@@ -137,7 +150,16 @@ func (m *Manager) deleteInstance(ctx context.Context, i int, check deleteChecks)
 	// All lifecycle locks now exclude creation and reuse. Reject a stale
 	// recovery action before touching any unrelated per-index state.
 	var removeStorage func(int, string) error
-	if check.pendingStorage {
+	if check.localID != "" {
+		if err := m.Root.CheckLocalRemoval(i, check.localID); err != nil {
+			unlock()
+			return nil, err
+		}
+		if instancearchive.StageOccupied(in.Dir) {
+			unlock()
+			return nil, errs.Newf(errs.NotReady, "实例 %d 有未完成的导入，暂不能继续删除", i)
+		}
+	} else if check.pendingStorage {
 		removeStorage, err = m.Root.PrepareStorageResume(i)
 		if err != nil {
 			unlock()
@@ -156,16 +178,23 @@ func (m *Manager) deleteInstance(ctx context.Context, i int, check deleteChecks)
 		unlock()
 		return nil, err
 	}
-	if err := instancearchive.ClearInterrupted(m.Root.DefaultInstanceDir(i)); err != nil {
-		unlock()
-		return nil, err
+	if check.localID == "" {
+		if err := instancearchive.ClearInterrupted(m.Root.DefaultInstanceDir(i)); err != nil {
+			unlock()
+			return nil, err
+		}
 	}
 	finish, err = sharedisk.GuardRemoval(m.Root.AvdHome(), in.Dir)
 	if err != nil {
 		unlock()
 		return nil, err
 	}
-	if err := avd.Delete(m.Root, i, removeStorage); err != nil {
+	if check.localID != "" {
+		err = avd.ResumeLocalRemoval(m.Root, i, check.localID)
+	} else {
+		err = avd.Delete(m.Root, i, removeStorage)
+	}
+	if err != nil {
 		unlock()
 		return nil, err
 	}

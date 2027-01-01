@@ -172,7 +172,12 @@ modavd set <i> [--title T] [--memory M] [--cpu N] [--fps F] [--resolution 1080|7
 - 保持实例关机，用当前版本运行 `modavd disk 8 shared` 检查。管理器会根据未完成操作的记录和实际盘头回退或完成切换。若无法安全确认，保留完整目录和隐藏文件，先核对磁盘与备份。不要手工删标记、改权限或移动底盘。
 - 源盘先切换为共享盘，再登记副本。如果登记失败，源盘可能仍在共享，按需运行 `modavd disk 8 detach`。遗留的 `.avd` 目录即使未登记也可能仍有数据和共享引用。先核对编号并确认是未完成且不再需要的副本，再用 `modavd delete <i> --yes` 清理。
 
-**验证范围**  Linux x64 的 08 实验版验证过未登录状态下的游戏启动和写入隔离。本次修订在 Wine 下配合 Linux 的 `qemu-img` 验证了 Windows 版的合成盘操作。原生 Windows（NTFS、ReFS）和 macOS（APFS）上的共享实例启动尚待实测。长期游戏更新和多账号同时在线仍待验证。
+**验证范围**
+
+- [Windows 11 / NTFS 实测](https://github.com/ModAVD/ModAVDManager/pull/834#issuecomment-8273057428)使用预览版 `1d4a4d1b`、整包自带的 `qemu-img` 2.12.0 和 Android 17 Next Google Play x86_64。共享复制、索引校验、双实例同时开机、写入隔离、重启后数据保留和整包搬家均通过。强制结束 `detach` 后两台仍能开机，重试成功。还验证了最后一个引用移除后回收只读盘，以及目录解除占用后用命令行重试删除。
+- Linux x64 的 08 实验版验证过未登录状态下的游戏启动和写入隔离。Linux 上用 `qemu-img` 和临时镜像先删原实例，比对了副本解除共享前后的数据，并确认最后一个引用消失后底盘已回收。
+- Wine 下验证了 Windows 版的合成盘操作和删除重试。目录、登记文件或实例清单被占用时，解除占用后可继续删除。
+- 尚未在原生 Windows 上实测强制中断 `clone --shared` 或 `disk share` 后的恢复，也未实测先删除原实例后继续运行副本。Windows ReFS、macOS APFS、真实游戏跨版本更新和多账号同时登录仍待验证。
 
 ## 开关机和启动应用
 

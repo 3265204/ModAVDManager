@@ -69,4 +69,27 @@ func TestReshareAfterLayerUpdate(t *testing.T) {
 	check(b, v1)
 	check(c, v2)
 	check(d, v2)
+
+	// Remove the source first. Its newly cloned overlay must keep the new
+	// base alive independently of the older pair of copies.
+	finish, err := GuardRemoval(root, filepath.Dir(a.Overlay))
+	must(err)
+	if finish == nil {
+		t.Fatal("no deletion guard for shared source")
+	}
+	removeErr := os.RemoveAll(filepath.Dir(a.Overlay))
+	cleanupErr := finish()
+	must(removeErr)
+	must(cleanupErr)
+	if id, err := Current(d.Overlay); err != nil || id != fresh {
+		t.Fatalf("remaining clone lost base %q: %q, %v", fresh, id, err)
+	}
+	check(d, v2)
+	perform(t, d, "detach")
+	check(d, v2)
+	if _, err := os.Stat(filepath.Join(root, poolName, fresh)); !os.IsNotExist(err) {
+		t.Fatal("last clone did not release base", err)
+	}
+	check(b, v1)
+	check(c, v2)
 }

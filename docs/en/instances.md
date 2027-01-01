@@ -49,8 +49,9 @@ If the drive failed or was reformatted and you no longer need the instance, sele
 
 Deleting an instance removes its own data folder, so back it up first. An interrupted deletion cannot restore files already removed.
 
-- If you see **Deletion incomplete**, close any program or terminal using the folder. Choose **Continue deletion** or retry `modavd delete <index> --yes`.
-- If the empty folder or its parent is already gone, choose **Remove registration** after checking that you no longer need it.
+- If you see **Deletion incomplete**, close any program or terminal using the instance folder. Choose **Continue deletion** and confirm. To clean up from the command line, check the index, path and folder contents yourself before running `modavd delete <index> --yes`. Make sure you no longer need the data.
+- In the default Windows location, if deletion leaves an empty `avd/mas_<index>.avd` folder and the instance registration is intact, you can continue even after restarting the manager. The manager refuses the retry if the folder is replaced or new files appear while you are confirming.
+- For an external instance, if the empty folder or its parent is already gone, choose **Remove registration** after checking that you no longer need it.
 - If a clone was interrupted and the destination drive is still available, check the target index and run `modavd delete <target-index> --yes` to clean up the partial copy. If the drive is lost and only the local registration remains, you can choose **Remove registration** instead.
 
 To move data to another drive, shut down the source and clone it to the new location. Check the copy before deciding whether to keep the original. The copy has a new index but shares device identifiers and login sessions with the source. Export omits the host storage path. Import creates a new instance in the bundle’s `avd` folder.

@@ -86,11 +86,11 @@ var (
 var cloneMetaDrop = []string{"creationState", "creationError", "creationLog", "diagnostics", "diagnosticsSince", nextGrowthKey,
 	bosskey.MetaKey, avd.NextBridgeKey} // a new instance has neither bridge consent nor a pending transaction
 
-// lockInstanceForClone takes the source's locks so nobody boots, stops, bridges, creates or compacts it while it is
-// copied (the same set as compact). errs.Busy when one is held; the func releases them.
-func (m *Manager) lockInstanceForClone(i int) (func(), error) {
+// Cloning, export and shared disk operations take the same locks as compact. A held
+// disk lock alone does not tell us which operation owns it.
+func (m *Manager) lockInstanceForDiskOp(i int, blocked string) (func(), error) {
 	kinds := []struct{ kind, what string }{
-		{"disk", "正在整理磁盘"},
+		{"disk", "正在执行其他磁盘操作"},
 		{"start", "正在启动"},
 		{"stop", "正在关闭"},
 		{"bridge", "正在装卸执行桥"},
@@ -110,7 +110,7 @@ func (m *Manager) lockInstanceForClone(i int) (func(), error) {
 		}
 		if !ok {
 			unlock()
-			return nil, errs.WithDetails(errs.Newf(errs.Busy, "ModAVD 实例 %d %s，无法复制", i, kw.what),
+			return nil, errs.WithDetails(errs.Newf(errs.Busy, "ModAVD 实例 %d %s，%s", i, kw.what, blocked),
 				map[string]string{errs.Reason: "locked", errs.Lock: kw.kind})
 		}
 		locks = append(locks, l)
@@ -163,7 +163,7 @@ func (m *Manager) Clone(ctx context.Context, src int, req CloneRequest) (*CloneR
 	if _, err := m.Root.EnsureMetadata(); err != nil {
 		return nil, err
 	}
-	unlockSrc, err := m.lockInstanceForClone(src)
+	unlockSrc, err := m.lockInstanceForDiskOp(src, "无法复制")
 	if err != nil {
 		return nil, err
 	}
@@ -181,7 +181,7 @@ func (m *Manager) Clone(ctx context.Context, src int, req CloneRequest) (*CloneR
 		return nil, errs.New(errs.Busy, "实例配置已变更，请重新复制")
 	}
 	in = current
-	if err := m.cloneStopped(ctx, in, spec); err != nil {
+	if err := m.requireDiskStopped(ctx, in, spec, "无法复制", "请先正常关闭原实例，再复制"); err != nil {
 		return nil, err
 	}
 	insts, err := avd.List(m.Root)
@@ -361,7 +361,7 @@ func (m *Manager) cloneFiles() clonetree.Copier {
 // immutable disk object it uses, if any.
 type SharedDiskResult = sharedisk.Result
 
-func (m *Manager) cloneStopped(ctx context.Context, in *avd.Instance, spec engine.Spec) error {
+func (m *Manager) requireDiskStopped(ctx context.Context, in *avd.Instance, spec engine.Spec, blocked, advice string) error {
 	if err := m.overlayPendingError(in.Index); err != nil {
 		return err
 	}
@@ -380,8 +380,8 @@ func (m *Manager) cloneStopped(ctx context.Context, in *avd.Instance, spec engin
 		if _, running, err := m.qemuOf(in.Index); err != nil {
 			return err
 		} else if running {
-			return errs.WithDetails(errs.Newf(errs.Busy, "ModAVD 实例 %d 未关闭，无法复制", in.Index).
-				WithAdvice("请先正常关闭原实例，再复制"), map[string]string{errs.Reason: "running"})
+			return errs.WithDetail(errs.Newf(errs.Busy, "ModAVD 实例 %d 未关闭，%s", in.Index, blocked).
+				WithAdvice(advice), errs.Reason, "running")
 		}
 
 		if !waitForLock {
@@ -435,13 +435,29 @@ func (m *Manager) sharedVolume(in *avd.Instance, spec engine.Spec, progress func
 	return v
 }
 
+func sharedDiskBlocked(action string) string {
+	switch action {
+	case "share":
+		return "无法合并数据盘"
+	case "shared":
+		return "无法查看共享数据盘占用"
+	case "verify-shared":
+		return "无法校验共享数据盘"
+	case "detach":
+		return "无法解除数据盘共享"
+	default:
+		return "无法操作共享数据盘"
+	}
+}
+
 // SharedDisk handles existing disks under the same ownership checks as
 // Clone. A reference always stays in the same avd home as its object.
 func (m *Manager) SharedDisk(ctx context.Context, i int, action string, progress func(Progress)) (*SharedDiskResult, error) {
 	if err := requireLifecycle(); err != nil {
 		return nil, err
 	}
-	unlock, err := m.lockInstanceForClone(i)
+	blocked := sharedDiskBlocked(action)
+	unlock, err := m.lockInstanceForDiskOp(i, blocked)
 	if err != nil {
 		return nil, err
 	}
@@ -450,7 +466,7 @@ func (m *Manager) SharedDisk(ctx context.Context, i int, action string, progress
 	if err != nil {
 		return nil, err
 	}
-	kind, err := cloneSourceEngine(m, i)
+	kind, err := readInstanceEngine(m, i, blocked)
 	if err != nil {
 		return nil, err
 	}
@@ -461,10 +477,10 @@ func (m *Manager) SharedDisk(ctx context.Context, i int, action string, progress
 	if err = requireEngineFeature(spec, spec.Kind == engine.Next && spec.Features.Clone, "共享数据盘"); err != nil {
 		return nil, err
 	}
-	if err = m.creationAttempt().RequireReady(i, "不能复制"); err != nil {
+	if err = m.creationAttempt().RequireReady(i, blocked); err != nil {
 		return nil, err
 	}
-	if err = m.cloneStopped(ctx, in, spec); err != nil {
+	if err = m.requireDiskStopped(ctx, in, spec, blocked, "请先正常关闭该实例并确认已关机"); err != nil {
 		return nil, err
 	}
 	if filepath.Dir(in.Dir) != m.Root.AvdHome() {

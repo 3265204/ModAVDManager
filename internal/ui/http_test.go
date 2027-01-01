@@ -295,6 +295,30 @@ func TestResumeStorageRemoval(t *testing.T) {
 	}
 }
 
+func TestResumeLocalRemoval(t *testing.T) {
+	h := newHarness(t, nil)
+	const path = "/api/instances/3?confirm=1&resume_storage="
+	id := strings.Repeat("a", 64)
+	local := "local." + id
+	for _, value := range []string{"local.", "local.bad", "local." + strings.Repeat("z", 64), local + "&resume_storage=1"} {
+		expectError(t, h.do("DELETE", path+value, nil), 400, errs.InvalidArgument)
+	}
+	// An old confirmation must not remove a newly registered instance.
+	expectError(t, h.do("DELETE", path+local, nil), 422, errs.NotReady)
+	h.f.mu.Lock()
+	in := h.f.instances[3]
+	in.StorageUnavailable, in.StorageRemoving, in.LocalRemovalID = true, true, id
+	h.f.instances[3] = in
+	h.f.mu.Unlock()
+	expectError(t, h.do("DELETE", path+"1", nil), 422, errs.NotReady)
+	expectError(t, h.do("DELETE", path+"local."+strings.Repeat("b", 64), nil), 422, errs.NotReady)
+	var del emu.DeleteResult
+	expect(t, h.do("DELETE", path+local, nil), http.StatusOK, &del)
+	if del.Index != 3 {
+		t.Fatalf("delete result %+v", del)
+	}
+}
+
 func TestForgetStorage(t *testing.T) {
 	h := newHarness(t, nil)
 	h.f.mu.Lock()

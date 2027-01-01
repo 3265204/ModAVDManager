@@ -19,6 +19,7 @@ import (
 	emudiag "modavd/internal/emu/diag"
 	"modavd/internal/emu/guesttune"
 	emuinstallerx "modavd/internal/emu/installerx"
+	"modavd/internal/emu/instancearchive"
 	"modavd/internal/emu/ksu"
 	"modavd/internal/emu/sharedisk"
 	"modavd/internal/engine"
@@ -111,11 +112,13 @@ func (m *Manager) List(ctx context.Context) (*ListResult, error) {
 	if err := requireLifecycle(); err != nil {
 		return nil, err
 	}
-	insts, err := avd.List(m.Root)
+	insts, err := avd.ListForStatus(m.Root)
 	if err != nil {
 		return nil, err
 	}
-	insts = slices.DeleteFunc(insts, func(in *avd.Instance) bool { return !in.VisibleOnHost() })
+	insts = slices.DeleteFunc(insts, func(in *avd.Instance) bool {
+		return !in.VisibleOnHost() || in.LocalRemovalID != "" && instancearchive.StageOccupied(in.Dir)
+	})
 	indexes := make([]int, len(insts))
 	for k, in := range insts {
 		indexes[k] = in.Index
@@ -231,6 +234,7 @@ func (m *Manager) instanceInfoSnapshot(ctx context.Context, in *avd.Instance, p 
 		info.StorageUnavailable = true
 		info.StorageRootMoved = in.StorageRootMoved
 		info.StorageRemoving = in.StorageRemoving
+		info.LocalRemovalID = in.LocalRemovalID
 		info.Status = StatusOffline
 		if p != nil {
 			info.Running, info.PID, info.Status = true, int(p.PID), StatusStarting

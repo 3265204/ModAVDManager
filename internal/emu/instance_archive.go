@@ -103,7 +103,7 @@ func (m *Manager) ExportInstance(ctx context.Context, i int, file string, progre
 	if !root.ValidIndex(i) {
 		return nil, errs.Newf(errs.InvalidArgument, "实例编号 %d 不可用（只能是 0–9，5 除外）", i)
 	}
-	unlock, e := m.lockInstanceForClone(i)
+	unlock, e := m.lockInstanceForDiskOp(i, "无法导出")
 	if e != nil {
 		return nil, e
 	}

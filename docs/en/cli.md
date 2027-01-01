@@ -172,7 +172,12 @@ Shut down the instance and choose **Share a read-only data disk** when copying, 
 - Keep the instance off and run `modavd disk 8 shared` with the current manager. It checks the pending operation record and the actual disk header to roll back or complete the switch. If the checks fail, keep the entire directory, including hidden files, and check the disk and backups. Leave markers, permissions and base images intact.
 - The source switches to a shared disk before the manager registers the copy. If registration fails, the source may still be shared. Run `modavd disk 8 detach` if needed. An unregistered `.avd` folder may still contain data and shared disk references. Check its index and confirm it belongs to an unfinished copy you no longer need before using `modavd delete <i> --yes` to remove it.
 
-**Test coverage**  The experimental Linux x64 08 build was tested for game startup without signing in and for write isolation. This revision was tested with synthetic images under Wine using Linux `qemu-img`. Booting shared instances on native Windows (NTFS and ReFS) and macOS (APFS), game updates and multiple accounts online at once still need verification.
+**Test coverage**
+
+- [Native Windows 11 / NTFS tests](https://github.com/ModAVD/ModAVDManager/pull/834#issuecomment-8273057428) used preview build `1d4a4d1b`, the bundled `qemu-img` 2.12.0 and Android 17 Next Google Play x86_64. Shared cloning, index verification, starting two instances together, write isolation, persistence after reboot and moving the whole bundle all passed. Both instances booted after a forced interruption of `detach`, and retrying succeeded. The tests also confirmed that the base was reclaimed after the last reference was removed and that deletion could be retried from the CLI once the folder was no longer in use.
+- The experimental Linux x64 08 build was tested for game startup without signing in and for write isolation. A Linux test using `qemu-img` and temporary images deleted the original first, compared the copy before and after detaching it, and confirmed that removing the last reference freed the base disk.
+- Tests of the Windows build under Wine covered synthetic disk operations and resuming deletion after releasing a lock on the folder, the registration file or the instance list.
+- Native Windows tests have yet to cover recovery after forcibly interrupting `clone --shared` or `disk share`, or running a copy after deleting the original first. Windows ReFS, macOS APFS, real game version upgrades and concurrent sign-ins with different accounts still need verification.
 
 ## Starting, stopping and launching apps
 

@@ -559,3 +559,133 @@ func TestExternalStorageDeleteRetry(t *testing.T) {
 		}
 	}
 }
+
+// RemoveAll can remove config.ini and every disk before finding that an
+// open directory handle prevents deleting the directory itself.
+func TestLocalStorageDeleteRetry(t *testing.T) {
+	m, _ := opsTestManager(t)
+	ctx := t.Context()
+	i := createFiles(t, m, nil)
+	dir, ini := m.Root.DefaultInstanceDir(i), avd.IniPath(m.Root, i)
+	p, err := windows.UTF16PtrFromString(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := windows.CreateFile(p, windows.GENERIC_READ,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, nil, windows.OPEN_EXISTING,
+		windows.FILE_FLAG_BACKUP_SEMANTICS, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = m.Delete(ctx, i)
+	heldID := m.Root.LocalRemovalID(i)
+	windows.CloseHandle(h)
+	if err == nil {
+		t.Fatal("deleted a directory held without delete sharing")
+	}
+	if files, err := os.ReadDir(dir); err != nil || len(files) != 0 {
+		t.Fatalf("expected only an empty directory: %v %v", files, err)
+	}
+	card := storageCard(t, m, i)
+	id := card.LocalRemovalID
+	if !card.StorageUnavailable || !card.StorageRemoving || card.Path != "" || id == "" || id != heldID {
+		t.Fatalf("expected local deletion recovery card: %+v", card)
+	}
+	if _, err := m.instance(i); err == nil {
+		t.Fatal("opened an instance missing config.ini")
+	}
+	if next, err := m.FreeIndex(); err != nil || next == i {
+		t.Fatalf("slot released on failure: %d %v", next, err)
+	}
+	refuse := func(why, token string) {
+		t.Helper()
+		before := fileHash(t, ini)
+		if _, err := m.ResumeLocalRemoval(ctx, i, token); err == nil {
+			t.Fatalf("%s: accepted stale confirmation", why)
+		}
+		if _, err := os.Lstat(dir); err != nil || fileHash(t, ini) != before || !m.Root.HasInstanceMeta(i) {
+			t.Fatalf("%s: changed instance or registration: %v", why, err)
+		}
+	}
+	refuse("missing ID", "")
+	stale := []byte(id)
+	stale[0] = '0'
+	if stale[0] == id[0] {
+		stale[0] = '1'
+	}
+	refuse("wrong ID", string(stale))
+
+	stage := filepath.Join(m.Root.AvdHome(), ".modavd-import-"+filepath.Base(dir))
+	if err := os.Mkdir(stage, 0700); err != nil {
+		t.Fatal(err)
+	}
+	refuse("interrupted import", id)
+	if err := os.Remove(stage); err != nil {
+		t.Fatal(err)
+	}
+
+	// A second sharing violation must not turn the empty directory into
+	// an invisible registration or release the slot with old metadata.
+	for _, path := range []string{ini, m.Root.MetadataPath()} {
+		held, err := os.Open(path) // on Windows, denies delete sharing
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, retryErr := m.ResumeLocalRemoval(ctx, i, id)
+		held.Close()
+		if retryErr == nil || storageCard(t, m, i).LocalRemovalID != id {
+			t.Fatalf("lost recovery card while %s was locked: %v", path, retryErr)
+		}
+	}
+
+	// Keep the same directory but change a still valid registration.
+	reg, err := os.ReadFile(ini)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, ini, string(reg)+"\r\nextra=1\r\n")
+	refuse("changed registration", id)
+	writeTestFile(t, ini, string(reg))
+
+	added := filepath.Join(dir, "keep")
+	writeTestFile(t, added, "new")
+	refuse("new file", id)
+	if data, err := os.ReadFile(added); err != nil || string(data) != "new" {
+		t.Fatalf("changed a new file: %q %v", data, err)
+	}
+	if err := os.Remove(added); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(dir, dir+".away"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	refuse("replacement empty directory", id)
+	if err := os.Remove(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(dir+".away", dir); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := m.ResumeLocalRemoval(ctx, i, id); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{dir, ini} {
+		if _, err := os.Lstat(path); !os.IsNotExist(err) {
+			t.Fatalf("not removed: %s %v", path, err)
+		}
+	}
+	if m.Root.HasInstanceMeta(i) {
+		t.Fatal("retained deleted instance metadata")
+	}
+	if _, err := m.Create(ctx, CreateRequest{Index: &i, filesOnly: true}); err != nil {
+		t.Fatalf("cannot reuse slot %d: %v", i, err)
+	}
+	refuse("new instance at the same index", id)
+	if _, err := m.instance(i); err != nil {
+		t.Fatalf("damaged replacement: %v", err)
+	}
+}

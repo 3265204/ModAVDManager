@@ -455,6 +455,7 @@ InstanceInfo.kernelsu_data? bool
 InstanceInfo.kernelsu_partial? bool
 InstanceInfo.launcher string
 InstanceInfo.legacy_next_image? bool
+InstanceInfo.local_removal_id? string
 InstanceInfo.name string
 InstanceInfo.next_app_root? AppRootStatus
 InstanceInfo.path string
