@@ -144,6 +144,8 @@ modavd set <i> [--title T] [--memory M] [--cpu N] [--fps F] [--resolution 1080|7
 | `delete` | `modavd delete <i> [<j> …] --yes` | Permanently deletes stopped instances and their data disks. If deletion stops partway through on Windows, close any programs using the files or folder. Check the index and path and make sure you can delete all remaining files before retrying. Batch mode skips running or busy instances and exits with the first failure code. |
 | `forget-storage` | `modavd forget-storage <i> --yes` | Windows only. For a registered external instance whose storage is unavailable, remove the local registration and release the index. External data stays intact. Restoring the path later will not restore the registration. |
 
+Some Windows volumes preserve holes in files but cannot list the allocated ranges. Copying a sparse disk can then require reading the entire file. If the destination cannot preserve holes, the manager rechecks free space against the full file length.
+
 ### Shared data disks
 
 Shut down the instance and choose **Share a read-only data disk** when copying, or run `modavd clone 8 --shared`. Both instances use a read-only base in `avd/.modavd-shared` and keep their changes in separate writable layers. The new index has its own ports. Apps, sign-ins and device identifiers are copied. Avoid using the same account on both devices at once. Only share instances belonging to the same user in the default instance directory.

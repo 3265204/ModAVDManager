@@ -136,6 +136,9 @@ func (m Copier) Copy(ctx context.Context, src int, srcDir, dstDir string, files 
 			}
 		}
 	}
+	// Allocated zero pages may have been omitted and the last page may
+	// be partial. Finish against the bytes copied, not the space estimate.
+	budget.total = done
 	report(true)
 	return done, nil
 }
