@@ -145,6 +145,7 @@ type Service struct {
 	StrictEngine          func(in *avd.Instance) (engine.Spec, error)
 	RequireDiskEngine     func(in *avd.Instance, op func(engine.DiskOps) bool, what string) (engine.Spec, error)
 	RequireDiskInfoEngine func(in *avd.Instance) (engine.Spec, error)
+	SharedBacking         func(overlay string) (string, error) // verified relative name, empty for a private disk
 	LockPath              func(i int, kind string) string
 	CompactBusy           func(i int) error
 	TryOperationLock      func(i int, kind string) (*host.FileLock, bool, error)
@@ -351,15 +352,28 @@ func diskFileInfo(path string) (*FileInfo, []string) {
 	return fi, warnings
 }
 
-func nextDiskHostInfo(res *InfoResult, dir string, spec engine.Spec) {
-	if sparse, err := host.IsSparseFile(res.Overlay); err != nil {
-		res.Warnings = append(res.Warnings, "读不到覆盖层的稀疏属性："+err.Error())
-	} else {
-		res.Sparse = &sparse
+// Only the manager can validate a shared object. Never follow a name read
+// directly from an image header or guess a local backing on a failed check.
+func (s *Service) nextBacking(overlay string, spec engine.Spec) (name, format string, err error) {
+	if s.SharedBacking != nil {
+		name, err = s.SharedBacking(overlay)
+		if err != nil {
+			return "", "", err
+		}
+		if name != "" {
+			return name, "qcow2", nil
+		}
 	}
-	backing, warnings := diskFileInfo(filepath.Join(dir, spec.DataDiskBacking()))
-	res.Backing = backing
-	res.Warnings = append(res.Warnings, warnings...)
+	return spec.DataDiskBacking(), "raw", nil
+}
+
+func (s *Service) nextBackingInfo(overlay string, spec engine.Spec) (*FileInfo, []string, bool) {
+	name, format, err := s.nextBacking(overlay, spec)
+	if err != nil {
+		return nil, []string{err.Error()}, false
+	}
+	file, warnings := diskFileInfo(filepath.Join(filepath.Dir(overlay), filepath.FromSlash(name)))
+	return file, warnings, format == "qcow2"
 }
 
 // Info reports instance i's data disk sizes and (when offline and locked) qemu-img check allocation.
@@ -413,8 +427,19 @@ func (s *Service) Info(ctx context.Context, i int) (*InfoResult, error) {
 	} else {
 		res.LogicalBytes, res.ClusterBytes = hdr.VirtualSize, hdr.ClusterSize
 	}
+	shared := false
 	if spec.Kind == engine.Next {
-		nextDiskHostInfo(res, in.Dir, spec)
+		if sparse, err := host.IsSparseFile(overlay); err != nil {
+			res.Warnings = append(res.Warnings, "读不到覆盖层的稀疏属性："+err.Error())
+		} else {
+			res.Sparse = &sparse
+		}
+		var warnings []string
+		res.Backing, warnings, shared = s.nextBackingInfo(overlay, spec)
+		res.Warnings = append(res.Warnings, warnings...)
+		if res.Backing == nil {
+			return res, nil
+		}
 	}
 	if !locked || running || herr != nil {
 		return res, nil
@@ -441,7 +466,7 @@ func (s *Service) Info(ctx context.Context, i int) (*InfoResult, error) {
 	}
 	alloc := *chk.AllocatedClusters * res.ClusterBytes
 	res.AllocatedBytes = &alloc
-	if res.OnDiskBytes != nil {
+	if res.OnDiskBytes != nil && !shared {
 		rec := Reclaimable(*res.OnDiskBytes, alloc)
 		res.ReclaimableBytes = &rec
 	}
@@ -487,7 +512,7 @@ func (s *Service) Details(ctx context.Context, i int) (*DetailsResult, error) {
 		res.Sparse = &sparse
 	}
 	if spec.Kind == engine.Next {
-		backing, warnings := diskFileInfo(filepath.Join(in.Dir, spec.DataDiskBacking()))
+		backing, warnings, _ := s.nextBackingInfo(overlay, spec)
 		res.Backing = backing
 		res.Warnings = append(res.Warnings, warnings...)
 	}

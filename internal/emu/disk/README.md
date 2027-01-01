@@ -5,7 +5,7 @@
 ## 入口与文件
 
 - [disk.go](disk.go) / [diskops.go](diskops.go)：封装 `qemu-img` 等镜像维护操作与磁盘信息读取。
-- [launch_backing.go](launch_backing.go) 核验 Next 密钥盘及后备路径。[key_overlay.go](key_overlay.go) 验证镜像并处理迁移。上层在启动或创建锁内提供本轮实例与引擎规格。
+- [launch_backing.go](launch_backing.go) 核验 Next 密钥盘及后备路径。[key_overlay.go](key_overlay.go) 验证镜像并处理迁移。上层在启动或创建锁内提供本轮实例与引擎规格。整包搬家和磁盘详情都通过管理器的 `SharedBacking` 回调核对共享数据盘，只接受已验证对象的规范相对路径和 qcow2 格式。独立盘仍要求本地 raw 后备。
 - [datagrow.go](datagrow.go) / [datagrow_guest.go](datagrow_guest.go) / [datagrow_next.go](datagrow_next.go)：数据盘手动扩容与客体文件系统扩展（含 Next 引擎路径）。
 - [autogrow.go](autogrow.go)：数据盘空间不足检测与自动扩容策略。
 - [autotrim.go](autotrim.go) / [compact_policy.go](compact_policy.go)：自动 Trim 策略与离线磁盘整理（Compact）判定条件。

@@ -78,6 +78,11 @@ func (m *Manager) prepareLaunch(ctx context.Context, inst *avd.Instance, setting
 			return nil, err
 		}
 	}
+	if k == engine.Next && filepath.Dir(inst.Dir) == m.Root.AvdHome() {
+		if err := sharedisk.Recover(inst.Dir); err != nil {
+			return nil, err
+		}
+	}
 	object, err := sharedisk.Current(filepath.Join(inst.Dir, spec.DataDiskOverlay()))
 	if err != nil {
 		return nil, err

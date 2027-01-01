@@ -59,7 +59,7 @@ On Windows, the manager flushes pending writes to each sparse file before copyin
 
 ## Data disk
 
-Multiple instances can [share a read-only data disk](cli.md#shared-data-disks). Enable **Share a read-only data disk** when copying in the default location. Instance information shows private and shared allocations separately. Keep the entire `avd` folder. Before growing, compacting or moving one disk, shut down and run `modavd disk <i> detach`.
+Multiple instances can [share a read-only data disk](cli.md#shared-data-disks). Enable **Share a read-only data disk** when copying in the default location. Instance information shows private and shared allocations separately. Automatic growth pauses while sharing. Before resizing, reclaiming space, exporting or moving one instance, shut it down and run `modavd disk <i> detach`. Back up the entire `avd` folder (including hidden files) and `mas-avd.json` together.
 
 Choose `--data-gb auto|N` when creating an instance. Growing an existing disk and offline compaction below apply to Windows. Growing preserves game data; shrinking is not supported.
 

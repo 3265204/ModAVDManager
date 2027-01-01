@@ -21,6 +21,7 @@ import (
 	"modavd/internal/emu/guesttune"
 	"modavd/internal/emu/hostlaunch"
 	"modavd/internal/emu/ksu"
+	"modavd/internal/emu/sharedisk"
 	"modavd/internal/emu/shutdown"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
@@ -279,6 +280,90 @@ func TestSpecDataDisk(t *testing.T) {
 	}
 	if !reflect.DeepEqual(s.DataDisk, want) {
 		t.Errorf("DataDisk = %v, want %v", s.DataDisk, want)
+	}
+}
+
+// A synthetic private layer and an empty, indexed object. Use real headers
+// and metadata so both disk reporting and move tests exercise Current.
+func writeSharedNextDisk(t *testing.T, dir string, spec engine.Spec) string {
+	t.Helper()
+	const size = 64 << 30
+	id := strings.Repeat("3", 64)
+	name := sharedisk.Backing(id)
+	base := filepath.Join(dir, filepath.FromSlash(name))
+	write := func(path string, b []byte) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, b, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	b := make([]byte, 1<<16)
+	copy(b, "QFI\xfb")
+	be := binary.BigEndian
+	be.PutUint32(b[4:], 3)
+	be.PutUint32(b[20:], 16)
+	be.PutUint64(b[24:], size)
+	be.PutUint32(b[100:], 104)
+	write(base, b)
+	if err := os.Chmod(base, 0400); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(base, 0600) })
+	st, err := os.Stat(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(filepath.Join(filepath.Dir(base), "object.json"), []byte(fmt.Sprintf(
+		`{"id":%q,"virtual_bytes":%d,"image_length":%d,"image_modified_ns":%d}`, id, size, st.Size(), st.ModTime().UnixNano())))
+	write(filepath.Join(filepath.Dir(base), "blocks.idx"), be.AppendUint64([]byte("MAVDIDX1"), size))
+	be.PutUint64(b[8:], 128)
+	be.PutUint32(b[16:], uint32(len(name)))
+	copy(b[128:], name)
+	write(filepath.Join(dir, spec.DataDiskOverlay()), b)
+	write(filepath.Join(dir, sharedisk.Marker), []byte(id))
+	return name
+}
+
+func TestSharedNextDiskReports(t *testing.T) {
+	m := bootTestManager(t)
+	spec, _ := engine.For(engine.Next)
+	in := &avd.Instance{Index: 1, Engine: engine.Next, Dir: m.Root.DefaultInstanceDir(1)}
+	name := writeSharedNextDisk(t, in.Dir, spec)
+	local := filepath.Join(in.Dir, spec.DataDiskBacking())
+	if err := os.WriteFile(local, []byte("local seed"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s := m.diskService()
+	s.RequireLifecycle = func() error { return nil }
+	s.Instance = func(int) (*avd.Instance, error) { return in, nil }
+	s.RequireDiskInfoEngine = func(*avd.Instance) (engine.Spec, error) { return spec, nil }
+	s.QemuRunning = func(int) (bool, error) { return true, nil }
+	for _, damaged := range []bool{false, true} {
+		if damaged {
+			if err := os.WriteFile(filepath.Join(in.Dir, sharedisk.Marker), []byte(strings.Repeat("4", 64)), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		details, err := s.Details(t.Context(), in.Index)
+		if err != nil {
+			t.Fatal(err)
+		}
+		info, err := s.Info(t.Context(), in.Index)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, b := range []*DiskFileInfo{info.Backing, details.Backing} {
+			if damaged {
+				if b != nil || len(details.Warnings) == 0 || len(info.Warnings) == 0 {
+					t.Fatalf("damaged reference reported as a valid backing: %+v / %+v", info, details)
+				}
+			} else if b == nil || b.Path != filepath.Join(in.Dir, filepath.FromSlash(name)) || b.LogicalBytes != 1<<16 {
+				t.Fatalf("expected the shared object, got %+v", b)
+			}
+		}
 	}
 }
 

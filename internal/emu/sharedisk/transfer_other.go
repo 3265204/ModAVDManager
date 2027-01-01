@@ -8,3 +8,5 @@ import "os"
 func stageSource(from, to string) error { return os.Link(from, to) }
 
 func transferred(original, staged os.FileInfo) bool { return os.SameFile(original, staged) }
+
+const linksSource = true

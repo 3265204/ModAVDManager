@@ -69,7 +69,7 @@ type CloneResult struct {
 
 // cloneHeadroom is kept free on the volume beyond the copy itself: a volume filled to the last byte would stall the
 // instances running from it.
-const cloneHeadroom = 2 << 30
+const cloneHeadroom = clonetree.Headroom
 
 // Hooks for the tests: qemu-img (a fake answers in tests; nothing real is started), the free space and the sparse
 // copy.
@@ -311,6 +311,13 @@ func (m *Manager) Clone(ctx context.Context, src int, req CloneRequest) (*CloneR
 			rollback()
 			return nil, err
 		}
+		// Publish the registration only after the shared object is sealed.
+		// A crash before the swap can then roll back just the source, without
+		// ever exposing a second registered instance with a dangling backing.
+		if err = plan.Commit(ctx); err != nil {
+			rollback()
+			return nil, err
+		}
 	}
 	meta := m.Root.InstanceMeta(src)
 	if meta == nil {
@@ -322,13 +329,10 @@ func (m *Manager) Clone(ctx context.Context, src int, req CloneRequest) (*CloneR
 	meta.Set("createdAt", jsonord.NewString(root.NowISO()))
 	if _, err := avd.RegisterCopy(m.Root, dst, in.Config, req.Title, meta); err != nil {
 		rollback()
-		return nil, err
-	}
-	if plan != nil {
-		if err = plan.Commit(ctx); err != nil {
-			rollback()
-			return nil, err
+		if plan != nil && plan.ChangedSource() {
+			return nil, errs.Wrap(errs.CodeOf(err), err, fmt.Sprintf("登记副本失败，源实例已切换到共享数据盘（%v）", err)).WithAdvice("可继续使用源实例，或在关机后解除共享")
 		}
+		return nil, err
 	}
 	if err := appicons.Copy(m.Root, src, dst); err != nil {
 		// A cache: the copy gets its own list the next time it runs.
@@ -395,7 +399,12 @@ func (m *Manager) cloneStopped(ctx context.Context, in *avd.Instance, spec engin
 		}
 	}
 	if engine.Next.Runtime().Process == engine.DarwinNextProcess {
-		return emuboot.NextVacantUnderStop(m.Root, in.Index)
+		if err := emuboot.NextVacantUnderStop(m.Root, in.Index); err != nil {
+			return err
+		}
+	}
+	if filepath.Dir(in.Dir) == m.Root.AvdHome() {
+		return sharedisk.Recover(in.Dir)
 	}
 	return nil
 }
@@ -404,6 +413,7 @@ func (m *Manager) sharedVolume(in *avd.Instance, spec engine.Spec, progress func
 	v := sharedisk.Volume{
 		Overlay: filepath.Join(in.Dir, spec.DataDiskOverlay()), Local: filepath.Join(in.Dir, spec.DataDiskBacking()),
 		Run: m.cloneFiles().RunImage, Free: cloneDiskFree, CopyBase: m.cloneFiles().CopyBase,
+		Warn: func(err error) { m.Log.Warnf("共享盘已保留，未能确认剩余引用（%v）", err) },
 	}
 	if progress != nil {
 		v.Progress = func(step string, n, total int) {

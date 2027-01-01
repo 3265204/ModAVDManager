@@ -13,6 +13,10 @@ func singleFile(_ string, fi os.FileInfo) bool {
 	return ok && st.Nlink == 1
 }
 
+func fileNumber(_ string, fi os.FileInfo) uint64 {
+	return uint64(fi.Sys().(*syscall.Stat_t).Ino)
+}
+
 func allocated(path string) (int64, error) {
 	st, err := os.Stat(path)
 	if err != nil {

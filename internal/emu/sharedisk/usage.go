@@ -10,14 +10,14 @@ type Usage struct {
 	HostBytes   int64
 }
 
-// Measure is a metadata-only read for list/info. The marker lookup also
-// keeps ordinary instances off the potentially large disk-image path.
+// Measure uses the same header and marker checks as launch. A missing
+// marker alone must not hide a valid shared reference.
 func Measure(dir, local, overlay string) (Usage, bool) {
-	id, err := marker(dir)
+	path := filepath.Join(dir, overlay)
+	id, err := Current(path)
 	if err != nil || id == "" {
 		return Usage{}, false
 	}
-	path := filepath.Join(dir, overlay)
 	p := Plan{Volume: Volume{Overlay: path, Local: filepath.Join(dir, local)}}
 	if err = p.describe(id); err != nil {
 		return Usage{}, false

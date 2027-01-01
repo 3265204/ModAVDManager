@@ -422,14 +422,19 @@ func (m *Manager) instanceInfoSnapshot(ctx context.Context, in *avd.Instance, p 
 		currentDiskGB = int(hdr.VirtualSize >> 30)
 		info.DataGrowth = nextGrowthStatus(in, meta, startHeld, hdr.VirtualSize)
 	}
-	info.DataSpace = dataSpaceInfo(i, meta, currentDiskGB, hostFree)
-	info.DataSpace.HostBytes = hostDataBytes(in.Dir, in.Engine)
+	var usage sharedisk.Usage
+	var shared bool
 	if spec, ok := engine.For(in.Engine); ok {
-		if usage, shared := sharedisk.Measure(in.Dir, spec.DataDiskBacking(), spec.DataDiskOverlay()); shared {
-			info.DataSpace.HostBytes = usage.HostBytes
-			info.DataSpace.SharedBytes = usage.SharedBytes
-			info.DataSpace.SharedObject = usage.Object
-		}
+		usage, shared = sharedisk.Measure(in.Dir, spec.DataDiskBacking(), spec.DataDiskOverlay())
+	}
+	info.DataSpace = dataSpaceInfo(i, meta, currentDiskGB, hostFree, shared)
+	if shared {
+		info.DataSpace.HostBytes = usage.HostBytes
+		info.DataSpace.SharedBytes = usage.SharedBytes
+		info.DataSpace.SharedObject = usage.Object
+		info.DataGrowth.PauseSharedGrowth(i)
+	} else {
+		info.DataSpace.HostBytes = hostDataBytes(in.Dir, in.Engine)
 	}
 	if in.Engine == engine.Next {
 		info.Bridge = bridgeStateOff

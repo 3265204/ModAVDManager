@@ -119,7 +119,7 @@ The [local update package](../macos/MACOS.en.md) contains `sdk/emulator` but can
 
 In a compatible root folder, pass `--package ZIP --sha256 HEX` together when specifying a signed local full package for `update prepare` or `update install`. `ZIP` is the file path. `HEX` is the 64-character hexadecimal SHA-256 digest obtained from an independent, trusted source.
 
-On APFS you can make full copies of stopped instances or use [shared data disks](cli.md#shared-data-disks). Keep `qemu-img` in the SDK.
+On APFS you can make full copies of stopped instances. The [shared data disk](cli.md#shared-data-disks) path still needs testing on native macOS. Keep `qemu-img` in the SDK.
 
 ## Not supported yet
 

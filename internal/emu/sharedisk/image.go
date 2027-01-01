@@ -12,6 +12,7 @@ import (
 
 	"modavd/internal/emu/disk"
 	"modavd/internal/errs"
+	"modavd/internal/root"
 )
 
 type RunImage func(context.Context, time.Duration, ...string) ([]byte, []byte, int, error)
@@ -24,6 +25,7 @@ type Volume struct {
 	CopyBase       func(context.Context, string, string) error
 	Free           func(string) (uint64, error)
 	Progress       func(string, int, int)
+	Warn           func(error)
 }
 
 func (v Volume) parent() string { return filepath.Dir(filepath.Dir(v.Overlay)) }
@@ -118,7 +120,7 @@ func (v Volume) validate(ctx context.Context, id string) (imageHeader, string, e
 }
 
 func localFormat(path string) (string, error) {
-	f, err := os.Open(path)
+	f, err := root.OpenShared(path)
 	if err != nil {
 		return "", err
 	}

@@ -14,6 +14,7 @@ import (
 	"modavd/internal/emu/contract"
 	"modavd/internal/emu/disk"
 	"modavd/internal/errs"
+	"modavd/internal/root"
 )
 
 const (
@@ -34,6 +35,14 @@ func validID(s string) bool {
 }
 
 func backing(id string) string { return "../" + poolName + "/" + id + "/" + objectImage }
+
+// Backing returns the canonical relative name for an object verified by Current.
+func Backing(id string) string {
+	if !validID(id) {
+		return ""
+	}
+	return backing(id)
+}
 
 // Parse only the exact relative names written by this package. Never turn an
 // arbitrary backing-file string into a path for the object collector.
@@ -60,7 +69,7 @@ func header(path string) (imageHeader, error) {
 // snapshots. Only offline transformations require a clean supported image.
 func readHeader(path string, strict bool) (imageHeader, error) {
 	var result imageHeader
-	f, err := os.Open(path)
+	f, err := root.OpenShared(path)
 	if err != nil {
 		return result, err
 	}
@@ -149,6 +158,11 @@ func (o object) estimate() int64 {
 func (o object) indexSize() int64 { return headerBytes + int64(o.Blocks)*recordBytes }
 
 func inspect(parent, id string) (object, error) {
+	return inspectForSeal(parent, id, fileStamp{})
+}
+
+// Only a matching interrupted transaction may have an unsealed snapshot.
+func inspectForSeal(parent, id string, pending fileStamp) (object, error) {
 	var obj object
 	if !validID(id) {
 		return obj, errors.New("invalid object ID")
@@ -169,7 +183,7 @@ func inspect(parent, id string) (object, error) {
 	if st.Size() > 4096 {
 		return obj, errors.New("oversize object metadata")
 	}
-	data, err := os.ReadFile(meta)
+	data, err := root.ReadFileShared(meta)
 	if err != nil {
 		return obj, err
 	}
@@ -184,7 +198,14 @@ func inspect(parent, id string) (object, error) {
 	if err != nil {
 		return obj, err
 	}
-	if fi.Mode().Perm()&0222 != 0 || fi.Size() != obj.Length || fi.ModTime().UnixNano() != obj.Modified {
+	if pending.Number != 0 {
+		if stamp(dataPath, fi) != pending || obj.Seed == "" {
+			return obj, errors.New("unexpected snapshot identity")
+		}
+	} else if fi.Mode().Perm()&0222 != 0 {
+		return obj, errors.New("shared image changed")
+	}
+	if fi.Size() != obj.Length || fi.ModTime().UnixNano() != obj.Modified {
 		return obj, errors.New("shared image changed")
 	}
 	h, err := header(dataPath)
@@ -243,7 +264,7 @@ func marker(dir string) (string, error) {
 	if st.Size() != 64 {
 		return "", errors.New("invalid shared disk marker")
 	}
-	data, err := os.ReadFile(path)
+	data, err := root.ReadFileShared(path)
 	if err != nil {
 		return "", err
 	}
@@ -254,24 +275,19 @@ func marker(dir string) (string, error) {
 }
 
 func mark(dir, id string) error {
-	path := filepath.Join(dir, Marker)
 	if !validID(id) {
 		return errors.New("invalid shared disk ID")
 	}
-	if err := save(path, func(w io.Writer) error { _, err := io.WriteString(w, id); return err }); err != nil {
-		return err
-	}
-	if err := syncDir(dir); err != nil {
-		_ = os.Remove(path)
-		return err
-	}
-	return nil
+	return publishRecord(dir, Marker, []byte(id))
 }
 
 // Current is the launch fast path. No directory walks, external tools, or
 // digest scans. Ordinary instances do not depend on the pool being present.
 func Current(path string) (string, error) {
 	dir := filepath.Dir(path)
+	if _, err := os.Lstat(filepath.Join(dir, swapName)); !os.IsNotExist(err) {
+		return "", recoveryError(errors.New("unfinished data disk swap"))
+	}
 	expected, err := marker(dir)
 	if err != nil {
 		return "", broken(err)

@@ -249,12 +249,12 @@ GET `/api/keymap/vendor-sources?vendor=ldplayer` 列出安装，带 `sourceInsta
 | POST | `/api/instances/{i}/install` | `multipart/form-data`，文件字段 `apk` | 202 `Job`。服务端存到根目录的 `downloads\upload-*`，任务结束删掉；开始前检查所在磁盘的剩余空间，不够回 `precheck_failed`。没传完或被拒绝时，先读完页面还在发的内容再回错误 |
 | POST | `/api/instances/{i}/install/pick` | `{}`，仅限 Windows | 在这台电脑上打开系统的文件选择框，选中的 APK 直接从原位置安装，不复制。选好后回 202 `Job`（和 `install` 相同），取消回 200 `{}`。请求不能带路径；已经开着一个选择框时回 409 `busy` |
 | POST | `/api/instances/{i}/install-new/{package}` | `multipart/form-data`, `apk` | 要求 `/api/info` 的 `install_new_package: true`。与 `install` 同样上传单个 APK，返回 202 `Job`。路径中的 `package` 必须是完整包名。主机和安卓均核对包名，拒绝覆盖。失败时 `error.details.reason` 可为 `package_mismatch` 或 `package_already_installed`。不支持或失败时不要退回普通安装。 |
-| GET | `/api/instances/{i}/disk` | | `DiskDetailsResult`：数据盘的大小与稀疏属性（覆盖层和后备盘的逻辑大小、宿主占用、稀疏）。只读 qcow2 文件头和宿主文件属性，不拿实例启动锁，也不运行 `qemu-img check`，所以看详情不会挡住开机；打开实例页的详情时才读，列表轮询不调用。要已分配、可回收这类完整检查结果，用 `modavd disk <i> info` |
+| GET | `/api/instances/{i}/disk` | | `DiskDetailsResult`：数据盘的大小与稀疏属性（覆盖层和后备盘的逻辑大小、宿主占用、稀疏）。共享时 `backing` 指向实际只读盘 `data.qcow2`。若无法确认共享引用，省略 `backing` 并返回 `warnings`。读取文件头、共享元数据和宿主文件属性，不拿实例启动锁，也不运行 `qemu-img check`，所以看详情不会挡住开机；打开实例页的详情时才读，列表轮询不调用。关机后用 `modavd disk <i> info` 查看已分配空间，共享盘省略 `reclaimable_bytes` |
 | POST | `/api/instances/{i}/disk-compact` | `{}` | 202 `Job`（`kind` 是 `disk-compact`）：整理已关机实例的数据盘文件；预估收益不足时跳过重写；实例没关机时任务失败，code 是 `busy`；结果是 `DiskCompactResult` |
 | POST | `/api/instances/{i}/disk-reclaim` | `{yes?: bool}` | 202 `Job`（`kind` 是 `disk-reclaim`）：一次做完手动整理。实例关着就后台无头开机、回收并等客体回收做完、正常关机、整理，保持关机；实例开着时要 `yes: true` 才关机，做完按原来的方式（带窗口或无头）开回来，不带就任务失败，code 是 `busy`。整理失败或不被支持时也会先开回来，任务仍以失败结束。引擎不支持回收时任务以 `unsupported` 失败，不开机。等回收最多 5 分钟，到点照常整理，结果里标没确认完成。开机没有 root 时（新引擎 Play 实例关了 KernelSU）不回收：关着的直接整理，开着的不回收、关机整理后再开回来，结果的 `reclaim_skipped` 和 `reclaim_message` 写明原因。结果是 `DiskReclaimResult` |
 | POST | `/api/instances/{i}/export` | `{path: string}` | 202 `Job`（`export-instance`，任务挂在源实例上）：导出已关机的实例，路径是本机新的 `.modavd` 文件，不覆盖已有文件。 |
 | POST | `/api/instances/import` | `{path: string, title?: string}` | 202 `Job`（`import-instance`，`index: -1`）：从本机备份导入为一台新实例，不接管或覆盖已有实例。`title` 留空且重名时自动加上数字。复制数据和重建磁盘时的 `progress.step` 分别为 `archive` 和 `archive_rebuild`。 |
-| POST | `/api/instances/{i}/clone` | `{title?: string, storage_dir?: string, shared?: bool}` | 202 `Job`（`kind` 为 `clone`，挂在源实例上）。关机后复制，默认生成完整副本。`shared: true` 让源和副本各自写入独立层，共用只读数据盘，仅支持默认实例目录。运行中返回 `busy`，空间不足返回 `precheck_failed`。取消会清理未完成的副本。结果 `CloneResult` 包含 `source`、`instance`、`copied_bytes` 和可选的 `shared`。 |
+| POST | `/api/instances/{i}/clone` | `{title?: string, storage_dir?: string, shared?: bool}` | 202 `Job`（`kind` 为 `clone`，挂在源实例上）。关机后复制，默认生成完整副本。`shared: true` 让源和副本各自写入独立层，共用只读数据盘。共享复制时，若源实例不在默认目录或指定了非空 `storage_dir`，任务以 `unsupported` 失败。运行中返回 `busy`，空间不足返回 `precheck_failed`。取消时尝试清理未完成的副本。登记副本失败时源盘可能已切换为共享。结果 `CloneResult` 包含 `source`、`instance`、`copied_bytes` 和可选的 `shared`。 |
 | POST | `/api/instances/{i}/resume` | `{}` | 202 `Job`（`kind` 是 `create`）：重做新建失败的那台的初始化 |
 | GET | `/api/instances/{i}/app-root` | | 按需返回 `AppRootStatus`；不启动实例，不修改设置。无法确认管理应用是否安装时 `manager_installed` 为 `null`。 |
 | POST | `/api/instances/{i}/app-root` | `{"enabled":true}` 或 `{"enabled":false}` | 202 `Job` （`app-root`），仅限新引擎 Google Play 实例，结果为 `AppRootStatus`。|
@@ -310,9 +310,9 @@ GET `/api/keymap/vendor-sources?vendor=ldplayer` 列出安装，带 `sourceInsta
 | POST | `/api/update/handoff/receive` | `{id}` | 200 `{received}`，供重开启动把本次交接结果转交给已运行的管理器 |
 | POST | `/api/update/apply` | `{confirmed?, package_id?}` | 202 `Job`（`kind` 是 `update`，根任务，`index` 为 `-1`）：更新这个根目录，见下「更新」；结果是 `{handoff, version, stopped, message}` |
 
-`CloneResult.shared` 仅在共享复制时返回。`copied_bytes` 统计副本的文件分配量，未扣除宿主文件系统复用的区间。`object` 是共享盘的稳定标识。快速复制已知来源时无需先读全盘。按需建立索引后，`content_id` 给出逻辑块索引的 SHA-256，`index_created` 表示本次建立索引。`virtual_bytes` 为虚拟容量，`before_bytes`、`overlay_bytes` 为源实例转换前后写入层的分配字节数。`image_bytes` 和 `index_bytes` 是只读盘和索引（含元数据）的分配字节数，同一标识只计一次。可选的 `new_object` 表示本次新建了共享盘，`matched_bytes` 为命中的同位置非零块字节数，`verified` 仅在执行完整校验时为真。`copied_bytes` 不含共享盘的创建成本。
+`CloneResult.shared` 仅在共享复制时返回。`copied_bytes` 为复制阶段统计的字节数，可能包含宿主文件系统复用的区间，不能据此推算实际新增占用。`object` 是共享盘的稳定标识。快速复制已知来源时无需先读全盘。按需建立索引后，`content_id` 给出逻辑块索引的 SHA-256，`index_created` 表示本次建立索引。`virtual_bytes` 为虚拟容量，`before_bytes`、`overlay_bytes` 为源实例转换前后写入层的分配字节数。`image_bytes` 和 `index_bytes` 是只读盘和索引（含元数据）的分配字节数，同一标识只计一次。可选的 `new_object` 表示本次新建了共享盘，`matched_bytes` 为命中的同位置非零块字节数，`verified` 仅在执行完整校验时为真。`copied_bytes` 不含共享盘的创建成本。
 
-`InstanceInfo.data_space` 中的 `host_bytes` 仅计本实例自己的数据盘文件。共享时还返回 `shared_object` 和 `shared_bytes`（含索引），合计多台占用时相同 `shared_object` 只加一次。
+共享期间暂停自动扩容。客户端检测到 `data_space.shared_object` 非空或 `shared_bytes > 0` 时，禁用容量修改、整理、释放空间和导出，并提示用户关机后运行 `modavd disk <i> detach`。引擎能力字段仍表示引擎本身的支持范围。
 
 本机 `modavd` 浏览或导入结果可能带 `skipped_dirs`：源端 ADB 无权读取的资源目录，路径相对于 `/sdcard/Android`。浏览时这是普通权限读不了的目录，不计入 `resource_bytes`；导入时会改用游戏自己的身份再读一次，仍读不了的才不复制。导入结果里的 `skipped_dirs` 才是实际跳过的目录；其余内容搬完时显示部分导入，并列出这些目录，不算导入失败。
 
@@ -350,9 +350,10 @@ GET `/api/keymap/vendor-sources?vendor=ldplayer` 列出安装，带 `sourceInsta
 - `target`：任务处理的是哪一个，用来分清「同一件事重试」和「另一件事」；只有这几种任务有：`install` 是上传的文件名，`import-game` 是来源、各应用的包名和勾选的文件夹（如 `mumu-0 com.example.game+files`；请求带了 `installation` 时来源写成 `mumu-0@<installation>`），`ksu-module-install` 是各模块的文件名；几个之间用空格隔开，按名称排序，`ksu-module-remove` 是模块 ID。其他任务没有这个字段。
 - 新建期间，任务的 `progress.create_eta` 和实例的 `create_eta` 提供预计结束时间 `end_ms`（Unix 毫秒）和预计总时长 `total_ms`（毫秒）。`progress.remaining` 是事件发生时的预计剩余秒数，超时后省略。页面倒计时到期后只显示「新建中」，进度保持在 95% 直到完成。
 - 初始化失败后进入 `create_stop` 清理时，进度保持在上次上报的值，省略 `create_eta` 和 `remaining`。正常关机仍有预计时间。
-- `progress.step`：开机用 emu 的 `launch` / `boot` / `tune` / `ime` / `first_boot` / `vulkan_fix` / `done`；关机（含等被取消的开机停下）是 `stop`，安装是 `install`，这两种做完是 `done`；整理磁盘进行中是 `disk_compact`、做完是 `done`；回收并整理依次是 `reclaim_boot` / `reclaim_trim` / `reclaim_wait` / `reclaim_stop` / `reclaim_compact` / `reclaim_restart`（开回来），每步没有百分比，做完是 `done`；复制实例是 `copy`（`done` / `total` 按复制的字节折成千分比）（进行中没有百分比，`total` 为 0，页面显示不定长进度条；做完 `done` = `total` = 1000）；装执行桥的每一轮是 `bridge`；商店的装、卸进行中是 `playstore-install` / `playstore-uninstall`（没有百分比）、做完是 `done`；导入时核对文件是 `verifying`、解压镜像是 `extracting`（`done` / `total` 是字节）；导入游戏是 `precheck` / `start` / `estimate` / `copy` / `install`（`done` / `total` 是整个导入的千分比，几个应用连着算；`copy` 里的 `remaining`、`speed` 和 `estimate` 行的 `estimate` 见 `import-game`）；新建是 `create`、其中几次开机的上述各步（开机做完是 `setup`）、`create_stop`、`done`，几次开机合成一条不回退的进度。`total` 一律 1000。
+- 复制实例的 `progress.total` 为 1000。完整复制的 `copy` 阶段按已复制字节占比将 `done` 折算到 0–1000。共享复制可能先报告 `hash`、`store`、`layer`、`compare` 中的部分或全部阶段，随后 `copy` 对应 900–1000。登记副本可能仍未完成，请以 `Job.state` 判定结果。
+- `progress.step`：开机用 emu 的 `launch` / `boot` / `tune` / `ime` / `first_boot` / `vulkan_fix` / `done`；关机（含等被取消的开机停下）是 `stop`，安装是 `install`，这两种做完是 `done`；整理磁盘进行中是 `disk_compact`（`total` 为 0，页面显示不定长进度条），做完是 `done`（`done` = `total` = 1000）；回收并整理依次是 `reclaim_boot` / `reclaim_trim` / `reclaim_wait` / `reclaim_stop` / `reclaim_compact` / `reclaim_restart`（开回来），每步没有百分比，做完是 `done`；装执行桥的每一轮是 `bridge`；商店的装、卸进行中是 `playstore-install` / `playstore-uninstall`（没有百分比）、做完是 `done`；导入时核对文件是 `verifying`、解压镜像是 `extracting`（`done` / `total` 是字节）；导入游戏是 `precheck` / `start` / `estimate` / `copy` / `install`（`done` / `total` 是整个导入的千分比，几个应用连着算；`copy` 里的 `remaining`、`speed` 和 `estimate` 行的 `estimate` 见 `import-game`）；新建是 `create`、其中几次开机的上述各步（开机做完是 `setup`）、`create_stop`、`done`，几次开机合成一条不回退的进度。`total` 一律 1000。
 - 安装任务的 `result.apk` 是用户上传的文件名，不是服务端的临时路径（临时文件任务结束就删了）。
-- `progress` 在没有进度时为 `null`；`result` 是 `StartResult` / `StopResult` / `InstallResult` / `DiskCompactResult` / `DiskReclaimResult` / `InstanceInfo`（新建）/ `PlayStoreResult` / `PlayStoreImportResult` / `GLES32Result`，没完成时为 `null`；`error` 失败时是错误对象，否则 `null`。
+- `progress` 在没有进度时为 `null`；`result` 是 `StartResult` / `StopResult` / `InstallResult` / `DiskCompactResult` / `DiskReclaimResult` / `CloneResult` / `InstanceInfo`（新建）/ `PlayStoreResult` / `PlayStoreImportResult` / `GLES32Result`，没完成时为 `null`；`error` 失败时是错误对象，否则 `null`。
 - 页面怎么提示失败：卡片下面不放失败提示框。有任务失败（`state` 为 `failed`，什么种类都算；`canceled` 不算），或有实例是 `create_failed` 而管理器里没有它的新建任务（比如命令行建的），而这一条还没看过时，标题行的状态条用红字写出来，展开是原因、下一步和按钮；同一件事（`kind`、`index`、`target` 都相同；`create` 和 `resume`、`start` 和 `bridge-restore` 各算一种）重试过的只看最近一次没被取消的，成功了就撤掉。点「查看详情」打开「问题反馈」并定位到那条（在「操作记录」里，带原因、下一步和按钮，内存不够的带「减少内存」）；没有任务的 `create_failed` 实例按任务的样子列在最上面。有画面的卡片不显示状态标签（读屏照旧读得到状态名），小卡片和列表没有画面，把状态写出来；「开机失败」「新建失败」时画面区写着失败，悬停是原因和建议，点画面区（或按 Enter、空格）打开「问题反馈」定位到那条任务；没有任务的新建失败定位到最上面那台实例的那一行。在状态条上点「知道了」、点「查看详情」（只算那一条），或从顶栏打开「问题反馈」把它们都列出来，就算看过；这一页开着时新出现的失败不算，仍留在状态条上，直到点「知道了」「查看详情」或重新打开这一页；看过的由后端记着（`/api/page-state` 的 `seen`，最近 200 条），刷新和下次打开管理器都不会再提示。软件渲染、磁盘空间这类一直在的状态不算失败，在状态条上用黄字提醒一次。弹窗开着时，失败提示在弹窗旁边。
 
 `DiskCompactResult` 保留非负的 `freed_bytes`。`before_on_disk_bytes` 和 `after_on_disk_bytes` 是整理前后宿主实际占用，新增的 `on_disk_delta_bytes` 等于后者减前者，正值表示占用增大。`skipped=true` 表示检查通过、预计收益不足，未重写原盘；此时前后占用相等、变化和释放量均为零。结果还包含 `reclaim_threshold_bytes` 和可省略的 `estimated_reclaimable_bytes`，详见 [整理预算与结果契约](../../docs/protocols/COMPACT.md)。
@@ -571,9 +572,10 @@ Windows 新引擎在 `engines` 和 `engine_caps` 中通过 `storage_dir: true` �
 ### 数据盘 `InstanceConfig.data_disk_mode`、`InstanceInfo.data_space`
 
 - `config.data_disk_mode`：`auto`（自动扩盘：数据盘一开始就是 256 GB，按实际写入占电脑硬盘；`mas-avd.json` 没写模式的旧实例也是，下次开机前扩到 256 GB）或 `manual`（指定大小，`data_partition_gb` 就是用户给的）。新建和设置里二选一，选指定大小才有大小输入框。
-- `data_space`：`{"free_bytes","total_bytes","checked_at","low","host_bytes","host_free_bytes","state","message","advice"}`，和 `modavd info` / `status --json` 的 `data_space` 相同，不问客体。
+- `data_space`：`{"free_bytes","total_bytes","checked_at","low","host_bytes","shared_object","shared_bytes","host_free_bytes","state","message","advice"}`，和 `modavd info` / `status --json` 的 `data_space` 相同，不问客体。
   - 每次开机后读一次客体 `/data` 的剩余（`free_bytes` / `total_bytes`，`checked_at` 是那时）；剩余不到 5 GB 或不到 10%、并且读数就是现在这个大小的，是 `low`。
-  - `host_bytes`：数据盘文件在电脑上实际占的字节（稀疏文件，只算写进去的）；`host_free_bytes`：它所在的盘的剩余。读不到是 `-1`。
+  - `host_bytes` 只计本实例的数据盘文件占用，`host_free_bytes` 是所在卷的剩余空间。读不到是 `-1`。
+  - 可选的 `shared_object` 标识只读共享盘，`shared_bytes` 为该盘及索引的占用。汇总多台实例时，相同 `shared_object` 只加一次。
   - `state`：`""`（没什么要说的）、`low`（数据盘快满）、`host_low`（自动扩盘、电脑硬盘剩余不到 20 GB）。
   - `message`、`advice` 是给人看的一句话和带命令的建议，`state` 为 `""` 时是空的。管理器把它们写在卡片上实例名的悬停提示里（一种一行），卡片上没有提示框。
 

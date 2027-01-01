@@ -13,3 +13,5 @@ func stageSource(from, to string) error { return unix.Clonefile(from, to, unix.C
 func transferred(original, staged os.FileInfo) bool {
 	return !os.SameFile(original, staged) && staged.Mode().IsRegular()
 }
+
+const linksSource = false

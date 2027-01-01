@@ -155,11 +155,24 @@ Shut down the instance and choose **Share a read-only data disk** when copying, 
 | `modavd disk 8 verify-shared` | Read the base and verify its index and SHA-256. If a fast copy has no index yet, the first run records a baseline. Run again to compare. |
 | `modavd disk 8 detach` | Restore an independent disk with all current changes. Detach before resizing, compacting, moving or exporting one instance, or using an older manager. |
 
-A copy from a known source usually copies just the private files and writable layer. Merging independent disks compares logical 64 KiB blocks at matching offsets. More divergence means less space saved. Initial conversion, fallback on a file system without fast transfers and detaching can require temporary space for a full disk. Snapshots and unsupported backing chains prevent conversion.
+**Game updates and accounts**
 
-Windows supports NTFS and ReFS. macOS supports APFS. Linux and macOS also use file-level copy-on-write for private images where available. File sizes count each file’s allocation, so actual disk growth may be smaller.
+- Install the game and download its assets before copying. If possible, make the copy before signing in and use a different account on each instance. Copies inherit existing credentials. Signing out changes only that instance’s local files, but the game server may revoke sessions on other copies too.
+- Update each instance separately. Each writes patches to its own layer, and uninstalling the game leaves the read-only base intact. After major updates, the total may exceed the space used by full copies. Running `share` again on a shared disk only fills in a missing index. Running `clone --shared` again copies the current writable layer and reuses the same base.
+- To share updated assets among new copies, make a backup first. Allow room for a full disk and a free instance slot. Update the game on your template (instance 8), shut it down, then run `modavd disk 8 detach` followed by `modavd clone 8 --shared`. Existing copies keep the old base. Before deleting any, check that the new copy can start the game, sign in and recover your progress. Deleting a copy removes its sign-in state and local data. Its unique saves do not transfer automatically.
 
-Shut down all instances and back up the entire `avd` folder and `mas-avd.json` together. Preserve hidden files, timestamps and permissions. Leave the shared base in place. Removing one instance in the manager drops its own reference. The base is reclaimed only after confirming the last reference is gone. If a base is missing or modified, restore the complete set from one backup.
+**Space and backups**
+
+- Automatic growth pauses while sharing. Leave 2 GiB free in addition to space for the copy and temporary files. Initial conversion, fallback when fast copying is unavailable and detaching can require temporary space for a full disk. Snapshots and unsupported backing chains prevent conversion. Merging independent disks shares identical 64 KiB logical blocks at matching offsets. Linux and macOS also use copy-on-write where available, so actual disk growth may be smaller than the combined file allocations.
+- Shut down all instances and back up the entire `avd` folder and `mas-avd.json` together. Preserve the hidden `avd/.modavd-shared` folder, each instance’s `.modavd-shared.ref` file, timestamps and permissions. Leave the base in place. Deleting one instance in the manager drops its own reference. The manager reclaims the base only after confirming the last reference is gone.
+- Establish a baseline soon after sharing. Run `verify-shared` before backing up, after restoring or if you suspect damage. Creating the first index cannot detect earlier changes. Verification checks the shared disk and index only and cannot repair data. Damage to the base may affect every instance that uses it. Restore the whole set from a single known-good backup.
+
+**After an interrupted copy or detach**
+
+- Keep the instance off and run `modavd disk 8 shared` with the current manager. It checks the pending operation record and the actual disk header to roll back or complete the switch. If the checks fail, keep the entire directory, including hidden files, and check the disk and backups. Leave markers, permissions and base images intact.
+- The source switches to a shared disk before the manager registers the copy. If registration fails, the source may still be shared. Run `modavd disk 8 detach` if needed. An unregistered `.avd` folder may still contain data and shared disk references. Check its index and confirm it belongs to an unfinished copy you no longer need before using `modavd delete <i> --yes` to remove it.
+
+**Test coverage**  The experimental Linux x64 08 build was tested for game startup without signing in and for write isolation. This revision was tested with synthetic images under Wine using Linux `qemu-img`. Booting shared instances on native Windows (NTFS and ReFS) and macOS (APFS), game updates and multiple accounts online at once still need verification.
 
 ## Starting, stopping and launching apps
 
@@ -304,7 +317,7 @@ Commands return UTF-8 JSON. `save`, `save-recordings`, native `import` and `repl
 
 | Command | Syntax | Description |
 | --- | --- | --- |
-| `disk info` | `modavd disk <i> info` | Shows logical size and host usage. Runs read-only qcow2 inspection for allocated and reclaimable estimates only when stopped and locked; never repairs images. |
+| `disk info` | `modavd disk <i> info` | Shows logical size and host usage. A read-only qcow2 check reports the writable layer’s allocation only when stopped and locked. It estimates reclaimable space on independent disks and omits `reclaimable_bytes` on shared disks. It never repairs images. |
 | `disk trim` | `modavd disk <i> trim` | Issues `FITRIM` on a running instance. **Success only means the request returned**, not that guest maintenance finished. Exits `4` if unsupported by emulator. |
 | `disk compact` | `modavd disk <i> compact` | Compacts a stopped, snapshot-free data disk. Skips rewriting when savings are too small; verifies before atomic swap. Supports Windows NTFS/ReFS. See [docs/protocols/COMPACT.md](../protocols/COMPACT.md). |
 | `disk reclaim` | `modavd disk <i> reclaim [--yes]` | Trims and compacts in one step. Stopped instances boot headless, trim, compact and stay off. Running instances require `--yes` to shut down and restart in their original mode. Without root, only compaction runs. |

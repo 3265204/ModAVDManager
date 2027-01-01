@@ -38,8 +38,13 @@ type Plan struct {
 	acquired            os.FileInfo
 	previous            string
 	committed           bool
+	swap                *swapRecord
 	pending             *object
 }
+
+// ChangedSource reports a completed layer replacement, even when the
+// caller could not subsequently register the new instance.
+func (p *Plan) ChangedSource() bool { return p.committed }
 
 func (p *Plan) Image() string {
 	if p.stage != "" {
@@ -49,18 +54,30 @@ func (p *Plan) Image() string {
 }
 
 func (p *Plan) Close() {
+	if p.lock == nil {
+		return
+	}
+	defer p.lock.Unlock()
+	p.lock = nil
+	if p.swap != nil {
+		// A failed rename may already have changed the live path. Re-read
+		// the record instead of using in-memory rollback assumptions.
+		if err := recoverLocked(filepath.Dir(p.Overlay)); err != nil {
+			p.warn(recoveryError(err))
+			return
+		}
+		p.pending = nil
+	}
 	if p.stage != "" {
 		_ = os.Remove(p.stage)
 	}
-	if p.Result.NewObject && !p.committed && p.lock != nil {
+	if p.Result.NewObject && !p.committed {
 		if p.pending != nil {
 			p.dropPending()
 		} else {
 			_ = collect(p.parent(), p.Result.Object)
 		}
 	}
-	p.lock.Unlock()
-	p.lock = nil
 }
 
 func (p *Plan) stable() error {
@@ -114,7 +131,9 @@ func (p *Plan) Commit(ctx context.Context) error {
 		return nil
 	}
 	dir := filepath.Dir(p.Overlay)
-	guard := filepath.Join(dir, Marker)
+	if err := p.beginSwap(); err != nil {
+		return failed(ctx, err)
+	}
 	if p.pending != nil {
 		if err := p.linkSource(ctx); err != nil {
 			return failed(ctx, err)
@@ -126,38 +145,23 @@ func (p *Plan) Commit(ctx context.Context) error {
 		}
 	}
 	if err := replace(p.stage, p.Overlay); err != nil {
-		st, e := os.Lstat(p.Overlay)
-		if e == nil && os.SameFile(st, p.before) && p.previous == "" {
-			_ = os.Remove(guard)
-		}
-		if e == nil && os.SameFile(st, p.ready) && p.pending != nil {
-			p.committed = true
-			_ = p.seal()
-		}
 		return errs.Wrap(errs.Internal, err, fmt.Sprintf("无法确认数据盘已保存，请保持关机并检查磁盘（%v）", err))
 	}
 	p.stage = ""
 	p.committed = true
-	if p.pending != nil {
-		if err := p.seal(); err != nil {
-			return broken(err)
-		}
+	if err := p.swap.reconcile(dir); err != nil {
+		return recoveryError(err)
 	}
+	p.swap = nil
 	if p.previous != "" && p.previous != p.Result.Object {
-		if err := os.Remove(guard); err != nil && !os.IsNotExist(err) {
-			return broken(err)
-		}
-		if err := syncDir(dir); err != nil {
-			return broken(err)
-		}
-		_ = collect(p.parent(), p.previous)
+		p.warn(collect(p.parent(), p.previous))
 	}
 	return nil
 }
 
 // Prepare accepts clone, share, detach, shared (status) and verify-shared. Reusing
-// a shared source for a clone costs a header check and a copy of its private
-// layer only. No hash of the game or scan of the pool is on that path.
+// a shared source copies only its private layer. Cleanup reads metadata,
+// never game contents.
 func (v Volume) Prepare(ctx context.Context, action string) (*Plan, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, failed(ctx, err)
@@ -165,6 +169,13 @@ func (v Volume) Prepare(ctx context.Context, action string) (*Plan, error) {
 	lock, err := poolLock(v.parent())
 	if err != nil {
 		return nil, err
+	}
+	if err = recoverLocked(filepath.Dir(v.Overlay)); err != nil {
+		lock.Unlock()
+		return nil, recoveryError(err)
+	}
+	if action == "clone" || action == "share" || action == "detach" || action == "verify-shared" {
+		v.warn(sweep(v.parent()))
 	}
 	p := &Plan{Volume: v, lock: lock}
 	if err = p.prepare(ctx, action); err != nil {

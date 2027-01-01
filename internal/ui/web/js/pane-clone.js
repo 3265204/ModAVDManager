@@ -3,7 +3,7 @@
 import { T } from './copy.js';
 import { h, btn, attr, setText } from './dom.js';
 import { S, instance, lastJob, update } from './store.js';
-import { label, shortBytes } from './format.js';
+import { label, shortBytes, diskBytes } from './format.js';
 import { driveOf } from './receipts.js';
 import { gate, taskRow, taskOf, notice, failedTask, lastOf, section, storageField, showUsage, line, toggle } from './pane-parts.js';
 import { act } from './cards.js';
@@ -88,15 +88,17 @@ export const clone = {
         sharing.say(separate ? T.clone.defaultOnly : T.clone.mode, false);
         const proposed = typed ?? copyName(inst);
         if (input.value !== proposed) input.value = proposed;
-        const { host_bytes: own = -1, shared_bytes: base = 0, host_free_bytes: free = -1 } = inst.data_space || {};
-        const bytes = own < 0 ? -1 : own + base;
+        const free = inst.data_space?.host_free_bytes ?? -1;
+        const bytes = diskBytes(inst.data_space);
         // host_free_bytes is the source drive's reading. For another drive only the server knows how much is left.
         const drive = driveOf(folder() || S.list.root);
         const same = drive === driveOf(inst.path || S.list.root);
-        const lacks = !shared && same && bytes >= 0 && free >= 0 && free < bytes + SPARE;
-        room.set(lacks ? { tone: 'err', title: T.part.room, text: (drive ? T.part.roomOn : T.part.roomAny)(shortBytes(bytes + SPARE), shortBytes(free), drive), acts: [showUsage] } : null);
+        // Only the server knows the private files and temporary space needed for a shared copy.
+        const lacks = same && free >= 0 && (shared ? free <= SPARE : bytes >= 0 && free < bytes + SPARE);
+        const reason = shared ? T.clone.reserve(shortBytes(SPARE)) : (drive ? T.part.roomOn : T.part.roomAny)(shortBytes(bytes + SPARE), shortBytes(free), drive);
+        room.set(lacks ? { tone: 'err', title: T.part.room, text: reason, acts: [showUsage] } : null);
         attr(go, 'aria-disabled', lacks ? 'true' : null);
-        setText(note, shared ? T.clone.warning : T.clone.note(shortBytes(Math.max(0, bytes))));
+        setText(note, shared ? T.clone.warning : T.clone.note(shortBytes(bytes)));
       },
     };
   },

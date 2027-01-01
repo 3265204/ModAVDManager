@@ -112,6 +112,18 @@ func insideDir(dir, path string) bool {
 // Plan lists what to copy from src and how; need is the bytes the copy writes. spec is the source instance's
 // engine and imageDir the directory of the root's read-only system images (config.ini's image.sysdir.1).
 func (m Copier) Plan(ctx context.Context, src string, spec engine.Spec, imageDir string) (files []File, need int64, err error) {
+	// A full clone drops the marker. Check it before walking the tree, even
+	// if the layer is missing or now names a local backing. A shared clone
+	// already validated its source and may be staging a different layer.
+	overlay := spec.DataDiskOverlay()
+	var needPrivateCopy bool
+	if m.SharedImage == "" && overlay != "" {
+		id, err := sharedisk.Current(filepath.Join(src, overlay))
+		if err != nil {
+			return nil, 0, err
+		}
+		needPrivateCopy = id != ""
+	}
 	err = filepath.WalkDir(src, func(path string, d fs.DirEntry, werr error) error {
 		if werr != nil {
 			return errs.Wrap(errs.Internal, werr, "无法读取原实例的文件夹").WithOutput(werr.Error())
@@ -130,7 +142,7 @@ func (m Copier) Plan(ctx context.Context, src string, spec engine.Spec, imageDir
 			files = append(files, File{rel: rel, isDir: true})
 			return nil
 		}
-		if m.SharedImage != "" && rel == spec.DataDiskOverlay() {
+		if m.SharedImage != "" && rel == overlay {
 			fi, err := os.Stat(m.SharedImage)
 			if err != nil {
 				return err
@@ -167,14 +179,9 @@ func (m Copier) Plan(ctx context.Context, src string, spec engine.Spec, imageDir
 				if err := m.cloneBacking(ctx, src, &f); err != nil {
 					return err
 				}
-				if rel == spec.DataDiskOverlay() && f.flatten {
-					id, err := sharedisk.Current(path)
-					if err != nil {
-						return err
-					}
-					if id != "" {
-						f.privateBase = spec.DataDiskBacking()
-					}
+				if needPrivateCopy && rel == overlay {
+					f.privateBase = spec.DataDiskBacking()
+					needPrivateCopy = false
 				}
 			}
 		}
@@ -188,6 +195,9 @@ func (m Copier) Plan(ctx context.Context, src string, spec engine.Spec, imageDir
 		}
 		return nil
 	})
+	if err == nil && needPrivateCopy {
+		return nil, 0, errs.New(errs.PrecheckFailed, "实例配置已变更，请重新复制")
+	}
 	return files, need, err
 }
 

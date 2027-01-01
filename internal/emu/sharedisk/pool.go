@@ -66,7 +66,8 @@ func (v Volume) choose(ctx context.Context, x *index) (found object, hits int, e
 		}
 		obj, e := inspect(v.parent(), entry.Name())
 		if e != nil {
-			return found, 0, e
+			v.warn(e)
+			continue
 		}
 		if obj.Virtual != x.size {
 			continue
@@ -82,13 +83,28 @@ func (v Volume) choose(ctx context.Context, x *index) (found object, hits int, e
 	}
 	var table lookup
 	best := x.count
+	// A broken similarity candidate cannot invalidate a different disk.
+	// Keep failures on an exact match fatal, and always honor cancellation.
+	skip := func(id string, e error) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if errors.Is(e, context.Canceled) || errors.Is(e, context.DeadlineExceeded) || errs.CodeOf(e) == errs.Canceled {
+			return e
+		}
+		v.warn(fmt.Errorf("skipping shared object %s: %w", id, e))
+		return nil
+	}
 	for _, candidate := range candidates {
 		if err = ctx.Err(); err != nil {
 			return found, 0, err
 		}
 		obj, e := v.ensureIndex(ctx, candidate)
 		if e != nil {
-			return found, 0, e
+			if err = skip(candidate.ID, e); err != nil {
+				return found, 0, err
+			}
+			continue
 		}
 		if obj.checksum() == x.id {
 			_, e = obj.match(ctx, nil)
@@ -102,7 +118,10 @@ func (v Volume) choose(ctx context.Context, x *index) (found object, hits int, e
 		}
 		n, e := obj.match(ctx, table)
 		if e != nil {
-			return found, 0, e
+			if err = skip(obj.ID, e); err != nil {
+				return found, 0, err
+			}
+			continue
 		}
 		// A block changed from one non-zero value to another is charged
 		// twice. QEMU performs the final bytewise difference and comparison.
@@ -110,7 +129,7 @@ func (v Volume) choose(ctx context.Context, x *index) (found object, hits int, e
 			best, found, hits = cost, obj, n
 		}
 	}
-	return found, hits, nil
+	return found, hits, ctx.Err()
 }
 
 func (o object) match(ctx context.Context, t lookup) (int, error) {
@@ -156,7 +175,7 @@ func (v Volume) publishObject(ctx context.Context, x *index) (object, error) {
 	if err = save(filepath.Join(tmp, objectIndex), func(w io.Writer) error { return x.write(ctx, w) }); err != nil {
 		return obj, err
 	}
-	if err = os.Chmod(image, 0400); err != nil {
+	if err = sealFile(image); err != nil {
 		return obj, err
 	}
 	st, err := regular(image)
@@ -215,6 +234,9 @@ func references(parent string) (map[string]int, error) {
 		if err = directory(dir); err != nil {
 			return nil, err
 		}
+		if _, err := os.Lstat(filepath.Join(dir, swapName)); !os.IsNotExist(err) {
+			return nil, fmt.Errorf("pending disk swap in %s", dir)
+		}
 		id, err := marker(dir)
 		if err != nil {
 			return nil, err
@@ -237,7 +259,8 @@ func references(parent string) (map[string]int, error) {
 				if live != id {
 					refs[live]++
 				}
-			} else if strings.Contains(strings.ToLower(h.base), poolName) {
+			} else if base := strings.ToLower(h.base); strings.Contains(base, poolName) ||
+				tempName(filepath.Base(base), ".modavd-share-", ".tmp") {
 				return nil, fmt.Errorf("invalid pool reference in %s", path)
 			}
 		}
@@ -255,8 +278,15 @@ func collect(parent, id string) error {
 	if err != nil || refs[id] > 0 {
 		return err
 	}
+	return sweepObject(parent, id, false)
+}
+
+func sweepObject(parent, id string, live bool) error {
 	obj, err := inspect(parent, id)
 	if err != nil {
+		return err
+	}
+	if err = cleanIndexes(obj); err != nil || live {
 		return err
 	}
 	trash, err := os.MkdirTemp(filepath.Dir(obj.dir), ".drop-")
@@ -284,22 +314,22 @@ func GuardRemoval(parent, dir string) (finish func() error, err error) {
 	if filepath.Dir(dir) != parent || !strings.EqualFold(filepath.Ext(dir), ".avd") {
 		return nil, nil
 	}
-	for _, name := range []string{"userdata.img.qcow2", "userdata-qemu.img.qcow2"} {
-		id, err := Current(filepath.Join(dir, name))
-		if err != nil || id == "" {
-			continue // an unrecognized or damaged chain is never collected here
+	// A retry may already have lost both its marker and its layer.
+	if _, e := os.Lstat(filepath.Join(parent, poolName)); os.IsNotExist(e) {
+		if _, e = os.Lstat(filepath.Join(dir, swapName)); os.IsNotExist(e) {
+			return nil, nil
 		}
-		lock, err := poolLock(parent)
-		if err != nil {
-			return nil, err
-		}
-		return func() error {
-			defer lock.Unlock()
-			if _, err := os.Lstat(dir); !os.IsNotExist(err) {
-				return err
-			}
-			return collect(parent, id)
-		}, nil
 	}
-	return nil, nil
+	lock, err := poolLock(parent)
+	if err != nil {
+		return nil, err
+	}
+	if err = recoverLocked(dir); err != nil {
+		lock.Unlock()
+		return nil, recoveryError(err)
+	}
+	return func() error {
+		defer lock.Unlock()
+		return sweep(parent)
+	}, nil
 }

@@ -80,7 +80,7 @@ func (p *Plan) snapshot(ctx context.Context, h imageHeader, x *index) (bool, err
 	if err = p.CopyBase(ctx, p.Local, seed); err != nil {
 		return false, err
 	}
-	if err = os.Chmod(seed, 0400); err != nil {
+	if err = sealFile(seed); err != nil {
 		return false, err
 	}
 	st, err := regular(seed)
@@ -158,7 +158,7 @@ func confirmLayer(path, rel string, size int64) error {
 // temporary second name belongs to a pending object that inspect refuses.
 // Never chmod the old source through a hard link. On success, after the
 // atomic swap leaves a single name, seal it before releasing either lock.
-func (p *Plan) linkSource(ctx context.Context) error {
+func (p *Plan) stageImage() error {
 	obj := p.pending
 	dst := obj.path(objectImage)
 	if err := stageSource(p.Overlay, dst); err != nil {
@@ -172,17 +172,27 @@ func (p *Plan) linkSource(ctx context.Context) error {
 		return errors.New("source changed before transfer")
 	}
 	p.acquired = st
-	if err = syncDir(obj.dir); err != nil {
+	return nil
+}
+
+func (p *Plan) linkSource(ctx context.Context) error {
+	obj := p.pending
+	if p.acquired == nil {
+		if err := p.stageImage(); err != nil {
+			return err
+		}
+	}
+	if err := syncDir(obj.dir); err != nil {
 		return err
 	}
-	if err = ctx.Err(); err != nil {
+	if err := ctx.Err(); err != nil {
 		return err
 	}
 	final := filepath.Join(p.parent(), poolName, obj.ID)
-	if _, err = os.Lstat(final); !os.IsNotExist(err) {
+	if _, err := os.Lstat(final); !os.IsNotExist(err) {
 		return errors.New("object already exists")
 	}
-	if err = publish(obj.dir, final); err != nil {
+	if err := publish(obj.dir, final); err != nil {
 		// Rename can succeed before a directory sync reports an error.
 		// Only clean up the object we actually staged.
 		if fi, e := os.Lstat(filepath.Join(final, objectImage)); e == nil && os.SameFile(fi, p.acquired) {
@@ -191,7 +201,7 @@ func (p *Plan) linkSource(ctx context.Context) error {
 		return err
 	}
 	obj.dir = final
-	if err = p.check(ctx, p.stage); err != nil {
+	if err := p.check(ctx, p.stage); err != nil {
 		return err
 	}
 	info, err := p.info(ctx, p.stage, imageHeader{size: obj.Virtual, base: backing(obj.ID)})
@@ -226,23 +236,52 @@ func (p *Plan) dropPending() {
 	discard(p.pending.dir)
 }
 
-func (p *Plan) seal() error {
-	path := p.pending.path(objectImage)
+// Keep the writable handle until after the attribute change, so Windows
+// can flush the file and its read-only attribute before we clear the record.
+func sealImage(obj object, expected fileStamp) error {
+	path := obj.path(objectImage)
 	st, err := regular(path)
 	if err != nil {
 		return err
 	}
-	if p.acquired == nil || !os.SameFile(st, p.acquired) {
+	if expected.Number == 0 || stamp(path, st) != expected {
 		return errors.New("wrong snapshot file")
 	}
-	if err = os.Chmod(path, 0400); err != nil {
+	if err = sealFile(path); err != nil {
 		return err
 	}
-	if err = syncDir(p.pending.dir); err != nil {
+	if err = syncDir(obj.dir); err != nil {
 		return err
 	}
-	_, err = inspect(p.parent(), p.pending.ID)
+	_, err = inspect(filepath.Dir(filepath.Dir(obj.dir)), obj.ID)
 	return err
 }
 
 func validSeed(name string) bool { return name == "userdata.img" || name == "userdata-qemu.img" }
+
+// Open for writing before setting read-only. Windows needs the writable
+// handle to flush attributes. Recovery can encounter an already sealed file.
+func sealFile(path string) error {
+	st, err := regular(path)
+	if err != nil {
+		return err
+	}
+	if st.Mode().Perm()&0222 == 0 {
+		return nil
+	}
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		return err
+	}
+	now, err := f.Stat()
+	if err == nil && !os.SameFile(now, st) {
+		err = errors.New("snapshot file changed")
+	}
+	if err == nil {
+		err = f.Chmod(0400)
+	}
+	if err == nil {
+		err = f.Sync()
+	}
+	return errors.Join(err, f.Close())
+}

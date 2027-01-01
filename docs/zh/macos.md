@@ -119,7 +119,7 @@ PYTHON
 
 在兼容的根目录中，用 `update prepare` 或 `update install` 指定本地签名整包时，必须同时传入 `--package ZIP --sha256 HEX`。`ZIP` 是文件路径，`HEX` 是从独立可信渠道取得的 SHA-256 摘要（64 个十六进制字符）。
 
-在 APFS 上可以复制已关机的实例，或选择[共享数据盘](cli.md#共享数据盘)。请保留 SDK 中的 `qemu-img`。
+在 APFS 上可以完整复制已关机的实例。[共享数据盘](cli.md#共享数据盘)还未在原生 macOS 上实测。请保留 SDK 中的 `qemu-img`。
 
 ## 尚不支持
 
