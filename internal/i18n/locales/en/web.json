@@ -1683,7 +1683,7 @@
   "准备独立写入空间": "Preparing private storage",
   "核对存储内容": "Comparing disk contents",
   "共享复制后需保留 {size} 可用空间，副本和临时文件还需额外空间": "Keep {size} free after copying. The copy and temporary files need additional space.",
-  "独占 {own} · 共享 {shared}": "Private {own} · Shared {shared}"
+  "独占 {own} · 共享 {shared}": "Private {own} · Shared {shared}",
   "发送到桌面": "Send to desktop",
   "已将「{name}」发送到桌面": "Sent “{name}” to the desktop"
 }
