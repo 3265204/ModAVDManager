@@ -995,7 +995,7 @@
   "已停用": "Turned off",
   "已停用按键映射": "Key mapping turned off",
   "已允许「{name}」": "“{name}” is allowed",
-  "已关机，选择后将自动开机": "Off. Starts automatically once selected",
+  "已关机，无法离线读取时会自动开机": "Off. Starts automatically if the disk cannot be read offline.",
   "已关闭诊断模式": "Diagnostics mode is off",
   "已关闭诊断模式，并清理 {size} 日志": "Diagnostics mode is off, {size} of logs deleted",
   "已切换到「{name}」的窗口": "Switched to the window of “{name}”",
@@ -1684,4 +1684,6 @@
   "核对存储内容": "Comparing disk contents",
   "共享复制后需保留 {size} 可用空间，副本和临时文件还需额外空间": "Keep {size} free after copying. The copy and temporary files need additional space.",
   "独占 {own} · 共享 {shared}": "Private {own} · Shared {shared}"
+  "发送到桌面": "Send to desktop",
+  "已将「{name}」发送到桌面": "Sent “{name}” to the desktop"
 }

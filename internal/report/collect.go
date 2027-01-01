@@ -1050,16 +1050,7 @@ func clocksourceLine(avdDir, name string) (line, kernelLog string) {
 	if err != nil {
 		return "", ""
 	}
-	var rec struct {
-		At          string `json:"at"`
-		Clocksource string `json:"clocksource"`
-		Available   string `json:"available"`
-		Arch        string `json:"arch"`
-		X86         bool   `json:"x86"`
-		KernelLog   string `json:"kernel_log"`
-		Error       string `json:"error"`
-		Console     bool   `json:"console"`
-	}
+	var rec emu.ClocksourceRecord
 	if json.Unmarshal(b, &rec) != nil || rec.At == "" {
 		return "", ""
 	}
@@ -1074,7 +1065,7 @@ func clocksourceLine(avdDir, name string) (line, kernelLog string) {
 	switch {
 	case rec.Clocksource == "":
 		return line + "读不到", ""
-	case !rec.X86 || rec.Clocksource == "tsc":
+	case !rec.Fallback():
 		return line + rec.Clocksource, ""
 	}
 	line += rec.Clocksource + "，不是 tsc（可选 " + orDash(rec.Available) + "）"
@@ -1948,6 +1939,7 @@ func (c *collector) emulatorLogs() error {
 	c.hostSamples(logDir, all)
 	c.shutdownTimingLogs(logDir, all)
 	c.bootTimingLogs(logDir, all)
+	c.windowLogs(logDir, all)
 	c.frameRateLogs(logDir, all)
 	c.clocksourceLogs(logDir, all)
 	c.kernelLogs(logDir, all, names)
@@ -3063,6 +3055,11 @@ func engineShort(k engine.Kind) string {
 // copyBounded copies at most the size planned for this file, even if a live source grows.
 // Failed partial files are removed so neither the budget nor the ZIP can contain unaccounted bytes.
 func (c *collector) copyBounded(src, dst string, limit int64) (int64, fs.FileInfo, error) {
+	return c.copySnapshot(src, dst, limit, false)
+}
+
+// A tail snapshot ends at the size seen on the open handle. Appends must not move it past that point.
+func (c *collector) copySnapshot(src, dst string, limit int64, tail bool) (int64, fs.FileInfo, error) {
 	if c.ctx != nil {
 		if err := c.ctx.Err(); err != nil {
 			return 0, nil, err
@@ -3110,6 +3107,11 @@ func (c *collector) copyBounded(src, dst string, limit int64) (int64, fs.FileInf
 	if !opened.Mode().IsRegular() || !os.SameFile(pinnedInfo, opened) {
 		return 0, nil, fmt.Errorf("源文件在打开前发生替换：%s", src)
 	}
+	var source io.Reader = in
+	if tail {
+		start := max(0, opened.Size()-limit)
+		source = io.NewSectionReader(in, start, opened.Size()-start)
+	}
 	out, err := os.Create(dst)
 	if err != nil {
 		return 0, nil, err
@@ -3121,7 +3123,7 @@ func (c *collector) copyBounded(src, dst string, limit int64) (int64, fs.FileInf
 	if c.opt.beforeBoundedRead != nil {
 		c.opt.beforeBoundedRead()
 	}
-	snapshot := &io.LimitedReader{R: zipReader{ctx: ctx, r: in}, N: limit}
+	snapshot := &io.LimitedReader{R: zipReader{ctx: ctx, r: source}, N: limit}
 	var n int64
 	if c.opt.Instances != nil && filepath.Dir(dst) == filepath.Join(c.stage, root.LogsDir) && hostSampleName.MatchString(filepath.Base(dst)) {
 		n, err = c.opt.copyHostSample(out, snapshot)
@@ -3140,7 +3142,7 @@ func (c *collector) copyBounded(src, dst string, limit int64) (int64, fs.FileInf
 		}
 		return 0, nil, err
 	}
-	if read := limit - snapshot.N; opened.Size() > read {
+	if read := limit - snapshot.N; !tail && opened.Size() > read {
 		c.L(fmt.Sprintf("  %s：仅复制前 %d 字节，复制结束时源文件 %d 字节（快照截断）", src, read, opened.Size()))
 	}
 	return n, opened, nil

@@ -11,6 +11,7 @@ const { initDrop } = await import('../internal/ui/web/js/drop.js');
 const A = await import('../internal/ui/web/js/actions.js');
 const { maybeShowClassicHint } = await import('../internal/ui/web/js/classic-hint.js');
 const { draftOf } = await import('../internal/ui/web/js/edits.js');
+const { dropReceipt } = await import('../internal/ui/web/js/notices.js');
 
 // files are no JSON, and a request that is given up ends
 const plain = globalThis.fetch;
@@ -183,6 +184,34 @@ test('where Windows can ask for the file, it does; the task begins when one was 
   assert.deepEqual(files, []);
 });
 
+test('发送到桌面: offered where the computer has it, asked for also while the instance is off, and what came of it', async () => {
+  const sends = () => all('.app-send').map((x) => x.getAttribute('aria-label'));
+  for (const [host, shown] of Object.entries({ older: false, linux: false, macos: false, windows: true })) {
+    S.info = p.HOSTS[host].info;
+    await show(next(1));
+    await has(1, APPS);
+    await go(1, 'apps');
+    assert.equal(sends().length > 0, shown, host);
+  }
+  assert.deepEqual(sends(), ['示例一，发送到桌面', '示例二，发送到桌面']);
+  assert.deepEqual(all('.app-send').map((x) => x.title), sends());
+  let answer;
+  server.answer['POST /api/instances/1/shortcut'] = () => new Promise((yes) => { answer = yes; });
+  server.sent.length = 0;
+  const busy = () => all('.app-send').map((x) => x.getAttribute('aria-busy'));
+  await click(button('示例二，发送到桌面'));
+  await click(button('示例二，发送到桌面'));
+  assert.deepEqual(busy(), [null, 'true']);
+  answer({ name: '示例二 - 实例 1' });
+  await settle();
+  assert.deepEqual(busy(), [null, null]);
+  assert.deepEqual([posts(), said()], [[['/api/instances/1/shortcut', { app: 'com.example.two' }]], '已将「示例二 - 实例 1」发送到桌面']);
+  for (const x of p.receipts()) dropReceipt(Number(x.key.slice(4)));
+  server.refuse['POST /api/instances/1/shortcut'] = { status: 500, code: 'internal', message: '无法发送到桌面', advice: '请检查磁盘剩余空间' };
+  await click(button('示例一，发送到桌面'));
+  assert.equal(said(), '操作失败｜无法发送到桌面｜请检查磁盘剩余空间');
+});
+
 // ---- an APK dropped on a card
 const drag = (files, types = ['Files']) => ({ types, items: files.map((f) => ({ kind: 'file', type: f.type })), files, dropEffect: '' });
 const over = (type, target, dataTransfer) => p.fire(target, type, { dataTransfer });
@@ -254,7 +283,7 @@ test('it has to be on; the sources are read then, and none is started by itself'
   assert.equal(server.sent.some(([, x]) => x.includes('game-sources')), false);
   await importing();
   assert.deepEqual(lines('.is-pick'), ['MuMu 12 · 主号', 'MuMu 12 · 小号 (1)', 'MuMu 12 · 小号 (2)', '雷电模拟器', '实例 1']);
-  assert.deepEqual(notes('.is-pick'), ['运行中', '已关机，选择后将自动开机', '已关机，选择后将自动开机', T.imp.no, 'ModAVD 实例']);
+  assert.deepEqual(notes('.is-pick'), ['运行中', '已关机，无法离线读取时会自动开机', '已关机，无法离线读取时会自动开机', T.imp.no, 'ModAVD 实例']);
   assert.deepEqual([isOff(row('雷电模拟器')), row('雷电模拟器').title, ticked(), asked('/api/game-sources/browse')], [true, 'exit 1', [], []]);
   // the arrows only go through them
   row('MuMu 12 · 主号').focus();
@@ -372,11 +401,13 @@ test('local ADB reports a failed probe and never falls back to a vendor instance
 test('another source, or leaving: the one before is let go; no source, and one that cannot be read', async () => {
   await importing();
   await click(row('MuMu 12 · 主号'));
-  assert.deepEqual(asked('/api/game-sources/browse')[0], { player: 'mumu', source: 0, installation: 'm', target: 0, names: true });
+  const { browse_id } = asked('/api/game-sources/browse')[0];
+  assert.ok(browse_id);
+  assert.deepEqual(asked('/api/game-sources/browse')[0], { player: 'mumu', source: 0, installation: 'm', browse_id, target: 0, names: true });
   assert.deepEqual([picks().map(name), picks().map(note)], [['同名', '同名', 'c.unnamed', 'd.legacy'], ['a.game', 'b.game', '', '']]);
   server.refuse['POST /api/game-sources/browse'] = { status: 504, code: 'timeout', message: '等待超时' };
   await click(row('实例 1'));
-  assert.deepEqual(asked('/api/game-sources/browse/end'), [{ player: 'mumu', source: 0, installation: 'm' }]);
+  assert.deepEqual(asked('/api/game-sources/browse/end'), [{ player: 'mumu', source: 0, installation: 'm', browse_id }]);
   assert.deepEqual([notice(), foot()], [['err', '无法读取应用列表', '等待超时'], undefined]);
   delete server.refuse['POST /api/game-sources/browse'];
   await click(button('重试'));
@@ -407,6 +438,8 @@ test('a ticked game brings its files folder; a folder covers what is in it', asy
   await click(row('要导入的数据'));
   await click(all('.is-unfold')[0]);
   await click(all('.is-unfold').find((x) => x.title === '展开「Unity」'));
+  const ids = [...asked('/api/game-sources/browse'), ...asked('/api/game-sources/estimate')].map((b) => b.browse_id);
+  assert.ok(ids[0] && ids.every((id) => id === ids[0]));
   const state = (...names) => names.map((x) => [branch(x).getAttribute('aria-checked'), isOff(branch(x))]);
   assert.deepEqual(state('游戏资源（files）', 'Unity', 'save.dat', 'assets.bin', 'files-extra'), [['true', false], ['true', true], ['true', true], ['true', true], ['false', false]]);
   await click(branch('Unity'));
@@ -525,6 +558,8 @@ test('some failed: why, and only those are tried again; what differs has to be a
   await click(picks()[0]);
   await click(row('c.unnamed'));
   await click(button('导入'));
+  const { browse_id } = asked('/api/game-sources/browse')[0];
+  assert.equal(asked('/api/instances/0/import-game')[0].browse_id, browse_id);
   const [id] = S.jobs.keys();
   S.jobs.set(id, { ...S.jobs.get(id), state: 'failed', result: [{ package: 'a.game' }], error: { code: 'already_exists', message: '目标已有不同的 c.unnamed 安装包' } });
   await change(0, {});
@@ -532,7 +567,7 @@ test('some failed: why, and only those are tried again; what differs has to be a
   server.sent.length = 0;
   await click(button('覆盖已安装的游戏'));
   await click(button('重试'));
-  assert.deepEqual(posts(), [['/api/instances/0/import-game', { player: 'mumu', source: 0, installation: 'm', games: [{ package: 'c.unnamed', overwrite: true, data: ['files'] }] }]]);
+  assert.deepEqual(posts(), [['/api/instances/0/import-game', { player: 'mumu', source: 0, installation: 'm', browse_id, games: [{ package: 'c.unnamed', overwrite: true, data: ['files'] }] }]]);
   S.jobs.clear();
   await job(0, 'import-game', { state: 'failed', target: 'mumu-0 a.game+files', error: { code: 'not_ready', message: '目标实例未就绪' } });
   assert.deepEqual([notice().slice(0, 2), !!button('重试'), !!button('覆盖已安装的游戏')], [['err', '导入失败'], false, false], 'sent from another window: nothing to repeat it with');

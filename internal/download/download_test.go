@@ -123,6 +123,59 @@ func TestFileProtocol(t *testing.T) {
 	}
 }
 
+// If a mirror ignores Range and disconnects, the next mirror should see exactly the prefix left on disk.
+func TestFileInterruptedRestart(t *testing.T) {
+	for _, tc := range []struct {
+		name, body, prefix string
+	}{
+		{"before body", "", "abc"},
+		{"after first write", "a", "a"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			part := filepath.Join(testutil.TempDir(t), "x.part")
+			if err := os.WriteFile(part, []byte("abc"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/first" {
+					if rng := r.Header.Get("Range"); rng != "bytes=3-" {
+						t.Errorf("first range = %q", rng)
+					}
+					w.Header().Set("Content-Length", "6")
+					w.WriteHeader(http.StatusOK)
+					io.WriteString(w, tc.body)
+					return
+				}
+				n := len(tc.prefix)
+				if rng := r.Header.Get("Range"); rng != fmt.Sprintf("bytes=%d-", n) {
+					t.Errorf("next range = %q, want offset %d", rng, n)
+				}
+				w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-5/6", n))
+				w.WriteHeader(http.StatusPartialContent)
+				io.WriteString(w, "abcdef"[n:])
+			}))
+			defer srv.Close()
+			d := Client{HTTP: srv.Client()}
+			o := FileOptions{URL: srv.URL + "/first", Path: part, Size: 6}
+			err := d.File(t.Context(), o)
+			var failure *Error
+			if !errors.As(err, &failure) || failure.Kind != Network {
+				t.Fatalf("interrupted restart: %v", err)
+			}
+			if got, err := os.ReadFile(part); err != nil || string(got) != tc.prefix {
+				t.Fatalf("part = %q, %v, want %q", got, err, tc.prefix)
+			}
+			o.URL = srv.URL + "/next"
+			if err := d.File(t.Context(), o); err != nil {
+				t.Fatal(err)
+			}
+			if got, err := os.ReadFile(part); err != nil || string(got) != "abcdef" {
+				t.Fatalf("resumed file = %q, %v", got, err)
+			}
+		})
+	}
+}
+
 func TestRange(t *testing.T) {
 	for _, tc := range []struct {
 		name, cr, body string

@@ -393,6 +393,9 @@ func (c *Client) File(ctx context.Context, o FileOptions) error {
 		flags = os.O_WRONLY | os.O_APPEND
 	case existing > 0:
 		existing = 0
+		// A mirror can ignore Range and disconnect after the headers. Keep the old prefix
+		// for the next mirror until we have a replacement chunk ready to write.
+		flags &^= os.O_TRUNC
 	}
 	fh, err := os.OpenFile(part, flags, 0o644)
 	if err != nil {
@@ -416,6 +419,11 @@ func (c *Client) File(ctx context.Context, o FileOptions) error {
 			}
 			if done+int64(n) > expected {
 				return fileSizeError(Size, fmt.Sprintf("文件大小和预期不符（收到的比 %s 多）", DisplaySize(expected)), done+int64(n), expected)
+			}
+			if restarted && done == 0 {
+				if err := fh.Truncate(0); err != nil {
+					return writeError(err)
+				}
 			}
 			if _, err := fh.Write(buf[:n]); err != nil {
 				return writeError(err)
