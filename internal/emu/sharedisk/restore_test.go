@@ -11,7 +11,59 @@ import (
 	"time"
 
 	"modavd/internal/errs"
+	"modavd/internal/host"
 )
+
+// Exercise Windows sharing modes even when qemu-img isn't installed on CI.
+func TestRestoreVerificationHandles(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows sharing modes")
+	}
+	for _, issue := range []string{"ok", "reader-busy", "changed"} {
+		t.Run(issue, func(t *testing.T) {
+			dir := t.TempDir()
+			files := make(map[string]*restoredFile)
+			for _, name := range []string{objectImage, "userdata.img"} {
+				path := filepath.Join(dir, name)
+				mustSwap(t, os.WriteFile(path, []byte("restored"), 0600))
+				f, err := pinRestored(path, true)
+				mustSwap(t, err)
+				defer f.close()
+				files[name] = &f
+
+				// Like qemu-img check, this reader does not share write access.
+				reader, err := host.OpenStableRead(path)
+				mustSwap(t, err)
+				if issue == "reader-busy" && name == objectImage {
+					defer reader.Close()
+				} else {
+					mustSwap(t, reader.Close())
+				}
+				if w, err := os.OpenFile(path, os.O_WRONLY, 0); err == nil {
+					w.Close()
+					t.Fatal("verification allowed a concurrent writer")
+				}
+			}
+			if issue == "changed" {
+				// Same name, length and mtime, but the stamp no longer matches.
+				files[objectImage].change = "stale"
+			}
+			err := sealRestored(t.Context(), files)
+			if issue == "ok" {
+				mustSwap(t, err)
+			} else if err == nil {
+				t.Fatal("unexpectedly sealed both files")
+			}
+			for _, f := range files {
+				info, err := regular(f.file.Name())
+				mustSwap(t, err)
+				if readonly := info.Mode().Perm()&0222 == 0; readonly != (issue == "ok") {
+					t.Fatalf("%s: read-only = %t", info.Name(), readonly)
+				}
+			}
+		})
+	}
+}
 
 func restoreFixture(t *testing.T, kind string) (Volume, object, string) {
 	t.Helper()

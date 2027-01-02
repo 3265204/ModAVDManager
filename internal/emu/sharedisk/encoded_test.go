@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -27,6 +28,27 @@ func TestMappedClusterCharges(t *testing.T) {
 	mustSwap(t, err)
 	if got != 3*cluster {
 		t.Fatalf("billed a sparse raw extent: %d", got)
+	}
+}
+
+func TestChangedBytesSkipsZerosOverHoles(t *testing.T) {
+	runs := []extent{
+		{Length: cluster, Depth: 2, Data: true},
+		{Start: cluster, Length: cluster, Depth: 1, Data: true},
+		{Start: 2 * cluster, Length: 252 << 30, Zero: true},
+	}
+	raw := []rawRange{
+		{Offset: 0, Length: 512},
+		{Offset: 2 * cluster, Length: 512},
+		{Offset: 2*cluster + 4096, Length: 512},
+	}
+	// One updated cluster, one masked raw cluster, no charge for the
+	// unchanged seed or the remaining 252 GiB of zeros.
+	if n := changedBytes(runs, raw); n != 2*cluster {
+		t.Fatalf("changed bytes = %d", n)
+	}
+	if n := changedBytes(runs, nil); n != cluster {
+		t.Fatalf("charged for holes: %d", n)
 	}
 }
 
@@ -64,10 +86,20 @@ func TestSparseRawClusterBudget(t *testing.T) {
 	id := perform(t, v, "clone").Object
 	low := v
 	low.Free = func(string) (uint64, error) { return (2 << 30) + (72 << 20), nil }
-	// Matching seeds need only the small upper-layer difference.
+	// Matching seeds reduce the rebase budget. Windows must still
+	// materialize the inherited data in both conversion outputs.
 	p, err := low.Prepare(t.Context(), "detach")
-	mustSwap(t, err)
-	p.Close()
+	if runtime.GOOS == "windows" {
+		if p != nil {
+			p.Close()
+		}
+		if errs.DetailsOf(err)[errs.Reason] != "disk_space" {
+			t.Fatalf("missing conversion budget: %v", err)
+		}
+	} else {
+		mustSwap(t, err)
+		p.Close()
+	}
 	low.Run = func(ctx context.Context, d time.Duration, args ...string) ([]byte, []byte, int, error) {
 		if args[0] == "convert" || args[0] == "rebase" {
 			t.Fatalf("reached disk write before checking space: %q", args)

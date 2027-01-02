@@ -52,46 +52,75 @@ func rawClusterBytes(ctx context.Context, path string) (int64, error) {
 
 // Allocation and length alone cannot prove two seeds are interchangeable.
 // The final compare still verifies the guest bytes against the local seed.
-func equalRaw(ctx context.Context, target, seed string, size int64) bool {
+func matchingRaw(ctx context.Context, target, seed string, size int64) ([]rawRange, bool) {
 	a, n, err := openRaw(target)
 	if err != nil {
-		return false
+		return nil, false
 	}
 	defer a.Close()
 	if n != size {
-		return false
+		return nil, false
 	}
 	b, n, err := openRaw(seed)
 	if err != nil {
-		return false
+		return nil, false
 	}
 	defer b.Close()
 	if n != size {
-		return false
+		return nil, false
 	}
 	ra, err := rawRanges(ctx, a, size)
 	if err != nil {
-		return false
+		return nil, false
 	}
 	rb, err := rawRanges(ctx, b, size)
 	if err != nil || !slices.Equal(ra, rb) {
-		return false
+		return nil, false
 	}
 	left, right := make([]byte, batch), make([]byte, batch)
 	for _, r := range ra {
 		for off, end := r.Offset, min(r.Offset+r.Length, size); off < end; {
 			n := min(int64(batch), end-off)
 			if ctx.Err() != nil {
-				return false
+				return nil, false
 			}
 			if _, err := a.ReadAt(left[:n], off); err != nil {
-				return false
+				return nil, false
 			}
 			if _, err := b.ReadAt(right[:n], off); err != nil || !bytes.Equal(left[:n], right[:n]) {
-				return false
+				return nil, false
 			}
 			off += n
 		}
 	}
-	return true
+	return ra, true
+}
+
+// An explicit zero may mask allocated data in the destination's raw seed.
+// Zeros over holes never need data clusters, even on a large virtual disk.
+func changedBytes(runs []extent, raw []rawRange) int64 {
+	var count clusterCount
+	for _, r := range runs {
+		if r.Depth >= 2 {
+			continue
+		}
+		if !r.Zero {
+			count.add(r.Start, r.Length)
+			continue
+		}
+		end := r.Start + r.Length
+		for len(raw) > 0 && raw[0].Offset < end {
+			a := raw[0]
+			stop := a.Offset + a.Length
+			start := max(a.Offset, r.Start)
+			if start < stop {
+				count.add(start, min(stop, end)-start)
+			}
+			if stop > end {
+				break
+			}
+			raw = raw[1:]
+		}
+	}
+	return count.bytes
 }

@@ -425,7 +425,7 @@ func init() {
 		{
 			name: "clone", args: cloneArgs, summary: "把一台已关机的实例复制成一台新实例（连同游戏、登录状态和设置）",
 			details: "新实例用最大编号之后的第一个空编号（后面没有了才用前面的空位；所以有自己的端口和 adb 序列号），其余设置照源实例：内存、核数、帧率、分辨率、声音、语言、时区、数据盘方式等；" +
-				"--title 给新实例起名，不给就叫它的实例名。默认完整复制。加 --shared 时，源实例和副本都使用 avd/.modavd-shared 里的只读数据盘，各自保存修改。游戏更新需分别下载。请一起备份整个 avd 目录（含隐藏文件）和 mas-avd.json。使用 disk <i> detach 可恢复独立数据盘。" +
+				"--title 给新实例起名，不给就叫它的实例名。默认完整复制。加 --shared 时，源实例和副本都使用 avd/.modavd-shared 里的只读数据盘，各自保存修改。游戏更新需分别下载。备份前请关停所有实例，对每个共享盘运行 modavd disk <i> verify-shared。若刚建立索引，再运行一次。校验通过后，一起备份整个 avd 目录（含隐藏文件）和 mas-avd.json。使用 disk <i> detach 可恢复独立数据盘。" +
 				"源实例在运行或正在开关机时拒绝（busy）。复制失败或按 Ctrl+C 取消时，复制到一半的新实例会删掉。" +
 				"两台的安卓设备标识（Android ID、GSF ID）一样，同时开着登同一个游戏账号可能被顶掉。",
 			flags:    cloneFlags,
@@ -607,7 +607,7 @@ func init() {
 		},
 		{
 			name: "disk", args: "<i> trim|info|compact|reclaim|share|shared|verify-shared|detach [--yes]", summary: "经典和新引擎均可查看数据盘占用、开机后触发回收、关机后整理，或一次回收并整理",
-			details: "关机后，share 为已有实例按内容合并数据盘或补建哈希索引，shared 查看占用，verify-shared 校验已建索引和底盘（尚无索引时先建立校验基准），detach 恢复独立盘。合并或恢复时可能需要一整份数据盘的临时空间。请一起备份整个 avd 目录（含隐藏文件）和 mas-avd.json。共享期间暂停自动扩容，扩容、整理、回收或导出前请先用 detach 解除共享。" +
+			details: "关机后，share 为已有实例按内容合并数据盘或补建哈希索引，shared 查看占用，verify-shared 校验已建索引和底盘（尚无索引时先建立校验基准），detach 恢复独立盘。合并或恢复时可能需要一整份数据盘的临时空间。Windows 上解除共享或完整复制共享实例时，请为临时盘和新写入层同时留出空间。备份前请关停所有实例，对每个共享盘运行 modavd disk <i> verify-shared。若刚建立索引，再运行一次。校验通过后，一起备份整个 avd 目录（含隐藏文件）和 mas-avd.json。共享期间暂停自动扩容，扩容、整理、回收或导出前请先用 detach 解除共享。" +
 				"trim：在客体的数据盘（/data）上触发一次回收（FITRIM，经 vold 空闲维护），" +
 				"让模拟器释放已删除文件在数据盘镜像里占着的空间。实例要开着并已开机完成；" +
 				"命令成功只表示已触发，不等待客体回收完成，也不确认回收成功。" +

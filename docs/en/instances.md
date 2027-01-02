@@ -51,6 +51,7 @@ Deleting an instance removes its own data folder, so back it up first. Files alr
 
 - On Windows, you cannot start or clone an instance marked **Deletion incomplete**, whether it uses the default location or external storage. The manager reserves the index until it clears the old instance’s settings.
 - Close any programs using the files or folder. **Continue deletion** removes all remaining files in the instance folder. Check them before confirming. You can continue even after restarting the manager.
+- On Windows, you can delete default instances even if the entire `avd` folder points to another drive through a junction. For junctions inside an instance folder, deletion removes only the junction. If the instance folder itself is a junction, the manager refuses to delete it.
 - If new files appear or the instance, registration or deletion marker changes while you are confirming, the old confirmation expires. Refresh the list and check again before confirming.
 - From the command line, check the index and path and make sure you can delete all remaining files before running `modavd delete <index> --yes`.
 - If a clone was interrupted and the destination drive is still available, check the target index and run `modavd delete <target-index> --yes` to clean up the partial copy. If the drive is lost and only the local registration remains, you can choose **Remove registration** instead.
@@ -61,7 +62,7 @@ On Windows, the manager flushes pending writes to each sparse file before copyin
 
 ## Data disk
 
-Multiple instances can [share a read-only data disk](cli.md#shared-data-disks). Enable **Share a read-only data disk** when copying in the default location. Instance information shows private and shared allocations separately. Automatic growth pauses while sharing. Before resizing, reclaiming space, exporting or moving one instance, shut it down and run `modavd disk <i> detach`. Back up the entire `avd` folder (including hidden files) and `mas-avd.json` together.
+Multiple instances can [share a read-only data disk](cli.md#shared-data-disks). Enable **Share a read-only data disk** when copying in the default location. Instance information shows private and shared allocations separately. Automatic growth pauses while sharing. Before resizing, reclaiming space, exporting or moving one instance, shut it down and run `modavd disk <i> detach`. Before backing up, shut down all instances and run `modavd disk <i> verify-shared` for each shared disk. If it builds an index, run it again. After verification passes, back up the entire `avd` folder (including hidden files) and `mas-avd.json` together.
 
 Choose `--data-gb auto|N` when creating an instance. Growing an existing disk and offline compaction below apply to Windows. Growing preserves game data; shrinking is not supported.
 

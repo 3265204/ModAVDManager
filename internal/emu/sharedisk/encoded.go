@@ -5,6 +5,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+
+	"modavd/internal/errs"
 )
 
 // Consecutive physical ranges can hit the same output cluster.
@@ -32,7 +34,8 @@ func mappedBytes(runs []extent, depth int) int64 {
 // allocated ranges once instead of treating every hole as a guest write.
 func snapshotBytes(ctx context.Context, runs []extent, depth int, seed string) (int64, error) {
 	n := mappedBytes(runs, depth)
-	if seed == "" {
+	inherited := mappedBytes(runs, depth+1)
+	if seed == "" || inherited == 0 {
 		return n, nil
 	}
 	format, err := localFormat(seed)
@@ -41,9 +44,9 @@ func snapshotBytes(ctx context.Context, runs []extent, depth int, seed string) (
 	}
 	if format == "raw" {
 		raw, err := rawClusterBytes(ctx, seed)
-		return n + min(raw, mappedBytes(runs, depth+1)), err
+		return n + min(raw, inherited), err
 	}
-	return n + mappedBytes(runs, depth+1), nil
+	return n + inherited, nil
 }
 
 // Materialize only for indexing when qemu-img cannot map guest bytes to
@@ -90,16 +93,8 @@ func (v Volume) diskMap(ctx context.Context, path string, size int64, layers int
 
 // Rebase can expand compressed data in any layer, including an unindexed
 // shared snapshot. Inspect the logical map before creating the destination.
-func (v Volume) rebaseBytes(ctx context.Context, obj object, target, format string) (int64, error) {
+func (v Volume) rebaseBytes(ctx context.Context, obj object, runs []extent, target, format string) (int64, error) {
 	base, err := obj.estimate()
-	if err != nil {
-		return 0, err
-	}
-	layers := 2
-	if obj.Seed != "" {
-		layers++
-	}
-	runs, err := v.diskMap(ctx, v.Overlay, obj.Virtual, layers)
 	if err != nil {
 		return 0, err
 	}
@@ -128,4 +123,27 @@ func (v Volume) rebaseBytes(ctx context.Context, obj object, target, format stri
 		local = mappedBytes(seed, 0)
 	}
 	return min(obj.Virtual, base+mappedBytes(runs, 0)+local), nil
+}
+
+// A rebase may have to mask data in the local seed. With identical raw
+// seeds, only differences above them can require new clusters.
+func (v Volume) rebasePrivate(ctx context.Context, obj object, runs []extent, dest, target, format string) error {
+	need, err := v.rebaseBytes(ctx, obj, runs, target, format)
+	if err != nil {
+		return err
+	}
+	dir := filepath.Dir(dest)
+	if err := v.spaceAt(dir, need); err != nil {
+		if format != "raw" || obj.Seed == "" || errs.DetailsOf(err)[errs.Reason] != "disk_space" {
+			return err
+		}
+		raw, same := matchingRaw(ctx, target, obj.path(obj.Seed), obj.SeedLength)
+		if !same {
+			return err
+		}
+		if err := v.spaceAt(dir, changedBytes(runs, raw)); err != nil {
+			return err
+		}
+	}
+	return v.rebaseLayer(ctx, dest, target, filepath.Base(target), format, obj.Virtual, false)
 }

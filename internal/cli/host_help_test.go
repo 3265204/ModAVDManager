@@ -140,6 +140,21 @@ func TestHelpWordsForPartOfACommand(t *testing.T) {
 	}
 }
 
+func TestSharedBackupHelp(t *testing.T) {
+	for _, platform := range []root.Platform{root.WindowsPlatform(), root.LinuxPlatform(), root.DarwinPlatform()} {
+		h := hostCapsOf(platform, func() bool { return false })
+		for _, name := range []string{"clone", "disk"} {
+			help := commandHelp(findCommand(name), h).Details
+			for _, text := range []string{help, i18n.Translate(i18n.English, help)} {
+				before, after, ok := strings.Cut(text, "modavd disk <i> verify-shared")
+				if !ok || strings.Contains(before, "mas-avd.json") || !strings.Contains(after, "mas-avd.json") {
+					t.Errorf("%s help must require verification before backup: %s", name, text)
+				}
+			}
+		}
+	}
+}
+
 func TestDropOption(t *testing.T) {
 	const usage = "<i> [--window | --headless] [--timeout 300] [--no-bridge] [--data-gb auto|N] [--data 1] | stop --all [--force]"
 	for name, want := range map[string]string{

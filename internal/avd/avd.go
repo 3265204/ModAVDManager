@@ -299,6 +299,10 @@ func (c *Ini) Encode() []byte {
 	return b.Bytes()
 }
 
+func (c *Ini) fileBytes() []byte {
+	return bytes.ReplaceAll(c.Encode(), []byte("\n"), []byte("\r\n"))
+}
+
 // WriteIni writes <path>.modavd-<pid>.tmp then renames it over path. Callers of an instance's files hold its
 // root.LockInstanceConfig (one temp name per process is enough then).
 //
@@ -313,7 +317,10 @@ func (c *Ini) Encode() []byte {
 //   - The parent directory is never created (errs.NotFound when it is missing). An instance deleted meanwhile must not
 //     come back as a directory holding only config.ini, which neither tool lists and Create refuses.
 func WriteIni(path string, c *Ini) error {
-	data := bytes.ReplaceAll(c.Encode(), []byte("\n"), []byte("\r\n"))
+	return writeIniBytes(path, c.fileBytes())
+}
+
+func writeIniBytes(path string, data []byte) error {
 	tmp := fmt.Sprintf("%s.modavd-%d.tmp", path, os.Getpid())
 	if err := writeFileSync(tmp, data); err != nil {
 		os.Remove(tmp)
@@ -2205,7 +2212,7 @@ func prepareLocalDelete(r *root.Root, i int, dir string) error {
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
-	if err != nil || !st.Mode().IsRegular() || st.Size() > 32768 {
+	if err != nil || !st.Mode().IsRegular() || st.Size() > root.MaxStorageFileBytes {
 		return fs.ErrInvalid
 	}
 	reg, err := ReadIni(path)
@@ -2223,7 +2230,7 @@ func prepareLocalDelete(r *root.Root, i int, dir string) error {
 	if _, err := os.Lstat(filepath.Join(dir, root.StorageOwner)); !errors.Is(err, fs.ErrNotExist) {
 		return errs.Newf(errs.NotReady, "实例 %d 的默认目录中有外部实例归属标记，无法删除", i)
 	}
-	if home, err := os.Lstat(r.AvdHome()); err != nil || !home.IsDir() {
+	if home, err := os.Stat(r.AvdHome()); err != nil || !home.IsDir() {
 		return fs.ErrInvalid
 	}
 	if !r.HasInstanceMeta(i) {
@@ -2231,7 +2238,15 @@ func prepareLocalDelete(r *root.Root, i int, dir string) error {
 	}
 	reg.Set("path", dir)
 	reg.Set("path.rel", filepath.Join(root.AvdDir, root.AvdName(i)+".avd"))
-	return WriteIni(path, reg)
+	data := reg.fileBytes()
+	if len(data) > root.MaxStorageFileBytes {
+		return errs.Newf(errs.NotReady, "补全实例 %d 的登记文件后会超过 32 KiB，已保留原文件，未删除实例", i)
+	}
+	if st.Mode().Perm()&0200 == 0 {
+		// Keep a read-only registration read-only across a failed delete.
+		return r.RepairReadOnlyRegistration(i, data)
+	}
+	return writeIniBytes(path, data)
 }
 
 func deleteInstanceFiles(r *root.Root, i int, storage *StorageRemoval) error {

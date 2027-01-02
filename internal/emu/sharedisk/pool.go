@@ -278,6 +278,12 @@ func collect(parent, id string) error {
 
 func sweepObject(parent, id string, live bool) error {
 	obj, err := inspect(parent, id)
+	// inspect reports these two errors only after checking the files,
+	// lengths and headers. Lost archive attributes prevent reuse, but
+	// need not prevent disposal once the last reference is gone.
+	if !live && (err == errAttributes || err == errNoBaseline) {
+		err = nil
+	}
 	if err != nil {
 		return err
 	}

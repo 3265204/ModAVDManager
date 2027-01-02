@@ -79,6 +79,9 @@ func (f restoredFile) check() error {
 	return nil
 }
 
+// A deferred close must follow the handle replacement on Windows.
+func (f *restoredFile) close() { f.file.Close() }
+
 // Only explicit verification can repair attributes. The pool lock excludes
 // other manager writers. Never bless a new baseline or seal writable files
 // before the original index and the logical disk have both been verified.
@@ -95,14 +98,14 @@ func (p *Plan) verifyRestored(ctx context.Context, obj object) error {
 	if _, err := obj.indexStages(); err != nil {
 		return err
 	}
-	files := make(map[string]restoredFile, len(names))
+	files := make(map[string]*restoredFile, len(names))
 	for _, name := range names {
 		f, err := pinRestored(obj.path(name), name == objectImage || name == obj.Seed)
 		if err != nil {
 			return err
 		}
-		defer f.file.Close()
-		files[name] = f
+		defer f.close()
+		files[name] = &f
 	}
 	if err := p.verifyContents(ctx, obj); err != nil {
 		return err
@@ -140,8 +143,24 @@ func (p *Plan) verifyRestored(ctx context.Context, obj object) error {
 	if _, err := obj.indexStages(); err != nil {
 		return err
 	}
+	if err := sealRestored(ctx, files); err != nil {
+		return err
+	}
+	if meta == "" {
+		return nil
+	}
+	// Release the old manifest before its write-through replacement on Windows.
+	if err := files[objectMeta].file.Close(); err != nil {
+		return err
+	}
+	return publishIndex(meta, obj.path(objectMeta))
+}
+
+func sealRestored(ctx context.Context, files map[string]*restoredFile) error {
+	// Acquire every required write handle and validate it against the
+	// original scan before making even the first image read-only.
 	for _, f := range files {
-		if err := f.check(); err != nil {
+		if err := f.prepareSeal(); err != nil {
 			return err
 		}
 	}
@@ -167,12 +186,5 @@ func (p *Plan) verifyRestored(ctx context.Context, obj object) error {
 			return err
 		}
 	}
-	if meta == "" {
-		return nil
-	}
-	// Release the old manifest before its write-through replacement on Windows.
-	if err := files[objectMeta].file.Close(); err != nil {
-		return err
-	}
-	return publishIndex(meta, obj.path(objectMeta))
+	return nil
 }

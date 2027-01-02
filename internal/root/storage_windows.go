@@ -3,6 +3,8 @@
 package root
 
 import (
+	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -12,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 
@@ -60,10 +63,10 @@ func storageIdentity(dir string) (string, error) {
 	if !st.IsDir() || storageLink(st) {
 		return "", fs.ErrInvalid
 	}
-	return storageEntryID(dir, true)
+	return storageEntryID(dir, true, false)
 }
 
-func storageEntryID(path string, directory bool) (string, error) {
+func storageEntryID(path string, directory, link bool) (string, error) {
 	p, err := windows.UTF16PtrFromString(path)
 	if err != nil {
 		return "", err
@@ -73,18 +76,71 @@ func storageEntryID(path string, directory bool) (string, error) {
 		return "", err
 	}
 	defer windows.CloseHandle(h)
-	return storageHandleID(h, directory)
+	return storageHandleID(h, directory, link)
 }
 
-func storageHandleID(h windows.Handle, directory bool) (string, error) {
+func storageHandleID(h windows.Handle, directory, link bool) (string, error) {
 	var info windows.ByHandleFileInformation
 	if err := windows.GetFileInformationByHandle(h, &info); err != nil {
 		return "", err
 	}
-	if info.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 || (info.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY != 0) != directory {
+	// Windows sets the directory bit on junctions while Go reports them
+	// as leaf entries. Only the pending-delete scan accepts a link itself.
+	if (info.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0) != link ||
+		!link && (info.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY != 0) != directory {
 		return "", fs.ErrInvalid
 	}
 	return fmt.Sprintf("%08x:%08x%08x", info.VolumeSerialNumber, info.FileIndexHigh, info.FileIndexLow), nil
+}
+
+// RepairReadOnlyRegistration publishes a corrected local INI under the config
+// lock before deletion. Keep the original read-only until the replacement is
+// flushed, and leave a read-only, retryable registration if deletion stalls.
+func (r *Root) RepairReadOnlyRegistration(i int, data []byte) error {
+	path := filepath.Join(r.AvdHome(), AvdName(i)+".ini")
+	before, err := registrationID(path)
+	if err != nil || before == "" {
+		return storageChanged(i)
+	}
+	// FILE_RENAME_INFO with a UTF-16 destination and no POSIX semantics:
+	// an open registration must still block replacement.
+	var rename struct {
+		Flags         uint32
+		RootDirectory windows.Handle
+		NameLength    uint32
+		Name          [windows.MAX_LONG_PATH]uint16
+	}
+	name, err := windows.UTF16FromString(path)
+	if err != nil || len(name) > len(rename.Name) {
+		return fs.ErrInvalid
+	}
+	rename.Flags = windows.FILE_RENAME_REPLACE_IF_EXISTS | windows.FILE_RENAME_IGNORE_READONLY_ATTRIBUTE
+	rename.NameLength = uint32(len(name)-1) * 2
+	copy(rename.Name[:], name)
+	temp := path + "." + rand.Text() + ".tmp"
+	p, err := windows.UTF16PtrFromString(temp)
+	if err != nil {
+		return err
+	}
+	h, err := windows.CreateFile(p, windows.GENERIC_WRITE|windows.DELETE, 0, nil, windows.CREATE_NEW, windows.FILE_ATTRIBUTE_READONLY, 0)
+	if err != nil {
+		return err
+	}
+	f := os.NewFile(uintptr(h), temp)
+	defer os.Remove(temp)
+	defer f.Close()
+	if _, err := f.Write(data); err != nil {
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		return err
+	}
+	return RetryRename(context.Background(), func() error {
+		if now, err := registrationID(path); err != nil || now != before {
+			return storageChanged(i)
+		}
+		return windows.SetFileInformationByHandle(h, windows.FileRenameInfoEx, (*byte)(unsafe.Pointer(&rename)), uint32(unsafe.Sizeof(rename)))
+	})
 }
 
 // LocalRemovalID identifies an empty default directory with both registrations
@@ -177,7 +233,7 @@ func openRemovalPath(path string, directory, deleting bool) (*os.File, string, e
 	if err != nil {
 		return nil, "", &os.PathError{Op: "open", Path: path, Err: err}
 	}
-	id, err := storageHandleID(h, directory)
+	id, err := storageHandleID(h, directory, false)
 	if err != nil {
 		windows.CloseHandle(h)
 		return nil, "", err
@@ -196,7 +252,10 @@ func (r *Root) localRemoval(i int, expected string, preparing bool) (string, err
 	if _, err := os.Lstat(r.StorageRecord(i)); !errors.Is(err, fs.ErrNotExist) {
 		return "", storageChanged(i)
 	}
-	if st, err := os.Lstat(r.AvdHome()); err != nil || !st.IsDir() || storageLink(st) {
+	// The entire avd folder may be relocated through a junction. Resolve
+	// only this parent. Both children are still opened without following
+	// reparse points and checked by volume and file ID on every retry.
+	if st, err := os.Stat(r.AvdHome()); err != nil || !st.IsDir() || storageLink(st) {
 		return "", storageChanged(i)
 	}
 	dir, dirID, err := openRemovalPath(r.DefaultInstanceDir(i), true, expected != "")
@@ -217,8 +276,8 @@ func (r *Root) localRemoval(i int, expected string, preparing bool) (string, err
 		return "", err
 	}
 	defer ini.Close()
-	data, err := io.ReadAll(io.LimitReader(ini, 32769))
-	if err != nil || len(data) > 32768 {
+	data, err := io.ReadAll(io.LimitReader(ini, MaxStorageFileBytes+1))
+	if err != nil || len(data) > MaxStorageFileBytes {
 		return "", storageChanged(i)
 	}
 	_, values := ReadKeyValues(data, true)
@@ -245,10 +304,18 @@ func (r *Root) localRemoval(i int, expected string, preparing bool) (string, err
 		return "", storageChanged(i)
 	}
 	// Deletion takes effect on close. Revoke the pending deletions if the
-	// directory gained a file, the INI is read-only or metadata cannot be saved.
+	// directory gained a file or metadata cannot be saved.
 	mark := func(f *os.File, remove byte) error {
 		disposition := [4]byte{remove}
-		return windows.SetFileInformationByHandle(windows.Handle(f.Fd()), windows.FileDispositionInfo, &disposition[0], uint32(len(disposition)))
+		h := windows.Handle(f.Fd())
+		err := windows.SetFileInformationByHandle(h, windows.FileDispositionInfo, &disposition[0], uint32(len(disposition)))
+		if f == ini && remove != 0 && errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+			// As in os.Remove, allow a read-only registration. Keep the
+			// attribute intact and the deletion reversible until commit.
+			disposition[0] = windows.FILE_DISPOSITION_DELETE | windows.FILE_DISPOSITION_IGNORE_READONLY_ATTRIBUTE
+			err = windows.SetFileInformationByHandle(h, windows.FileDispositionInfoEx, &disposition[0], uint32(len(disposition)))
+		}
+		return err
 	}
 	if err := mark(dir, 1); err != nil {
 		return "", err

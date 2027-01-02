@@ -466,7 +466,8 @@ test('a shared copy is opt-in and does not need room for a second full disk', as
   await click(mode);
   assert.equal(mode.getAttribute('aria-checked'), 'true');
   assert.equal(isOff(button('复制')), false);
-  assert.equal(text('.tip'), T.clone.warning);
+  assert.equal(text('.tip'), T.clone.warning(0));
+  assert.match(text('.tip'), /备份前.*modavd disk 0 verify-shared.*再次运行.*mas-avd\.json/);
   await type(one('input'), '共享副本');
   p.fire(copyForm(), 'submit');
   await settle();

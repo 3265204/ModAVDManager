@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 )
 
 // A directory can be created in one step even when config.ini or the
@@ -59,7 +60,7 @@ func registrationID(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	id, err := storageEntryID(path, false)
+	id, err := storageEntryID(path, false, false)
 	if err != nil {
 		return "", err
 	}
@@ -104,14 +105,21 @@ func (r *Root) DeletePendingID(i int, dir string) (string, error) {
 		if err != nil {
 			return err
 		}
-		if storageLink(st) {
+		// Match clearStorageContents: identify a child junction by its own
+		// file ID and never enumerate its target. Registration and ownership
+		// markers must still be ordinary files or directories.
+		link := storageLink(st)
+		if link && (name == "." || strings.EqualFold(name, StorageOwner) || strings.EqualFold(name, deletePendingName)) {
 			return fs.ErrInvalid
 		}
-		id, err := storageEntryID(filepath.Join(dir, filepath.FromSlash(name)), st.IsDir())
+		id, err := storageEntryID(filepath.Join(dir, filepath.FromSlash(name)), st.IsDir(), link)
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(hash, "%q %s %d %d\n", name, id, st.Size(), st.ModTime().UnixNano())
+		fmt.Fprintf(hash, "%q %s %d %d %t\n", name, id, st.Size(), st.ModTime().UnixNano(), link)
+		if link && entry.IsDir() {
+			return fs.SkipDir
+		}
 		return nil
 	})
 	if err != nil {

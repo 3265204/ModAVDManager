@@ -98,7 +98,7 @@ export const clone = {
         const reason = shared ? T.clone.reserve(shortBytes(SPARE)) : (drive ? T.part.roomOn : T.part.roomAny)(shortBytes(bytes + SPARE), shortBytes(free), drive);
         room.set(lacks ? { tone: 'err', title: T.part.room, text: reason, acts: [showUsage] } : null);
         attr(go, 'aria-disabled', lacks ? 'true' : null);
-        setText(note, shared ? T.clone.warning : T.clone.note(shortBytes(bytes)));
+        setText(note, shared ? T.clone.warning(i) : T.clone.note(shortBytes(bytes)));
       },
     };
   },

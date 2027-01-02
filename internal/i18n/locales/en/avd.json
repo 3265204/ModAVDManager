@@ -11,6 +11,7 @@
   "无法创建此实例的文件夹": "Cannot create the folder for this instance.",
   "无法删除实例的数据文件夹": "Cannot remove the instance data folder.",
   "无法删除实例的登记文件": "Cannot remove the instance registration file.",
+  "补全实例 %d 的登记文件后会超过 32 KiB，已保留原文件，未删除实例": "Repairing the registration for instance %d would exceed 32 KiB. The original file and instance have been kept.",
   "实例文件夹是链接，不能通过它删除数据": "The instance folder is a link; it cannot be used to delete data.",
   "请先核对链接实际指向的文件夹": "Check which folder the link actually points to first.",
   "CPU 和 GPU 名称设置仅适用于 Windows 和 Linux 新引擎": "CPU and GPU names are only available on Windows and Linux Next.",

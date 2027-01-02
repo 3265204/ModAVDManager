@@ -28,6 +28,10 @@ type storageRecord struct {
 const StorageOwner = ".modavd-owner"
 const ExternalStorageKey = "modavd.externalStorage"
 
+// MaxStorageFileBytes also applies when repairing an INI before deletion.
+// The repaired registration must still be readable on a retry.
+const MaxStorageFileBytes = 32 << 10
+
 func (r *Root) StorageRecord(i int) string {
 	return filepath.Join(r.AvdHome(), "."+AvdName(i)+".storage.json")
 }
@@ -120,7 +124,7 @@ func storageFile(path string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !st.Mode().IsRegular() || storageLink(st) || st.Size() > 32768 {
+	if !st.Mode().IsRegular() || storageLink(st) || st.Size() > MaxStorageFileBytes {
 		return nil, fs.ErrInvalid
 	}
 	return ReadFileShared(path)

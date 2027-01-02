@@ -2,12 +2,85 @@ package sharedisk
 
 import (
 	"context"
+	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 )
+
+func TestSweepRestoredObjectAfterLastReference(t *testing.T) {
+	for _, kind := range []string{"indexed-time", "unindexed-permission"} {
+		t.Run(kind, func(t *testing.T) {
+			parent := t.TempDir()
+			lock, err := poolLock(parent)
+			mustSwap(t, err)
+			defer lock.Unlock()
+
+			// A minimal snapshot header keeps this test runnable without qemu-img.
+			id := digest(nil)
+			obj := object{ID: id, Virtual: cluster, Seed: "userdata.img", dir: filepath.Join(parent, poolName, id)}
+			mustSwap(t, os.MkdirAll(obj.dir, 0700))
+			defer discard(obj.dir)
+			seed := obj.path(obj.Seed)
+			mustSwap(t, os.WriteFile(seed, make([]byte, cluster), 0600))
+			h := make([]byte, 104)
+			copy(h, "QFI\xfb")
+			binary.BigEndian.PutUint32(h[4:], 3)
+			binary.BigEndian.PutUint64(h[8:], uint64(len(h)))
+			binary.BigEndian.PutUint32(h[16:], uint32(len(obj.Seed)))
+			binary.BigEndian.PutUint32(h[20:], 16)
+			binary.BigEndian.PutUint64(h[24:], cluster)
+			mustSwap(t, os.WriteFile(obj.path(objectImage), append(h, obj.Seed...), 0400))
+			image, err := regular(obj.path(objectImage))
+			mustSwap(t, err)
+			obj.Length, obj.Modified = image.Size(), image.ModTime().UnixNano()
+			st, err := regular(seed)
+			mustSwap(t, err)
+			obj.SeedLength, obj.SeedModified = st.Size(), st.ModTime().UnixNano()
+			want := errNoBaseline
+			if kind == "indexed-time" {
+				mustSwap(t, os.Chmod(seed, 0400))
+				obj.SeedModified -= int64(time.Second)
+				index := binary.BigEndian.AppendUint64([]byte("MAVDIDX1"), cluster)
+				mustSwap(t, os.WriteFile(obj.path(objectIndex), index, 0600))
+				obj.Content = digest(index)
+				want = errAttributes
+			}
+			data, err := json.Marshal(obj)
+			mustSwap(t, err)
+			mustSwap(t, os.WriteFile(obj.path(objectMeta), data, 0600))
+
+			dir := filepath.Join(parent, "mas_1.avd")
+			mustSwap(t, os.Mkdir(dir, 0700))
+			mustSwap(t, mark(dir, id))
+			if err := sweep(parent); !errors.Is(err, want) {
+				t.Fatal("lost warning for a live object", err)
+			}
+			if _, err := inspect(parent, id); err != want {
+				t.Fatal("removed or blessed a live object", err)
+			}
+			mustSwap(t, os.RemoveAll(dir))
+			extra := stageFile(t, obj.dir, "unknown")
+			if err := sweep(parent); err == nil {
+				t.Fatal("accepted an unexpected member")
+			}
+			mustSwap(t, os.Remove(extra))
+			link := filepath.Join(parent, "other.json")
+			mustSwap(t, os.Link(obj.path(objectMeta), link))
+			if err := sweep(parent); err == nil {
+				t.Fatal("accepted a linked manifest")
+			}
+			mustSwap(t, os.Remove(link))
+			mustSwap(t, sweep(parent))
+			if _, err := os.Lstat(obj.dir); !os.IsNotExist(err) {
+				t.Fatal("retained object after last reference", err)
+			}
+		})
+	}
+}
 
 func TestPartialDeleteRetry(t *testing.T) {
 	root := t.TempDir()

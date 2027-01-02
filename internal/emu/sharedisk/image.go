@@ -220,90 +220,37 @@ func (v Volume) scanImage(ctx context.Context, size int64, paths []string, allow
 	return scan(ctx, size, runs, files, func(n, total int) { v.report("hash", n, total) })
 }
 
-// A private layer may have to materialize data from the shared object
-// and mask non-zero clusters in the destination's old local seed.
-// Account for both even when copying to a different volume.
-func (v Volume) privateBacking(ctx context.Context, id, target, format string) (string, func() error, error) {
-	obj, err := inspect(v.parent(), id)
-	if err != nil {
-		return "", nil, err
-	}
-	need, err := v.rebaseBytes(ctx, obj, target, format)
-	if err != nil {
-		return "", nil, err
-	}
-	if err := v.spaceAt(filepath.Dir(target), need); err != nil {
-		// The two raw seeds cancel out only if their contents match.
-		// Avoid comparing them on the normal, sufficient-space path.
-		if format == "raw" && obj.Seed != "" && errs.DetailsOf(err)[errs.Reason] == "disk_space" &&
-			equalRaw(ctx, target, obj.path(obj.Seed), obj.SeedLength) {
-			runs, err := v.diskMap(ctx, v.Overlay, obj.Virtual, 3)
-			if err != nil {
-				return "", nil, err
-			}
-			var changed clusterCount
-			for _, r := range runs {
-				if r.Depth < 2 { // Includes explicit zeros masking raw data.
-					changed.add(r.Start, r.Length)
-				}
-			}
-			if err := v.spaceAt(filepath.Dir(target), changed.bytes); err != nil {
-				return "", nil, err
-			}
-			return obj.path(obj.Seed), nil, nil
-		}
-		return "", nil, err
-	}
-	if format == "raw" {
-		return v.rawBacking(ctx, obj, target, need)
-	}
-	return target, nil, nil
-}
-
-// makeLayer never writes to the input. With a different backing, safe rebase
-// materializes only the differences (including zeros over non-zero clusters).
-// qemu-img 2.12 resolves -b against cwd during rebase. Use an absolute path
-// for the data transfer, then change just its spelling in the staged header.
-func (v Volume) makeLayer(ctx context.Context, dest, rel, format string, size int64, identical bool, previous string) (result error) {
+// makeLayer only writes to a staged file. A detached disk and a full
+// copy must use the same reconstruction and validation path.
+func (v Volume) makeLayer(ctx context.Context, dest, rel, format string, size int64, identical bool, previous string) error {
 	target := filepath.Join(filepath.Dir(dest), filepath.FromSlash(rel))
 	if !filepath.IsAbs(target) || filepath.IsAbs(rel) || strings.ContainsRune(rel, 0) {
 		return errors.New("invalid layer paths")
 	}
-	initial, transfer := v.Overlay, target
 	private := !identical && previous != "" && rel == filepath.Base(v.Local)
 	if format == "raw" && !private {
 		return errors.New("invalid raw backing transition")
 	}
-	if identical {
-		initial = target
-	} else if private {
-		base, release, err := v.privateBacking(ctx, previous, target, format)
+	if private {
+		if !validSeed(rel) {
+			return errors.New("invalid local seed name")
+		}
+		obj, err := inspect(v.parent(), previous)
 		if err != nil {
 			return err
 		}
-		// Do not register a clone with a leftover temporary disk. Check
-		// actual headroom again in case compressed clusters expanded.
-		defer func() {
-			if release != nil {
-				if err := release(); err != nil {
-					result = errors.Join(result, err)
-				}
-			}
-			if result == nil {
-				result = v.spaceAt(filepath.Dir(dest), 0)
-			}
-		}()
-		transfer = base
-	}
-	if _, err := v.command(ctx, "create", "-q", "-f", "qcow2", "-F", "qcow2", "-b", initial, dest, strconv.FormatInt(size, 10)); err != nil {
-		return err
-	}
-	if !identical {
-		if _, err := v.command(ctx, "rebase", "-f", "qcow2", "-F", format, "-b", transfer, dest); err != nil {
+		layers := 2
+		if obj.Seed != "" {
+			layers++
+		}
+		runs, err := v.diskMap(ctx, v.Overlay, size, layers)
+		if err != nil {
 			return err
 		}
-	}
-	if _, err := v.command(ctx, "rebase", "-u", "-f", "qcow2", "-F", format, "-b", rel, dest); err != nil {
+		if err := v.privateLayer(ctx, obj, runs, dest, target, format); err != nil {
+			return err
+		}
+	} else if err := v.rebaseLayer(ctx, dest, target, rel, format, size, identical); err != nil {
 		return err
 	}
 	if err := os.Chmod(dest, 0600); err != nil {
@@ -330,7 +277,32 @@ func (v Volume) makeLayer(ctx context.Context, dest, rel, format string, size in
 	if _, err = v.command(ctx, "compare", "-q", "-f", "qcow2", "-F", "qcow2", v.Overlay, dest); err != nil {
 		return err
 	}
-	return unchanged(dest, st)
+	if err := unchanged(dest, st); err != nil {
+		return err
+	}
+	if private {
+		return v.spaceAt(filepath.Dir(dest), 0)
+	}
+	return nil
+}
+
+// qemu-img 2.12 resolves -b against cwd during rebase. Use an absolute
+// path for the transfer, then change only the spelling in the staged header.
+func (v Volume) rebaseLayer(ctx context.Context, dest, target, rel, format string, size int64, identical bool) error {
+	initial := v.Overlay
+	if identical {
+		initial = target
+	}
+	if _, err := v.command(ctx, "create", "-q", "-f", "qcow2", "-F", "qcow2", "-b", initial, dest, strconv.FormatInt(size, 10)); err != nil {
+		return err
+	}
+	if !identical {
+		if _, err := v.command(ctx, "rebase", "-f", "qcow2", "-F", format, "-b", target, dest); err != nil {
+			return err
+		}
+	}
+	_, err := v.command(ctx, "rebase", "-u", "-f", "qcow2", "-F", format, "-b", rel, dest)
+	return err
 }
 
 // PrivateCopy reconstructs a normal, self-contained instance tree when a

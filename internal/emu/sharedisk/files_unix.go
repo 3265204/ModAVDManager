@@ -45,8 +45,8 @@ func rawRanges(ctx context.Context, f *os.File, size int64) ([]rawRange, error) 
 	return ranges, nil
 }
 
-func (v Volume) rawBacking(_ context.Context, _ object, target string, _ int64) (string, func() error, error) {
-	return target, nil, nil
+func (v Volume) privateLayer(ctx context.Context, obj object, runs []extent, dest, target, format string) error {
+	return v.rebasePrivate(ctx, obj, runs, dest, target, format)
 }
 
 func singleFile(_ string, fi os.FileInfo) bool {

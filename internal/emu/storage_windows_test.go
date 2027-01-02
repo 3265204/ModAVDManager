@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -563,6 +564,111 @@ func TestExternalStorageDeleteRetry(t *testing.T) {
 	}
 }
 
+func makeDeleteTestJunction(t *testing.T, link, target string) {
+	t.Helper()
+	if out, err := exec.Command("cmd.exe", "/d", "/c", "mklink", "/J", link, target).CombinedOutput(); err != nil {
+		t.Fatalf("mklink /J: %v %s", err, out)
+	}
+	t.Cleanup(func() { os.Remove(link) })
+}
+
+func TestLocalStorageDeleteJunctions(t *testing.T) {
+	t.Run("avd home", func(t *testing.T) {
+		m, _ := opsTestManager(t)
+		i, other := createFiles(t, m, nil), createFiles(t, m, nil)
+		home := m.Root.AvdHome()
+		target := filepath.Join(t.TempDir(), "moved")
+		if err := os.Rename(home, target); err != nil {
+			t.Fatal(err)
+		}
+		makeDeleteTestJunction(t, home, target)
+		if _, err := m.Delete(t.Context(), i); err != nil {
+			t.Fatal(err)
+		}
+		if fileOrDirExists(m.Root.DefaultInstanceDir(i)) || fileOrDirExists(avd.IniPath(m.Root, i)) || m.Root.HasInstanceMeta(i) ||
+			!fileOrDirExists(avd.ConfigPath(m.Root, other)) {
+			t.Fatal("failed to remove just the selected instance through avd")
+		}
+		// An older registration needs path.rel repaired before deletion.
+		writeTestFile(t, avd.IniPath(m.Root, other), "path="+m.Root.DefaultInstanceDir(other)+"\r\n")
+		if _, err := m.Delete(t.Context(), other); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("instance", func(t *testing.T) {
+		m, _ := opsTestManager(t)
+		i := createFiles(t, m, nil)
+		dir := m.Root.DefaultInstanceDir(i)
+		target := filepath.Join(t.TempDir(), "unrelated")
+		if err := os.Rename(dir, target); err != nil {
+			t.Fatal(err)
+		}
+		makeDeleteTestJunction(t, dir, target)
+		if _, err := m.Delete(t.Context(), i); err == nil || !fileOrDirExists(filepath.Join(target, "config.ini")) {
+			t.Fatal("followed a junction in place of the instance folder")
+		}
+	})
+
+	t.Run("pending contents", func(t *testing.T) {
+		m, _ := opsTestManager(t)
+		i := createFiles(t, m, nil)
+		dir, target := m.Root.DefaultInstanceDir(i), t.TempDir()
+		link := filepath.Join(dir, "z-link")
+		makeDeleteTestJunction(t, link, target)
+		busy := filepath.Join(dir, "a-busy")
+		writeTestFile(t, busy, "disk")
+		f, err := os.Open(busy)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = m.Delete(t.Context(), i)
+		f.Close()
+		if err == nil || !fileOrDirExists(link) {
+			t.Fatal("expected a partial delete with the junction still present")
+		}
+		card := storageCard(t, m, i)
+		if !card.StorageRemoving || card.DeletePendingID == "" {
+			t.Fatal("missing resume action for an interrupted delete with a junction")
+		}
+		// Replacing the junction itself invalidates the confirmation.
+		original := filepath.Join(t.TempDir(), "original")
+		if err := os.Rename(link, original); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { os.Remove(original) })
+		makeDeleteTestJunction(t, link, target)
+		if _, err := m.ResumePendingRemoval(t.Context(), i, card.DeletePendingID); errs.CodeOf(err) != errs.NotReady || !fileOrDirExists(link) {
+			t.Fatalf("accepted a replacement junction: %v", err)
+		}
+		card = storageCard(t, m, i)
+		// Files in the junction target are outside the confirmation.
+		keep := filepath.Join(target, "keep")
+		writeTestFile(t, keep, "untouched")
+		if _, err := m.ResumePendingRemoval(t.Context(), i, card.DeletePendingID); err != nil {
+			t.Fatal(err)
+		}
+		if data, err := os.ReadFile(keep); err != nil || string(data) != "untouched" || fileOrDirExists(dir) {
+			t.Fatalf("retry did not unlink just the junction: %q %v", data, err)
+		}
+	})
+}
+
+func TestLocalStorageDeleteReadOnlyINI(t *testing.T) {
+	m, _ := opsTestManager(t)
+	i := createFiles(t, m, nil)
+	ini := avd.IniPath(m.Root, i)
+	if err := os.Chmod(ini, 0444); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Delete(t.Context(), i); err != nil {
+		t.Fatal(err)
+	}
+	if fileOrDirExists(m.Root.DefaultInstanceDir(i)) || fileOrDirExists(ini) || m.Root.HasInstanceMeta(i) {
+		t.Fatal("left a read-only registration behind")
+	}
+}
+
 // The first sharing violation must leave a visible way to retry and keep
 // the slot reserved until the old settings can be removed as well.
 func TestLocalStorageFirstDeleteBusy(t *testing.T) {
@@ -580,6 +686,11 @@ func TestLocalStorageFirstDeleteBusy(t *testing.T) {
 				t.Fatal(err)
 			}
 			path := map[string]string{"ini": ini, "metadata": m.Root.MetadataPath(), "disk": disk, "config": config}[busy]
+			if busy == "metadata" {
+				if err := os.Chmod(ini, 0444); err != nil {
+					t.Fatal(err)
+				}
+			}
 			held, err := os.Open(path)
 			if err != nil {
 				t.Fatal(err)
@@ -590,8 +701,10 @@ func TestLocalStorageFirstDeleteBusy(t *testing.T) {
 				t.Fatalf("deleted instance while %s was busy", path)
 			}
 			card := storageCard(t, m, i)
-			if _, err := os.Stat(ini); err != nil || !m.Root.HasInstanceMeta(i) {
+			if st, err := os.Stat(ini); err != nil || !m.Root.HasInstanceMeta(i) {
 				t.Fatalf("lost registration after failed deletion: %v", err)
+			} else if busy == "metadata" && st.Mode().Perm()&0200 != 0 {
+				t.Fatal("changed the read-only attribute after rolling back")
 			}
 			if next, err := m.FreeIndex(); err != nil || next == i {
 				t.Fatalf("slot released on failure: %d %v", next, err)
@@ -666,7 +779,7 @@ func TestLocalStorageFirstDeleteBusy(t *testing.T) {
 // A failed metadata commit must never leave only the previous settings
 // behind. Reopen the bundle before retrying to exercise on-disk recovery.
 func TestStorageDeleteKeepsSlotThroughMetadataCommit(t *testing.T) {
-	for _, mode := range []string{"moved", "legacy", "external"} {
+	for _, mode := range []string{"moved", "legacy", "external", "moved readonly", "legacy readonly"} {
 		t.Run(mode, func(t *testing.T) {
 			var m *Manager
 			var i int
@@ -688,7 +801,7 @@ func TestStorageDeleteKeepsSlotThroughMetadataCommit(t *testing.T) {
 				}
 				return New(r, nil)
 			}
-			switch mode {
+			switch strings.TrimSuffix(mode, " readonly") {
 			case "moved":
 				dest := filepath.Join(t.TempDir(), "moved")
 				if err := os.Rename(m.Root.Dir, dest); err != nil {
@@ -698,6 +811,23 @@ func TestStorageDeleteKeepsSlotThroughMetadataCommit(t *testing.T) {
 			case "legacy":
 				writeTestFile(t, avd.IniPath(m.Root, i), "path="+m.Root.DefaultInstanceDir(i)+"\r\n")
 			}
+			readonly := strings.HasSuffix(mode, " readonly")
+			ini := avd.IniPath(m.Root, i)
+			if readonly {
+				defer root.SetReplaceRetryForTest(50 * time.Millisecond)()
+				if err := os.Chmod(ini, 0444); err != nil {
+					t.Fatal(err)
+				}
+				held, err := os.Open(ini)
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, err = m.Delete(t.Context(), i)
+				held.Close()
+				if err == nil || !fileOrDirExists(avd.ConfigPath(m.Root, i)) {
+					t.Fatal("removed data before the read-only registration could be repaired")
+				}
+			}
 			f, err := os.Open(m.Root.MetadataPath())
 			if err != nil {
 				t.Fatal(err)
@@ -706,6 +836,11 @@ func TestStorageDeleteKeepsSlotThroughMetadataCommit(t *testing.T) {
 			f.Close()
 			if err == nil {
 				t.Fatal("removed the instance despite a blocked metadata write")
+			}
+			if readonly {
+				if st, err := os.Stat(ini); err != nil || st.Mode().Perm()&0200 != 0 {
+					t.Fatalf("lost read-only registration on rollback: %v", err)
+				}
 			}
 			m = open(m.Root.Dir)
 			card := storageCard(t, m, i)
@@ -731,6 +866,31 @@ func TestStorageDeleteKeepsSlotThroughMetadataCommit(t *testing.T) {
 			}
 			if meta := m.Root.InstanceMeta(i); meta.Has("oldSetting") || meta.Has(avd.StockInstallerKey) {
 				t.Fatal("replacement inherited old settings")
+			}
+		})
+	}
+}
+
+// Repairing a legacy registration can push a readable file past the limit
+// for retrying a deletion. Neither the registration nor data may change.
+func TestLocalStorageDeleteRegistrationLimit(t *testing.T) {
+	for _, mode := range []os.FileMode{0444, 0644} {
+		t.Run(mode.String(), func(t *testing.T) {
+			m, _ := opsTestManager(t)
+			i := createFiles(t, m, nil)
+			ini := avd.IniPath(m.Root, i)
+			head := "path=" + m.Root.DefaultInstanceDir(i) + "\r\nextra="
+			data := head + strings.Repeat("x", root.MaxStorageFileBytes-len(head)-2) + "\r\n"
+			writeTestFile(t, ini, data)
+			if err := os.Chmod(ini, mode); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := m.Delete(t.Context(), i); errs.CodeOf(err) != errs.NotReady {
+				t.Fatalf("oversized repair: %v", err)
+			}
+			if got, err := os.ReadFile(ini); err != nil || string(got) != data ||
+				!fileOrDirExists(avd.ConfigPath(m.Root, i)) || !m.Root.HasInstanceMeta(i) {
+				t.Fatalf("changed registration or instance after failed repair: %v", err)
 			}
 		})
 	}

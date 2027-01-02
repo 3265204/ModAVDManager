@@ -16,6 +16,9 @@ func openRestored(path string, seal bool) (*os.File, error) {
 	return os.Open(path)
 }
 
+// Writable images already have a handle suitable for chmod and fsync.
+func (f *restoredFile) prepareSeal() error { return f.check() }
+
 func restoreChange(f *os.File) string {
 	var st unix.Stat_t
 	if unix.Fstat(int(f.Fd()), &st) != nil {
